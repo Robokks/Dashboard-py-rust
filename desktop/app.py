@@ -318,11 +318,15 @@ async def backup(user=Depends(require("backup"))):
     if r.backend!="sqlite":raise HTTPException(409,"Server database backup requires dedicated provider implementation")
     def copy_db():
         target=r.data/"backups";target.mkdir(exist_ok=True)
-        dst=target/(uuid.uuid4().hex+".sqlite")
+        folder=target/uuid.uuid4().hex;folder.mkdir()
+        dst=folder/"sim.sqlite"
         with sqlite3.connect(dst) as out:r.store.db.backup(out)
-        with sqlite3.connect(dst) as check:
-            if check.execute("PRAGMA integrity_check").fetchone()[0]!="ok":raise RuntimeError("Backup integrity failure")
-        return dst.name
+        for source in r.data.glob("general_performance_*.sqlite"):
+            with sqlite3.connect(source.resolve().as_uri()+"?mode=ro",uri=True) as src, sqlite3.connect(folder/source.name) as out:src.backup(out)
+        for path in folder.glob("*.sqlite"):
+            with sqlite3.connect(path) as check:
+                if check.execute("PRAGMA integrity_check").fetchone()[0]!="ok":raise RuntimeError("Backup integrity failure")
+        return folder.name
     return {"file":await r.db(copy_db)}
 
 @app.websocket("/ws")

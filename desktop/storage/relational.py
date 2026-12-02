@@ -32,6 +32,10 @@ class RelationalStore:
             Column("captured",Unicode(40)),Column("payload",UnicodeText,nullable=False))
         try:
             m.create_all(self.engine)
+            self.rollover=None
+            if self.engine.dialect.name in ('mysql','mssql'):
+                from .rollover import RemoteRollover
+                self.rollover=RemoteRollover(self.engine)
         except Exception:
             self.engine.dispose()
             raise
@@ -60,6 +64,7 @@ class RelationalStore:
 
     def report(self,key,test_id,snapshot):
         """Commit one snapshot; recover duplicate request without replacing payload."""
+        if self.rollover:return self.rollover.report(key,test_id,snapshot)
         t=self.reports
         try:
             with self.engine.begin() as c:
@@ -89,7 +94,10 @@ class RelationalStore:
             if row is None:
                 return None
             t=self.reports
-            return {"general":dict(row),"report":[json.loads(x) for x in c.execute(select(t.c.payload).where(t.c.test_id==uid).order_by(t.c.captured,t.c.request)).scalars()]}
+            result={"general":dict(row),"report":[json.loads(x) for x in c.execute(select(t.c.payload).where(t.c.test_id==uid).order_by(t.c.captured,t.c.request)).scalars()]}
+        if self.rollover:
+            records,refs=self.rollover.read(uid);result["report"].extend(records);result["general"]["performance_databases"]=sorted({r["database_name"] for r in refs})
+        return result
 
     def close(self):
         self.engine.dispose()
