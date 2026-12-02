@@ -10,6 +10,15 @@ from .storage import open_storage
 from fastapi.staticfiles import StaticFiles
 from .transport import Transport
 from .probes import Probes
+from .settings import Settings
+from .auth import Accounts
+from .logging_engine import LoggingEngine
+from .workflow import choose_recipe, active_popup, popup_write
+from .audit import Audit
+from . import viewers
+from fastapi import Request, Response, Depends
+from fastapi.responses import JSONResponse
+import sqlite3
 ROOT=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parents[1]))
 class Runtime:
     def __init__(self):
@@ -25,7 +34,11 @@ class Runtime:
     async def start(self):
         data=Path(os.getenv("DASHBOARD_DATA",str(Path.home()/".dashboard-sim")));data.mkdir(parents=True,exist_ok=True)
         data=data/self.profile["id"];data.mkdir(parents=True,exist_ok=True)
+        self.data=data
+        self.settings=Settings(data);self.accounts=Accounts(data);self.audit=Audit(data)
+        self.recipe=None;self.sim_writes={}
         self.store=await self.db(open_storage,data/"sim.sqlite",self.backend)
+        self.logger=LoggingEngine(data,self.settings)
         binary="dashboard-core.exe" if os.name=="nt" else "dashboard-core"
         default=ROOT/("bin" if getattr(sys,"frozen",False) else "core/target/release")/binary
         await self.transport.start(os.getenv("DASHBOARD_CORE",str(default)))
@@ -44,11 +57,12 @@ class Runtime:
                         active={x for x in s["faults"] if x!=-1}
                         for fid in active-self.faults:await self.db(self.store.fault,fid,s.copy())
                         self.faults=active
+                    self.logger.submit(s,self.test)
                     self.error=None
             except asyncio.CancelledError:raise
             except Exception as e:self.error=str(e)
             await asyncio.sleep(self.profile["poll_ms"]/1000)
-    async def action(self,a):
+    async def action(self,a,actor="Demo operator"):
         """Validate the active request and perform commit-before-ACK."""
         async with self.lock:
             name=a.get("action")
@@ -60,26 +74,52 @@ class Runtime:
                     serial=str(a.get("serial","")).strip()
                     if not serial or len(serial)>100:raise ValueError("Invalid serial")
                     self.barcode=(serial,str(a.get("part","")),str(a.get("model","")))
+                    self.recipe=choose_recipe(self.settings.value,serial,self.barcode[1])
+                    self.sim_writes["recipe"]=self.settings.value["recipes"][self.recipe]["profile"]
                 elif name=="timestamp":
                     if not self.barcode:raise ValueError("Barcode not completed")
                     self.test=await self.db(self.store.register,self.key(),*self.barcode)
                 else:
                     if not self.test:raise ValueError("Master record required")
                     await self.db(self.store.report,self.key(),self.test["id"],s.copy())
-                await self.exchange({"action":"ack","command":expected,"request_id":s["request_id"]})
+                await self.ack(expected,s["request_id"])
+                self.audit.add(actor,name,self.key())
+            elif name=="popup_response":
+                result=popup_write(self.settings.value,s,a.get("id"),a.get("button"))
+                self.sim_writes[result["address"]]=result["value"]
+                self.audit.add(actor,name,result)
+            elif name=="download":
+                if s.get("sequence_on") or not s.get("connected"):raise ValueError("Download requires connected idle simulator")
+                recipe=self.settings.value["recipes"].get(a.get("recipe"));groups=a.get("groups",[])
+                if not recipe or not groups or any(g not in recipe for g in groups):raise ValueError("Invalid download selection")
+                self.sim_writes.update({g:recipe[g] for g in groups});self.audit.add(actor,name,groups)
             elif name in {"start","stop","fault","clear_fault","connect","request","popup","interlock","fault_ack"}:
                 await self.exchange(a)
                 if name in {"start","stop"}:
+                    self.logger.submit(self.telegram,self.test)
                     if self.test:await self.db(self.store.end,self.test["id"])
                     self.test=None;self.barcode=None
                 if name=="fault":self.barcode=None
             else:raise ValueError("Unsupported simulator action")
+    async def ack(self,command,request_id):
+        """Retry only ACK, never the committed database operation."""
+        for attempt in range(5):
+            if self.telegram.get("request_id")!=request_id:raise ValueError("Obsolete acknowledgement")
+            if self.telegram.get("pc_command")==0 and self.telegram.get("pc_ack")==command:return
+            try:
+                s=await self.exchange({"action":"ack","command":command,"request_id":request_id})
+                if s["pc_ack"]==command and s["pc_command"]==0:return
+            except ValueError:
+                if attempt==4:raise
+                await asyncio.sleep(.1)
+        raise RuntimeError("Acknowledgement verification failed")
     def state(self):
-        return {"mode":"SIMULATION ONLY","database_backend":self.backend,"profile_id":self.profile["id"],"telegram":self.telegram,"test":self.test,"probes":self.probes.snapshot(),"error":self.error}
+        return {"mode":"SIMULATION ONLY","database_backend":self.backend,"profile_id":self.profile["id"],"telegram":self.telegram,"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":active_popup(self.settings.value,self.telegram),"recipe":self.recipe,"sim_writes":self.sim_writes}
     async def close(self):
         self.task.cancel()
         try:await self.task
         except asyncio.CancelledError:pass
+        await asyncio.to_thread(self.logger.close)
         await self.transport.close();await self.db(self.store.close);self.dbpool.shutdown()
 @asynccontextmanager
 async def lifespan(app):
@@ -92,25 +132,134 @@ app.mount("/assets",StaticFiles(directory=ROOT/"frontend"),name="assets")
 async def profile():return app.state.runtime.profile
 @app.get("/")
 def index():return FileResponse(ROOT/"frontend/index.html")
+def require(permission):
+    def check(request: Request):
+        runtime=request.app.state.runtime
+        user=runtime.accounts.identify(request.cookies.get("dashboard_session"))
+        if not user:raise HTTPException(401,"Login required")
+        if permission not in user["permissions"]:raise HTTPException(403,"Access denied")
+        # Browser-origin writes must originate from the local application.
+        origin=request.headers.get("origin")
+        if request.method not in ("GET","HEAD") and origin and origin!=str(request.base_url).rstrip("/"):
+            raise HTTPException(403,"Invalid origin")
+        return user
+    return check
+
+@app.post("/api/login")
+async def login(a:dict,response:Response):
+    r=app.state.runtime
+    token=await asyncio.to_thread(r.accounts.login,a.get("name"),a.get("password"))
+    if not token:raise HTTPException(401,"Invalid credentials or retry limit")
+    response.set_cookie("dashboard_session",token,httponly=True,samesite="strict",max_age=28800)
+    user=r.accounts.identify(token);r.audit.add(user["name"],"login")
+    return user
+
+@app.get("/api/me")
+async def me(user=Depends(require("view"))):return user
+
+@app.post("/api/logout")
+async def logout(request:Request,response:Response,user=Depends(require("view"))):
+    app.state.runtime.accounts.sessions.pop(request.cookies.get("dashboard_session"),None)
+    response.delete_cookie("dashboard_session")
+    return {"ok":True}
+
 @app.get("/api/state")
-async def state():return app.state.runtime.state()
+async def state(user=Depends(require("view"))):return app.state.runtime.state()
+
 @app.post("/api/sim")
-async def action(a:dict):
-    try:await app.state.runtime.action(a);return app.state.runtime.state()
+async def action(a:dict,user=Depends(require("simulate"))):
+    if a.get("action")=="download" and "configure" not in user["permissions"]:raise HTTPException(403,"Access denied")
+    try:await app.state.runtime.action(a,user["name"]);return app.state.runtime.state()
     except (ValueError,RuntimeError) as e:raise HTTPException(409,str(e))
+
+@app.get("/api/settings")
+async def get_settings(user=Depends(require("configure"))):return app.state.runtime.settings.value
+
+@app.put("/api/settings")
+async def put_settings(a:dict,user=Depends(require("configure"))):
+    r=app.state.runtime
+    async with r.lock:
+        if r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":raise HTTPException(409,"Finish active logging first")
+        try:result=r.settings.save(a)
+        except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
+        r.audit.add(user["name"],"configuration saved");return result
+
+@app.get("/api/users")
+async def users(user=Depends(require("users"))):return app.state.runtime.accounts.list()
+
+@app.post("/api/users")
+async def put_user(a:dict,user=Depends(require("users"))):
+    r=app.state.runtime
+    try:await asyncio.to_thread(r.accounts.put,a["name"],a["password"],a["role"],a["permissions"])
+    except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
+    r.audit.add(user["name"],"user saved",a["name"]);return {"ok":True}
+
 @app.get("/api/reports")
-async def reports():
+async def reports(user=Depends(require("reports"))):
     r=app.state.runtime;return await r.db(r.store.history)
+
 @app.get("/api/reports/{uid}")
-async def detail(uid:str):
+async def detail(uid:str,user=Depends(require("reports"))):
     r=app.state.runtime;data=await r.db(r.store.detail,uid)
     if data is None:raise HTTPException(404,"Not found")
     return data
+
+@app.get("/api/reports/{uid}/export/{fmt}")
+async def report_export(uid:str,fmt:str,user=Depends(require("reports"))):
+    data=await detail(uid,user)
+    if fmt=="xlsx":
+        content=await asyncio.to_thread(viewers.excel,["Section","Parameter","Value"],viewers.report_rows(data));mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    elif fmt=="pdf":content=await asyncio.to_thread(viewers.pdf,data);mime="application/pdf"
+    else:raise HTTPException(400,"Unknown export format")
+    return Response(content,media_type=mime,headers={"Content-Disposition":f"attachment; filename=report.{fmt}"})
+
+@app.get("/api/logs")
+async def logs(user=Depends(require("logs"))):
+    return await asyncio.to_thread(viewers.manifests,app.state.runtime.data)
+
+@app.get("/api/logs/{ident}")
+async def log_data(ident:str,channels:str="",start:int=0,count:int=1000,user=Depends(require("logs"))):
+    try:return await asyncio.to_thread(viewers.tdms_view,app.state.runtime.data,ident,channels.split(",") if channels else [],start,count)
+    except ValueError as e:raise HTTPException(400,str(e))
+
+@app.get("/api/logs/{ident}/export/{fmt}")
+async def log_export(ident:str,fmt:str,channels:str="",start:int=0,count:int=1000,user=Depends(require("logs"))):
+    d=await log_data(ident,channels,start,count,user)
+    if fmt=="xlsx":
+        content=await asyncio.to_thread(viewers.excel,d["channels"],d["rows"]);mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    elif fmt=="txt":
+        content="\t".join(d["channels"])+"\n"+"\n".join("\t".join(map(str,row)) for row in d["rows"]);mime="text/plain"
+    else:raise HTTPException(400,"Unknown export")
+    return Response(content,media_type=mime,headers={"Content-Disposition":f"attachment; filename=data.{fmt}"})
+
+@app.get("/api/audit")
+async def events(user=Depends(require("users"))):return app.state.runtime.audit.tail()
+
+@app.post("/api/backup")
+async def backup(user=Depends(require("backup"))):
+    r=app.state.runtime
+    if r.backend!="sqlite":raise HTTPException(409,"Server database backup requires dedicated provider implementation")
+    def copy_db():
+        target=r.data/"backups";target.mkdir(exist_ok=True)
+        dst=target/(uuid.uuid4().hex+".sqlite")
+        with sqlite3.connect(dst) as out:r.store.db.backup(out)
+        with sqlite3.connect(dst) as check:
+            if check.execute("PRAGMA integrity_check").fetchone()[0]!="ok":raise RuntimeError("Backup integrity failure")
+        return dst.name
+    return {"file":await r.db(copy_db)}
+
 @app.websocket("/ws")
 async def stream(ws:WebSocket):
-    await ws.accept();r=app.state.runtime
+    r=app.state.runtime
+    origin=ws.headers.get("origin")
+    if (origin and origin!=str(ws.base_url).rstrip("/").replace("ws://","http://").replace("wss://","https://")) or not r.accounts.identify(ws.cookies.get("dashboard_session")):
+        await ws.close(code=1008);return
+    await ws.accept()
     try:
         while True:
+            user=r.accounts.identify(ws.cookies.get("dashboard_session"))
+            if not user or "view" not in user["permissions"]:
+                await ws.close(code=1008);return
             with r.probes.measure("Display","UI.STREAM",r.key()):await ws.send_json(r.state())
             await asyncio.sleep(r.profile["screen_ms"]/1000)
     except (WebSocketDisconnect,RuntimeError):pass

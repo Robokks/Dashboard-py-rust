@@ -5,3 +5,6 @@ Run from repo root: cargo build --release --manifest-path core/Cargo.toml; pytho
 
 ## Increment 0.2 modular foundation
 Two example project profiles, profile validation, shared web presentation with separate CSS and JavaScript, profile-specific display mappings and configurable polling/stream periods; storage abstraction with optional SQLAlchemy MySQL and SQL Server prototype adapters. SQLite remains default. Remote database credentials supplied at runtime, no fallback. Tests added; real MySQL/MSSQL servers and HIL not verified; production database rollover, configuration UI and full dynamic widgets pending.
+
+## Increment 0.3 simulator feature expansion
+Added local accounts/session permissions, settings persistence, simulated recipe writes and dynamic popup responses, independent TDMS logging worker with regular and one-hour critical retention/post-trigger, historical file viewer/export, generic report Excel/PDF export, audit and SQLite backup. Actual serial COM and physical PLC, remote backup/rollover, durable restart ACK state, full workbook editors, final report template, production security/installer/endurance/HIL remain pending. New code must pass CI; no production claim. Configuration editor is JSON-based at this stage. Critical checkpoint cadence 30 seconds; crash recovery and large load validation pending.

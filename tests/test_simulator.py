@@ -9,7 +9,9 @@ def test_full_cycle(tmp_path,monkeypatch):
     if not path.exists():pytest.skip("build Rust release first")
     monkeypatch.setenv("DASHBOARD_CORE",str(path.resolve()))
     monkeypatch.setenv("DASHBOARD_DATA",str(tmp_path))
+    monkeypatch.setenv("DASHBOARD_BOOTSTRAP_PASSWORD","test-password-123")
     with TestClient(app) as c:
+        assert c.post("/api/login",json={"name":"admin","password":"test-password-123"}).status_code==200
         def send(action,**kw):
             r=c.post("/api/sim",json={"action":action,**kw})
             assert r.status_code==200,r.text
