@@ -43,6 +43,8 @@ class Runtime:
         self.data=data
         self.settings=Settings(data);self.accounts=Accounts(data);self.audit=Audit(data)
         self.recipe=None;self.sim_writes={}
+        self.auto_commands=os.getenv("DASHBOARD_AUTO_COMMANDS","1")!="0"
+        self.sequence_actor=None;self.command_error=None;self.command_retries=0
         self.store=await self.db(open_storage,data/"sim.sqlite",self.backend)
         self.logger=LoggingEngine(data,self.settings)
         binary="dashboard-core.exe" if os.name=="nt" else "dashboard-core"
@@ -51,11 +53,38 @@ class Runtime:
         self.scanner=BarcodeReader(self.settings);self.resources=ResourceMonitor(data);self.resource_data={}
         self.scan_fields={};self.scan_key=None;self.fault_tasks=set();self.fault_pending=set();self.db_error=None;self.last_poll=None;self.poll_overruns=0;self.poll_interval=0
         self.task=asyncio.create_task(self.poll());self.resource_task=asyncio.create_task(self.monitor())
+        self.command_task=asyncio.create_task(self.process_commands())
     async def exchange(self,action):
         """Capture telemetry at a named probe point; store only complete responses."""
         with self.probes.measure("PLC","PLC."+action["action"].upper(),self.key()):
             self.telegram=await self.transport.exchange(action)
         return self.telegram
+    async def process_commands(self):
+        """Automatic command service, independent of the display and polling loop."""
+        prior=None;attempts=0
+        while True:
+            await asyncio.sleep(.1)
+            if not self.auto_commands or not self.sequence_actor:continue
+            s=self.telegram
+            if not s.get("connected") or not s.get("sequence_on") or s.get("bench_status")==2:continue
+            cmd=s.get("pc_command",0)
+            key=(self.key(),cmd)
+            if key!=prior:prior=key;attempts=0;self.command_error=None;self.command_retries=0
+            if attempts>=5:continue
+            if cmd==1 and self.scan_fields.get("serial"):
+                if self.settings.value["barcode"]["scan_order"]=="part_serial" and not self.scan_fields.get("part"):continue
+                action={"action":"barcode",**self.scan_fields}
+            elif cmd==2 and self.barcode:action={"action":"timestamp"}
+            elif cmd==6 and self.test:action={"action":"datalog"}
+            else:continue
+            try:
+                await self.action(action,self.sequence_actor)
+                self.command_error=None
+            except Exception as exc:
+                # A manual action may have completed this request during lock acquisition.
+                if self.telegram.get("pc_command")!=cmd or self.key()!=key[0]:continue
+                attempts+=1;self.command_retries=attempts;self.command_error=type(exc).__name__
+                await asyncio.sleep(min(2,.2*attempts))
     async def monitor(self):
         while True:
             try:self.resource_data=await asyncio.to_thread(self.resources.read)
@@ -137,6 +166,7 @@ class Runtime:
             elif name in {"start","stop","fault","clear_fault","connect","request","popup","interlock","fault_ack"}:
                 await self.exchange(a)
                 if name in {"start","stop"}:
+                    self.sequence_actor=actor if name=="start" else None
                     self.logger.submit(self.telegram,self.test)
                     if self.test:await self.db(self.store.end,self.test["id"])
                     self.test=None;self.barcode=None
@@ -155,8 +185,10 @@ class Runtime:
                 await asyncio.sleep(.1)
         raise RuntimeError("Acknowledgement verification failed")
     def state(self):
-        return {"mode":"SIMULATION ONLY","database_backend":self.backend,"profile_id":self.profile["id"],"telegram":self.telegram,"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":active_popup(self.settings.value,self.telegram),"recipe":self.recipe,"sim_writes":self.sim_writes,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error}
+        return {"mode":"SIMULATION ONLY","database_backend":self.backend,"profile_id":self.profile["id"],"telegram":self.telegram,"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":active_popup(self.settings.value,self.telegram),"recipe":self.recipe,"sim_writes":self.sim_writes,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries}
     async def close(self):
+        self.command_task.cancel()
+        await asyncio.gather(self.command_task,return_exceptions=True)
         self.resource_task.cancel()
         self.task.cancel()
         try:await self.task

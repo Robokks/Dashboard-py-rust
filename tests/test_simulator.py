@@ -7,6 +7,7 @@ from desktop.app import app
 def test_full_cycle(tmp_path,monkeypatch):
     path=Path("core/target/release")/("dashboard-core.exe" if os.name=="nt" else "dashboard-core")
     if not path.exists():pytest.skip("build Rust release first")
+    monkeypatch.setenv("DASHBOARD_AUTO_COMMANDS","0")
     monkeypatch.setenv("DASHBOARD_CORE",str(path.resolve()))
     monkeypatch.setenv("DASHBOARD_DATA",str(tmp_path))
     monkeypatch.setenv("DASHBOARD_BOOTSTRAP_PASSWORD","test-password-123")

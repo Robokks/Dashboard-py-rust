@@ -11,7 +11,7 @@ from playwright.sync_api import sync_playwright
 def main():
     output=Path("qa-results");output.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:
-        env={**os.environ,"DASHBOARD_DATA":temp,"DASHBOARD_BOOTSTRAP_PASSWORD":"gui-test-password"}
+        env={**os.environ,"DASHBOARD_DATA":temp,"DASHBOARD_BOOTSTRAP_PASSWORD":"gui-test-password","DASHBOARD_AUTO_COMMANDS":"0"}
         server=subprocess.Popen([sys.executable,"-m","uvicorn","desktop.app:app","--host","127.0.0.1","--port","18765"],env=env)
         try:
             for _ in range(150):

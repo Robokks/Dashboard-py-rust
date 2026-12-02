@@ -14,6 +14,7 @@ def test_formula_escape():
 def test_auth_and_integration(tmp_path,monkeypatch):
     exe=Path("core/target/release")/("dashboard-core.exe" if os.name=="nt" else "dashboard-core")
     assert exe.exists(),"Build Rust executable before integration tests"
+    monkeypatch.setenv("DASHBOARD_AUTO_COMMANDS","0")
     monkeypatch.setenv("DASHBOARD_CORE",str(exe.resolve()))
     monkeypatch.setenv("DASHBOARD_DATA",str(tmp_path))
     monkeypatch.setenv("DASHBOARD_BOOTSTRAP_PASSWORD","integration-password")
