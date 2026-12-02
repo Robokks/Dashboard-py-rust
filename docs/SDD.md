@@ -50,3 +50,6 @@ Load external XLS/CSV with strict schema and version; separate source values vs 
 Popup manager keyed by trigger kind/value and sequence context; open/close driven by PLC state, buttons disabled while pending, media stopped on close; no closure on button ACK or video end. Fault overrides. Unknown fault ID visible.
 Diagnostics: operation code vs unique correlation ID, nonblocking metrics, bounded event log and health monitor; no independent polling. Mask credentials.
 Security: no direct browser PLC access, authenticated API/IPC, role checks, write allowlists, protected credentials, audited changes. Keep safety in PLC. 
+
+## Revision: universal architecture
+Database Engine uses storage adapter boundary for MySQL, Microsoft SQL Server and SQLite simulation; project profile controls display and engine configuration. See UNIVERSAL_PLATFORM.md. SQL Server production migrations and rollover remain to be qualified.

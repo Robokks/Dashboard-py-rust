@@ -5,3 +5,6 @@ pytest>=8,<10
 httpx>=0.28,<1
 nptdms>=1.9,<2
 numpy>=1.26,<3
+SQLAlchemy>=2.0,<3
+PyMySQL>=1.1,<2
+pyodbc>=5.2,<6

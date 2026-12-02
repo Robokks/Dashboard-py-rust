@@ -78,3 +78,6 @@ Unit, integration, simulator, hardware, GUI, fault injection, security, data int
 
 ## Open site inputs (do not block simulator)
 PLC model/frame/address map, data layouts and word order, exact handshakes/request identity/reset, external source schemas, trial/unique/timestamp definitions, fault/interlock no-ID mapping, shift rules, rig mimic/result tags, report template, final sample/channel counts and limits. No software or hardware tests completed by documentation alone.
+
+## REQ-26 universal modular platform and database portability
+Use reusable engine and widget interfaces with versioned project profiles. Current rig is one configuration, not hardcoded platform behavior. Support selectable MySQL or Microsoft SQL Server for deployment; SQLite for standalone simulator tests. All production database semantics (Master Log, repeat allocation, report snapshot, year/size rollover and backup) must be equivalent across MySQL and MSSQL. See UNIVERSAL_PLATFORM.md. No hardware-specific source changes for supported configuration changes.

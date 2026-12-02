@@ -1,0 +1,196 @@
+{
+  "schema_version": 1,
+  "company": "DYNASPEDE",
+  "client": "CLIENT / DEMO LAB",
+  "poll_ms": 50,
+  "screen_ms": 100,
+  "tags": [
+    {
+      "id": "speed",
+      "label": "Speed",
+      "unit": "rpm"
+    },
+    {
+      "id": "torque",
+      "label": "Torque",
+      "unit": "Nm"
+    },
+    {
+      "id": "power",
+      "label": "Power",
+      "unit": "kW"
+    },
+    {
+      "id": "pressure",
+      "label": "Pressure",
+      "unit": "bar"
+    },
+    {
+      "id": "temperature",
+      "label": "Temperature",
+      "unit": "°C"
+    },
+    {
+      "id": "elapsed_ms",
+      "label": "Test runtime",
+      "unit": "ms"
+    },
+    {
+      "id": "rig_runtime_ms",
+      "label": "Rig runtime",
+      "unit": "ms"
+    },
+    {
+      "id": "cycle_time_ms",
+      "label": "Cycle time",
+      "unit": "ms"
+    },
+    {
+      "id": "step",
+      "label": "Step",
+      "unit": ""
+    },
+    {
+      "id": "heartbeat",
+      "label": "Heartbeat",
+      "unit": ""
+    },
+    {
+      "id": "pc_command",
+      "label": "PC request",
+      "unit": ""
+    },
+    {
+      "id": "pc_ack",
+      "label": "PC ACK",
+      "unit": ""
+    },
+    {
+      "id": "request_id",
+      "label": "Request ID",
+      "unit": ""
+    },
+    {
+      "id": "popup_id",
+      "label": "Popup ID",
+      "unit": ""
+    },
+    {
+      "id": "interlock_id",
+      "label": "Interlock",
+      "unit": ""
+    },
+    {
+      "id": "bench_status",
+      "label": "Bench status",
+      "unit": ""
+    },
+    {
+      "id": "machine_mode",
+      "label": "Mode",
+      "unit": ""
+    },
+    {
+      "id": "revision",
+      "label": "Revision",
+      "unit": ""
+    }
+  ],
+  "details": [
+    [
+      "serial",
+      "Serial",
+      ""
+    ],
+    [
+      "repeat_no",
+      "Repeat",
+      ""
+    ],
+    [
+      "model",
+      "Model",
+      ""
+    ],
+    [
+      "part",
+      "Part",
+      ""
+    ],
+    [
+      "rig_runtime_ms",
+      "Rig runtime",
+      "ms"
+    ],
+    [
+      "cycle_time_ms",
+      "Cycle time",
+      "ms"
+    ]
+  ],
+  "digital": [
+    "speed",
+    "torque",
+    "power",
+    "pressure",
+    "temperature",
+    "elapsed_ms",
+    "rig_runtime_ms",
+    "cycle_time_ms",
+    "step",
+    "heartbeat",
+    "pc_command",
+    "pc_ack",
+    "request_id",
+    "popup_id",
+    "interlock_id",
+    "bench_status",
+    "machine_mode",
+    "revision"
+  ],
+  "steps": {
+    "2": "Waiting for component",
+    "12": "Test in progress"
+  },
+  "faults": {
+    "205": {
+      "name": "Simulated drive overload",
+      "cause": "Simulated fault injection",
+      "remedy": "Clear simulator fault from test panel."
+    }
+  },
+  "interlocks": {
+    "101": "Guard interlock (simulated)"
+  },
+  "id": "transmission-demo",
+  "title": "Transmission Test Rig",
+  "mimic": [
+    "Input drive",
+    "Transmission",
+    "Load drive"
+  ],
+  "overview": [
+    "speed",
+    "torque",
+    "power",
+    "pressure"
+  ],
+  "results": [
+    "speed",
+    "torque",
+    "power",
+    "pc_ack"
+  ],
+  "trend": [
+    {
+      "tag": "speed",
+      "max": 2000,
+      "color": "#38bdf8"
+    },
+    {
+      "tag": "torque",
+      "max": 500,
+      "color": "#42d9a0"
+    }
+  ]
+}

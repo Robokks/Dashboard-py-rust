@@ -1,0 +1,95 @@
+"""Portable SQLAlchemy repository for simulator testing against MySQL or SQL Server.
+Uses pre-created database; creates prototype tables only. Production migrations,
+rollover, audit and backups require separate qualification.
+"""
+import json
+import uuid
+from sqlalchemy import (create_engine, MetaData, Table, Column, Unicode, UnicodeText,
+                        Integer, UniqueConstraint, select, insert, update, func)
+from sqlalchemy.exc import IntegrityError
+from desktop.store import now
+
+class RelationalStore:
+    def __init__(self, url):
+        self.engine = create_engine(url, pool_pre_ping=True, hide_parameters=True)
+        m = MetaData()
+        self.master = Table("dashboard_master", m,
+            Column("id",Unicode(32),primary_key=True),
+            Column("request",Unicode(128),nullable=False,unique=True),
+            Column("serial",Unicode(100),nullable=False),
+            Column("repeat_no",Integer,nullable=False),
+            Column("part",Unicode(100)),Column("model",Unicode(100)),
+            Column("operator",Unicode(100)),Column("shift",Unicode(32)),
+            Column("started",Unicode(40)),Column("ended",Unicode(40)),
+            UniqueConstraint("serial","repeat_no",name="uq_dashboard_serial_repeat"))
+        self.reports = Table("dashboard_report",m,
+            Column("request",Unicode(128),primary_key=True),
+            Column("test_id",Unicode(32),nullable=False,index=True),
+            Column("captured",Unicode(40)),Column("payload",UnicodeText,nullable=False))
+        self.faults = Table("dashboard_fault",m,
+            Column("id",Unicode(32),primary_key=True),
+            Column("fault_id",Integer,nullable=False),
+            Column("captured",Unicode(40)),Column("payload",UnicodeText,nullable=False))
+        try:
+            m.create_all(self.engine)
+        except Exception:
+            self.engine.dispose()
+            raise
+
+    def register(self,key,serial,part,model):
+        """Use unique constraints + bounded retry on competing repeat allocations."""
+        if not serial.strip() or max(len(serial),len(part),len(model)) > 100:
+            raise ValueError("Invalid component identification")
+        t=self.master
+        for attempt in range(5):
+            try:
+                with self.engine.begin() as c:
+                    row=c.execute(select(t).where(t.c.request==key)).mappings().first()
+                    if row:
+                        if (row["serial"],row["part"],row["model"]) != (serial,part,model):
+                            raise ValueError("Request key already bound to different data")
+                        return dict(row)
+                    repeat=c.execute(select(func.coalesce(func.max(t.c.repeat_no),-1)).where(t.c.serial==serial)).scalar_one()+1
+                    result=dict(id=uuid.uuid4().hex,request=key,serial=serial,repeat_no=repeat,part=part,model=model,operator="Demo operator",shift="Demo",started=now(),ended=None)
+                    c.execute(insert(t).values(**result))
+                    return result
+            except IntegrityError:
+                if attempt==4:
+                    raise RuntimeError("Concurrent repeat allocation conflict") from None
+        raise RuntimeError("Repeat allocation failed")
+
+    def report(self,key,test_id,snapshot):
+        """Commit one snapshot; recover duplicate request without replacing payload."""
+        t=self.reports
+        try:
+            with self.engine.begin() as c:
+                c.execute(insert(t).values(request=key,test_id=test_id,captured=now(),payload=json.dumps(snapshot,allow_nan=False)))
+        except IntegrityError:
+            with self.engine.connect() as c:
+                existing=c.execute(select(t.c.test_id).where(t.c.request==key)).scalar_one_or_none()
+            if existing!=test_id:
+                raise RuntimeError("Report request collision") from None
+
+    def fault(self,fid,snapshot):
+        with self.engine.begin() as c:
+            c.execute(insert(self.faults).values(id=uuid.uuid4().hex,fault_id=fid,captured=now(),payload=json.dumps(snapshot,allow_nan=False)))
+
+    def end(self,uid):
+        t=self.master
+        with self.engine.begin() as c:
+            c.execute(update(t).where(t.c.id==uid,t.c.ended.is_(None)).values(ended=now()))
+
+    def history(self):
+        with self.engine.connect() as c:
+            return [dict(x) for x in c.execute(select(self.master).order_by(self.master.c.started.desc()).limit(1000)).mappings()]
+
+    def detail(self,uid):
+        with self.engine.connect() as c:
+            row=c.execute(select(self.master).where(self.master.c.id==uid)).mappings().first()
+            if row is None:
+                return None
+            t=self.reports
+            return {"general":dict(row),"report":[json.loads(x) for x in c.execute(select(t.c.payload).where(t.c.test_id==uid).order_by(t.c.captured,t.c.request)).scalars()]}
+
+    def close(self):
+        self.engine.dispose()
