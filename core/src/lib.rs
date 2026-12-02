@@ -13,11 +13,11 @@ impl Default for Telegram {
 }
 #[derive(Debug,Deserialize)]
 #[serde(tag="action",rename_all="snake_case")]
-pub enum Action { Poll{dt_ms:u64}, Start, Stop, Fault{index:usize,id:i32}, ClearFault{index:usize}, Connect{enabled:bool}, Request{command:u16}, Ack{command:u16,request_id:u64}, FaultAck, Popup{id:u16}, Interlock{id:u16} }
+pub enum Action { Poll{dt_ms:u64}, Start, Stop, Fault{index:usize,id:i32}, ClearFault{index:usize}, Connect{enabled:bool}, Request{command:u16}, Ack{command:u16,request_id:u64}, FaultAck, Popup{id:u16}, Interlock{id:u16}, InjectAckFailure{count:u16} }
 /// The adapter boundary supports future HIL implementations; simulator is the only implementation.
 pub trait PlcAdapter { fn execute(&mut self, action:Action)->Result<Telegram,&'static str>; }
 #[derive(Default)]
-pub struct Simulator { state:Telegram }
+pub struct Simulator { state:Telegram, ack_failures:u16 }
 impl PlcAdapter for Simulator {
  fn execute(&mut self,action:Action)->Result<Telegram,&'static str>{
   let s=&mut self.state;
@@ -29,10 +29,11 @@ impl PlcAdapter for Simulator {
    Action::ClearFault{index}=>{*s.faults.get_mut(index).ok_or("invalid index")?=-1;},
    Action::Connect{enabled}=>s.connected=enabled,
    Action::Request{command}=>{if !s.connected||!s.sequence_on||s.pc_command!=0||s.faults.iter().any(|x|*x != -1)||![1,2,6].contains(&command){return Err("request unavailable");}s.request_id+=1;s.pc_command=command;s.pc_ack=0;},
-   Action::Ack{command,request_id}=>{if !s.connected||s.pc_command==0||s.pc_command!=command||s.request_id!=request_id{return Err("ack mismatch");}s.pc_ack=command;s.pc_command=0;if command==2{s.step=12;}},
+   Action::Ack{command,request_id}=>{if !s.connected||s.pc_command==0||s.pc_command!=command||s.request_id!=request_id{return Err("ack mismatch");}if self.ack_failures>0{self.ack_failures-=1;return Err("injected acknowledgement failure");}s.pc_ack=command;s.pc_command=0;if command==2{s.step=12;}},
    Action::FaultAck=>{if !s.connected{return Err("offline");}},
    Action::Popup{id}=>{s.popup_id=id;},
-   Action::Interlock{id}=>{s.interlock_id=id;}
+   Action::Interlock{id}=>{s.interlock_id=id;},
+   Action::InjectAckFailure{count}=>{if count>20{return Err("too many injected failures");}self.ack_failures=count;}
   }
   let fault=s.faults.iter().any(|x|*x != -1);
   s.bench_status=if fault{2}else if s.sequence_on{1}else{0};
@@ -52,5 +53,6 @@ mod tests{
  use super::*;
  #[test]fn lifecycle(){let mut s=Simulator::default();s.execute(Action::Start).unwrap();let r=s.execute(Action::Request{command:2}).unwrap();assert!(s.execute(Action::Ack{command:2,request_id:r.request_id+1}).is_err());s.execute(Action::Ack{command:2,request_id:r.request_id}).unwrap();assert!(s.execute(Action::Poll{dt_ms:50}).unwrap().speed>0.);assert!(!s.execute(Action::Stop).unwrap().sequence_on);}
  #[test]fn fault_ack_does_not_clear(){let mut s=Simulator::default();s.execute(Action::Fault{index:0,id:205}).unwrap();assert_eq!(s.execute(Action::FaultAck).unwrap().faults[0],205);assert_eq!(s.execute(Action::ClearFault{index:0}).unwrap().bench_status,0);}
+ #[test]fn ack_fault_injection(){let mut s=Simulator::default();s.execute(Action::Start).unwrap();let r=s.execute(Action::Request{command:6}).unwrap();s.execute(Action::InjectAckFailure{count:2}).unwrap();for _ in 0..2{assert!(s.execute(Action::Ack{command:6,request_id:r.request_id}).is_err());}assert_eq!(s.execute(Action::Ack{command:6,request_id:r.request_id}).unwrap().pc_ack,6);}
  #[test]fn disconnect(){let mut s=Simulator::default();s.execute(Action::Connect{enabled:false}).unwrap();assert!(s.execute(Action::Start).is_err());assert!(!s.execute(Action::Poll{dt_ms:50}).unwrap().connected);}
 }

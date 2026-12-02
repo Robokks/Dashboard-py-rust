@@ -20,6 +20,10 @@ class Transport:
             if "error" in result:raise ValueError(result["error"])
             return result["snapshot"]
     async def close(self):
-        self.process.stdin.close()
+        if self.process.stdin:
+            try:self.process.stdin.close()
+            except (OSError,RuntimeError):pass
         try:await asyncio.wait_for(self.process.wait(),2)
-        except asyncio.TimeoutError:self.process.kill();await self.process.wait()
+        except asyncio.TimeoutError:
+            if self.process.returncode is None:self.process.kill()
+            await self.process.wait()

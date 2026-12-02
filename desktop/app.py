@@ -45,11 +45,13 @@ class Runtime:
         self.recipe=None;self.sim_writes={}
         self.auto_commands=os.getenv("DASHBOARD_AUTO_COMMANDS","1")!="0"
         self.sequence_actor=None;self.command_error=None;self.command_retries=0
+        self.ack_retries=0;self.restarts=0
         self.store=await self.db(open_storage,data/"sim.sqlite",self.backend)
         self.logger=LoggingEngine(data,self.settings)
         binary="dashboard-core.exe" if os.name=="nt" else "dashboard-core"
         default=ROOT/("bin" if getattr(sys,"frozen",False) else "core/target/release")/binary
-        await self.transport.start(os.getenv("DASHBOARD_CORE",str(default)))
+        self.binary=os.getenv("DASHBOARD_CORE",str(default))
+        await self.transport.start(self.binary)
         self.scanner=BarcodeReader(self.settings);self.resources=ResourceMonitor(data);self.resource_data={}
         self.scan_fields={};self.scan_key=None;self.fault_tasks=set();self.fault_pending=set();self.db_error=None;self.last_poll=None;self.poll_overruns=0;self.poll_interval=0
         self.task=asyncio.create_task(self.poll());self.resource_task=asyncio.create_task(self.monitor())
@@ -59,6 +61,23 @@ class Runtime:
         with self.probes.measure("PLC","PLC."+action["action"].upper(),self.key()):
             self.telegram=await self.transport.exchange(action)
         return self.telegram
+    async def recover_simulator(self):
+        """A process restart invalidates old request IDs. Never replay obsolete writes."""
+        async with self.lock:
+            if not self.transport.broken:return
+            await self.transport.close()
+            old=self.test
+            self.test=None;self.barcode=None;self.recipe=None;self.sequence_actor=None
+            self.session=uuid.uuid4().hex;self.scanner.generation=None
+            self.scan_fields={};self.scan_key=None;self.faults.clear()
+            self.logger.submit({**self.telegram,"sequence_on":False,"connected":False},old)
+            if old:
+                try:await self.db(self.store.end,old["id"])
+                except Exception:self.db_error="Interrupted test could not be closed"
+            await self.transport.start(self.binary)
+            self.restarts+=1
+            self.telegram={}
+            self.audit.add("system","simulator restarted","Previous sequence interrupted; no command replay")
     async def process_commands(self):
         """Automatic command service, independent of the display and polling loop."""
         prior=None;attempts=0
@@ -121,7 +140,12 @@ class Runtime:
                 self.logger.submit(s,self.test)
                 self.error=None
             except asyncio.CancelledError:raise
-            except Exception as e:self.error=str(e)
+            except Exception as e:
+                self.error=str(e)
+                if self.transport.broken:
+                    await asyncio.sleep(.5)
+                    try:await self.recover_simulator()
+                    except Exception as recovery:self.error=type(recovery).__name__
             remaining=self.profile["poll_ms"]/1000-(monotonic()-start)
             if remaining<0:self.poll_overruns+=1
             await asyncio.sleep(max(0,remaining))
@@ -163,7 +187,7 @@ class Runtime:
                 recipe=self.settings.value["recipes"].get(a.get("recipe"));groups=a.get("groups",[])
                 if not recipe or not groups or any(g not in recipe for g in groups):raise ValueError("Invalid download selection")
                 self.sim_writes.update({g:recipe[g] for g in groups});self.audit.add(actor,name,groups)
-            elif name in {"start","stop","fault","clear_fault","connect","request","popup","interlock","fault_ack"}:
+            elif name in {"start","stop","fault","clear_fault","connect","request","popup","interlock","fault_ack","inject_ack_failure"}:
                 await self.exchange(a)
                 if name in {"start","stop"}:
                     self.sequence_actor=actor if name=="start" else None
@@ -181,11 +205,12 @@ class Runtime:
                 s=await self.exchange({"action":"ack","command":command,"request_id":request_id})
                 if s["pc_ack"]==command and s["pc_command"]==0:return
             except ValueError:
+                self.ack_retries+=1
                 if attempt==4:raise
                 await asyncio.sleep(.1)
         raise RuntimeError("Acknowledgement verification failed")
     def state(self):
-        return {"mode":"SIMULATION ONLY","database_backend":self.backend,"profile_id":self.profile["id"],"telegram":self.telegram,"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":active_popup(self.settings.value,self.telegram),"recipe":self.recipe,"sim_writes":self.sim_writes,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries}
+        return {"mode":"SIMULATION ONLY","database_backend":self.backend,"profile_id":self.profile["id"],"telegram":self.telegram,"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":active_popup(self.settings.value,self.telegram),"recipe":self.recipe,"sim_writes":self.sim_writes,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
         self.command_task.cancel()
         await asyncio.gather(self.command_task,return_exceptions=True)
@@ -248,7 +273,7 @@ async def me(user=Depends(require("view"))):return user
 
 @app.post("/api/logout")
 async def logout(request:Request,response:Response,user=Depends(require("view"))):
-    app.state.runtime.accounts.sessions.pop(request.cookies.get("dashboard_session"),None)
+    app.state.runtime.accounts.logout(request.cookies.get("dashboard_session"))
     response.delete_cookie("dashboard_session")
     return {"ok":True}
 

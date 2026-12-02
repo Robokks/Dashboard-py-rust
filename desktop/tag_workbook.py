@@ -2,6 +2,7 @@
 from io import BytesIO
 from openpyxl import Workbook,load_workbook
 import re
+from zipfile import ZipFile
 SHEETS=("Telegram","SystemSetup","Calibration","Report","Fault","Recipe","PCWrite")
 FIELDS=("name","address","type","count","source")
 TYPES={"real","integer","boolean","string"}
@@ -29,6 +30,9 @@ def export_tags(rows):
     out=BytesIO();book.save(out);return out.getvalue()
 def import_tags(data):
     if len(data)>4*1024*1024:raise ValueError("Workbook exceeds 4 MB")
+    with ZipFile(BytesIO(data)) as archive:
+        if len(archive.infolist())>100 or sum(item.file_size for item in archive.infolist())>32*1024*1024:
+            raise ValueError("Workbook expansion limit exceeded")
     book=load_workbook(BytesIO(data),read_only=True,data_only=False)
     rows=[]
     try:
