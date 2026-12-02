@@ -1,0 +1,9 @@
+core/target/
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+local-data/
+dist/
+build/
+.env

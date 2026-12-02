@@ -1,0 +1,56 @@
+//! Deterministic software PLC. No hardware writes are implemented.
+use serde::{Deserialize,Serialize};
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Telegram {
+ pub revision:u64,pub sequence_on:bool,pub bench_status:u8,pub machine_mode:u8,
+ pub heartbeat:u16,pub step:u16,pub interlock_id:u16,pub popup_id:u16,
+ pub pc_command:u16,pub request_id:u64,pub pc_ack:u16,pub faults:Vec<i32>,
+ pub connected:bool,pub elapsed_ms:u64,pub speed:f64,pub torque:f64,pub pressure:f64,
+ pub temperature:f64,pub power:f64,pub rig_runtime_ms:u64,pub cycle_time_ms:u64
+}
+impl Default for Telegram {
+ fn default()->Self {Self{revision:0,sequence_on:false,bench_status:0,machine_mode:0,heartbeat:0,step:0,interlock_id:0,popup_id:0,pc_command:0,request_id:0,pc_ack:0,faults:vec![-1;16],connected:true,elapsed_ms:0,speed:0.,torque:0.,pressure:0.,temperature:30.,power:0.,rig_runtime_ms:0,cycle_time_ms:0}}
+}
+#[derive(Debug,Deserialize)]
+#[serde(tag="action",rename_all="snake_case")]
+pub enum Action { Poll{dt_ms:u64}, Start, Stop, Fault{index:usize,id:i32}, ClearFault{index:usize}, Connect{enabled:bool}, Request{command:u16}, Ack{command:u16,request_id:u64}, FaultAck, Popup{id:u16}, Interlock{id:u16} }
+/// The adapter boundary supports future HIL implementations; simulator is the only implementation.
+pub trait PlcAdapter { fn execute(&mut self, action:Action)->Result<Telegram,&'static str>; }
+#[derive(Default)]
+pub struct Simulator { state:Telegram }
+impl PlcAdapter for Simulator {
+ fn execute(&mut self,action:Action)->Result<Telegram,&'static str>{
+  let s=&mut self.state;
+  match action {
+   Action::Poll{dt_ms}=>{if dt_ms>10000{return Err("invalid poll interval");}if s.connected{s.heartbeat=s.heartbeat.wrapping_add(1);}if s.sequence_on{s.elapsed_ms+=dt_ms;s.rig_runtime_ms+=dt_ms;}},
+   Action::Start=>{if !s.connected||s.sequence_on||s.faults.iter().any(|x|*x != -1){return Err("start unavailable");}s.sequence_on=true;s.elapsed_ms=0;s.step=2;s.pc_ack=0;},
+   Action::Stop=>{s.sequence_on=false;s.pc_command=0;s.step=0;s.popup_id=0;s.interlock_id=0;},
+   Action::Fault{index,id}=>{if id<0{return Err("invalid fault ID");}*s.faults.get_mut(index).ok_or("invalid index")?=id;s.popup_id=0;s.pc_command=0;},
+   Action::ClearFault{index}=>{*s.faults.get_mut(index).ok_or("invalid index")?=-1;},
+   Action::Connect{enabled}=>s.connected=enabled,
+   Action::Request{command}=>{if !s.connected||!s.sequence_on||s.pc_command!=0||s.faults.iter().any(|x|*x != -1)||![1,2,6].contains(&command){return Err("request unavailable");}s.request_id+=1;s.pc_command=command;s.pc_ack=0;},
+   Action::Ack{command,request_id}=>{if !s.connected||s.pc_command==0||s.pc_command!=command||s.request_id!=request_id{return Err("ack mismatch");}s.pc_ack=command;s.pc_command=0;if command==2{s.step=12;}},
+   Action::FaultAck=>{if !s.connected{return Err("offline");}},
+   Action::Popup{id}=>{s.popup_id=id;},
+   Action::Interlock{id}=>{s.interlock_id=id;}
+  }
+  let fault=s.faults.iter().any(|x|*x != -1);
+  s.bench_status=if fault{2}else if s.sequence_on{1}else{0};
+  let running=s.sequence_on&&!fault&&s.interlock_id==0&&s.step==12;
+  let t=s.elapsed_ms as f64/1000.;
+  s.speed=if running{1450.+60.*t.sin()}else{0.};
+  s.torque=if running{245.+18.*t.cos()}else{0.};
+  s.pressure=if s.sequence_on{12.4}else{0.};
+  s.temperature=if running{62.+(t*0.1).sin()}else{30.};
+  s.power=s.speed*s.torque*std::f64::consts::TAU/60000.;
+  s.cycle_time_ms=s.elapsed_ms%165000;s.revision+=1;
+  Ok(s.clone())
+ }
+}
+#[cfg(test)]
+mod tests{
+ use super::*;
+ #[test]fn lifecycle(){let mut s=Simulator::default();s.execute(Action::Start).unwrap();let r=s.execute(Action::Request{command:2}).unwrap();assert!(s.execute(Action::Ack{command:2,request_id:r.request_id+1}).is_err());s.execute(Action::Ack{command:2,request_id:r.request_id}).unwrap();assert!(s.execute(Action::Poll{dt_ms:50}).unwrap().speed>0.);assert!(!s.execute(Action::Stop).unwrap().sequence_on);}
+ #[test]fn fault_ack_does_not_clear(){let mut s=Simulator::default();s.execute(Action::Fault{index:0,id:205}).unwrap();assert_eq!(s.execute(Action::FaultAck).unwrap().faults[0],205);assert_eq!(s.execute(Action::ClearFault{index:0}).unwrap().bench_status,0);}
+ #[test]fn disconnect(){let mut s=Simulator::default();s.execute(Action::Connect{enabled:false}).unwrap();assert!(s.execute(Action::Start).is_err());assert!(!s.execute(Action::Poll{dt_ms:50}).unwrap().connected);}
+}
