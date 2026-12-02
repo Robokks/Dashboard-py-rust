@@ -12,7 +12,17 @@ jobs:
       - run: cargo test --manifest-path core/Cargo.toml
       - run: cargo build --release --manifest-path core/Cargo.toml
       - run: python -m pip install -r desktop/requirements.txt pyinstaller
-      - run: python -m pytest -q
+      - run: python -m pytest -q --junitxml=qa-results/pytest.xml
+      - run: python -m pip install playwright pip-audit bandit
+      - run: python -m playwright install chromium
+      - run: python qa/gui_smoke.py
+      - run: python -m pip_audit -r desktop/requirements.txt -f json -o qa-results/dependency-audit.json
+      - run: python -m bandit -r desktop -ll -f json -o qa-results/static-security.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: QA-evidence
+          path: qa-results/
       - run: python -m compileall -q desktop
       - run: python -m PyInstaller --noconfirm --onedir --name DashboardSimulator --paths . --add-data "frontend;frontend" --add-data "config;config" --hidden-import sqlalchemy.dialects.mysql.pymysql --hidden-import sqlalchemy.dialects.mssql.pyodbc --hidden-import pymysql --hidden-import pyodbc --add-binary "core/target/release/dashboard-core.exe;bin" --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.lifespan.on desktop/launch.py
       - uses: actions/upload-artifact@v4
