@@ -3,6 +3,10 @@ def choose_recipe(settings,serial,part):
     b=settings["barcode"]
     if b["scan_order"]=="part_serial" and not part:raise ValueError("Part number required")
     key=part if b["scan_order"]=="part_serial" else serial
+    if b["scan_order"]=="serial" and b.get("serial_length",0):
+        start=b.get("serial_start",0);length=b["serial_length"]
+        if len(serial)<start+length:raise ValueError("Serial too short for mapping")
+        key=serial[start:start+length]
     mapping=b["mapping"]
     if mapping and key not in mapping:raise ValueError("No matching recipe")
     return mapping.get(key,next(iter(settings["recipes"])))

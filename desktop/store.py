@@ -11,16 +11,18 @@ class Store:
         CREATE TABLE IF NOT EXISTS report(request TEXT PRIMARY KEY, test_id TEXT, captured TEXT, payload TEXT);
         CREATE TABLE IF NOT EXISTS fault(id INTEGER PRIMARY KEY, fault_id INTEGER, captured TEXT, payload TEXT);
         """)
-    def register(self,key,serial,part,model):
+    def register(self,key,serial,part,model,operator="Demo operator",shift="Demo"):
         """Allocate repeat and master record atomically; retries return the original record."""
         if not serial.strip():raise ValueError("serial required")
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             row=self.db.execute("SELECT * FROM master WHERE request=?",(key,)).fetchone()
-            if row:return dict(row)
+            if row:
+                if (row["serial"],row["part"],row["model"])!=(serial,part,model):raise ValueError("Request data mismatch")
+                return dict(row)
             repeat=self.db.execute("SELECT COALESCE(MAX(repeat_no),-1)+1 FROM master WHERE serial=?",(serial,)).fetchone()[0]
             uid=uuid.uuid4().hex
-            self.db.execute("INSERT INTO master VALUES(?,?,?,?,?,?,?,?,?,?)",(uid,key,serial,repeat,part,model,"Demo operator","Demo",now(),None))
+            self.db.execute("INSERT INTO master VALUES(?,?,?,?,?,?,?,?,?,?)",(uid,key,serial,repeat,part,model,operator,shift,now(),None))
             return dict(self.db.execute("SELECT * FROM master WHERE id=?",(uid,)).fetchone())
     def report(self,key,test_id,snapshot):
         """Persist one immutable snapshot; never reinsert on ACK retry."""

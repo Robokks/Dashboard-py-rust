@@ -36,7 +36,7 @@ class RelationalStore:
             self.engine.dispose()
             raise
 
-    def register(self,key,serial,part,model):
+    def register(self,key,serial,part,model,operator="Demo operator",shift="Demo"):
         """Use unique constraints + bounded retry on competing repeat allocations."""
         if not serial.strip() or max(len(serial),len(part),len(model)) > 100:
             raise ValueError("Invalid component identification")
@@ -50,7 +50,7 @@ class RelationalStore:
                             raise ValueError("Request key already bound to different data")
                         return dict(row)
                     repeat=c.execute(select(func.coalesce(func.max(t.c.repeat_no),-1)).where(t.c.serial==serial)).scalar_one()+1
-                    result=dict(id=uuid.uuid4().hex,request=key,serial=serial,repeat_no=repeat,part=part,model=model,operator="Demo operator",shift="Demo",started=now(),ended=None)
+                    result=dict(id=uuid.uuid4().hex,request=key,serial=serial,repeat_no=repeat,part=part,model=model,operator=operator,shift=shift,started=now(),ended=None)
                     c.execute(insert(t).values(**result))
                     return result
             except IntegrityError:

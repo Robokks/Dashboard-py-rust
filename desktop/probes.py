@@ -17,10 +17,11 @@ class Probes:
             raise
         finally:
             elapsed=(monotonic_ns()-start)/1e6
-            m=self.metrics.setdefault(engine,{"count":0,"mean_ms":0,"max_ms":0,"errors":0})
+            m=self.metrics.setdefault(engine,{"count":0,"mean_ms":0,"max_ms":0,"min_ms":float("inf"),"errors":0})
             m["count"]+=1
             m["mean_ms"]+=(elapsed-m["mean_ms"])/m["count"]
             m["max_ms"]=max(m["max_ms"],elapsed)
+            m["min_ms"]=min(m["min_ms"],elapsed)
             m["errors"]+=int(error is not None)
             m.update(last_ms=elapsed,point=point,tracking_id=tracking_id)
             if error or point!="PLC.POLL":

@@ -6,7 +6,7 @@ from copy import deepcopy
 DEFAULTS = {
     "regular": {"enabled": True, "interval_ms": 100, "max_mb": 100, "post_sec": 2, "folder": "regular"},
     "critical": {"enabled": True, "interval_ms": 1000, "max_mb": 100, "post_sec": 5, "folder": "critical"},
-    "barcode": {"port": "", "baud": 9600, "scan_order": "part_serial", "mapping": {}},
+    "barcode": {"port": "", "baud": 9600, "scan_order": "part_serial", "mapping": {}, "serial_start": 0, "serial_length": 0, "parity": "N", "stopbits": 1, "bytesize": 8},
     "recipes": {"DEMO": {"profile": [1000, 200], "setup": [1, 2], "calibration": [1.0, 0.0]}},
     "popups": [{"id": 105, "trigger": "popup_id", "value": 105, "title": "Component inspection",
                 "message": "Verify the component mounting", "blink": True, "media": "", "parameters": ["speed","pressure"],
@@ -33,6 +33,9 @@ def validate(config):
     if count>200000 or count*1024>c["max_mb"]*1024**2:
         raise ValueError("Critical retention exceeds configured capacity")
     b=config["barcode"]
+    for key,value in DEFAULTS["barcode"].items():b.setdefault(key,deepcopy(value))
+    if b["parity"] not in ("N","E","O") or b["stopbits"] not in (1,2) or b["bytesize"] not in (7,8):raise ValueError("Invalid serial framing")
+    if any(type(b[k]) is not int or not 0<=b[k]<=100 for k in ("serial_start","serial_length")):raise ValueError("Invalid serial extraction")
     if b["scan_order"] not in ("serial","part_serial") or type(b["baud"]) is not int or not 300<=b["baud"]<=115200:
         raise ValueError("Invalid barcode settings")
     if not isinstance(b["mapping"],dict) or not isinstance(config["recipes"],dict) or not config["recipes"]:
@@ -54,6 +57,8 @@ def validate(config):
             raise ValueError("Only simulator write addresses are allowed")
         if p.get("media") and not str(p["media"]).startswith("/assets/"):
             raise ValueError("Only bundled local media supported")
+    from .tag_workbook import validate_tags
+    validate_tags(config["tags"])
     json.dumps(config,allow_nan=False)
     return deepcopy(config)
 

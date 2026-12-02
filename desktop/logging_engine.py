@@ -10,7 +10,7 @@ import re
 import uuid
 import numpy as np
 from nptdms import TdmsWriter, ChannelObject
-from .logger_journal import RecordingJournal
+from .logger_journal import RecordingJournal, UNITS
 
 CHANNELS=("speed","torque","pressure","temperature","power","step","bench_status","pc_command")
 def safe_serial(serial):
@@ -20,7 +20,7 @@ def write_samples(path,rows,mode="w"):
     """Write one complete TDMS segment; preserve acquisition time as epoch seconds."""
     if not rows:return
     with TdmsWriter(path,mode=mode) as w:
-        w.write_segment([ChannelObject("Data",k,np.asarray([r[i] for r in rows],dtype=np.float64))
+        w.write_segment([ChannelObject("Data",k,np.asarray([r[i] for r in rows],dtype=np.float64),properties={"unit_string":"s since epoch" if k=="timestamp" else UNITS.get(k,"")})
                          for i,k in enumerate(("timestamp",)+CHANNELS)])
 
 class LoggingEngine:
@@ -109,10 +109,10 @@ class LoggingEngine:
         self.previous=on
         for kind,ctx in (("regular",self.reg),("critical",self.crit)):
             if not ctx or ctx.get("failed"):continue
-            if ctx["due"] is not None and t>=ctx["due"]:
-                self.finish(kind);continue
             if kind=="critical":
                 while ctx["rows"] and ctx["rows"][0][0]<wall-3600:ctx["rows"].popleft()
+            if ctx["due"] is not None and t>=ctx["due"]:
+                self.finish(kind);continue
             if not s.get("connected") or t-ctx["last"]<ctx["cfg"]["interval_ms"]/1000:continue
             ctx["last"]=t
             ctx["rows"].append((wall,*(float(s.get(k,0)) for k in CHANNELS)))

@@ -19,6 +19,11 @@ from . import viewers
 from fastapi import Request, Response, Depends
 from fastapi.responses import JSONResponse
 import sqlite3
+from .barcode import BarcodeReader
+from .resources import ResourceMonitor
+from .tag_workbook import import_tags, export_tags
+from datetime import datetime
+from time import monotonic
 ROOT=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parents[1]))
 class Runtime:
     def __init__(self):
@@ -42,26 +47,54 @@ class Runtime:
         binary="dashboard-core.exe" if os.name=="nt" else "dashboard-core"
         default=ROOT/("bin" if getattr(sys,"frozen",False) else "core/target/release")/binary
         await self.transport.start(os.getenv("DASHBOARD_CORE",str(default)))
-        self.task=asyncio.create_task(self.poll())
+        self.scanner=BarcodeReader(self.settings);self.resources=ResourceMonitor(data);self.resource_data={}
+        self.scan_fields={};self.scan_key=None;self.fault_tasks=set();self.fault_pending=set();self.db_error=None;self.last_poll=None;self.poll_overruns=0;self.poll_interval=0
+        self.task=asyncio.create_task(self.poll());self.resource_task=asyncio.create_task(self.monitor())
     async def exchange(self,action):
         """Capture telemetry at a named probe point; store only complete responses."""
         with self.probes.measure("PLC","PLC."+action["action"].upper(),self.key()):
             self.telegram=await self.transport.exchange(action)
         return self.telegram
+    async def monitor(self):
+        while True:
+            try:self.resource_data=await asyncio.to_thread(self.resources.read)
+            except Exception:self.resource_data={"error":"Resource sampling failed"}
+            await asyncio.sleep(1)
+    async def save_fault(self,fid,snapshot):
+        try:await self.db(self.store.fault,fid,snapshot);self.faults.add(fid)
+        except Exception as e:self.db_error=type(e).__name__
+        finally:self.fault_pending.discard(fid)
     async def poll(self):
         while True:
+            start=monotonic()
+            if self.last_poll is not None:self.poll_interval=(start-self.last_poll)*1000
+            self.last_poll=start
             try:
-                async with self.lock:
-                    s=await self.exchange({"action":"poll","dt_ms":self.profile["poll_ms"]})
-                    if s["connected"]:
-                        active={x for x in s["faults"] if x!=-1}
-                        for fid in active-self.faults:await self.db(self.store.fault,fid,s.copy())
-                        self.faults=active
-                    self.logger.submit(s,self.test)
-                    self.error=None
+                # Transport serializes individual PLC transactions; database operations do not own it.
+                s=await self.exchange({"action":"poll","dt_ms":self.profile["poll_ms"]})
+                if s["connected"]:
+                    active={x for x in s["faults"] if x!=-1}
+                    self.faults.intersection_update(active)
+                    for fid in active-self.faults-self.fault_pending:
+                        if len(self.fault_tasks)>=64:break
+                        self.fault_pending.add(fid)
+                        task=asyncio.create_task(self.save_fault(fid,s.copy()));self.fault_tasks.add(task);task.add_done_callback(self.fault_tasks.discard)
+                key=self.key() if s["connected"] and s["sequence_on"] and s["pc_command"]==1 and s["bench_status"]!=2 else None
+                if key!=self.scan_key:self.scan_key=key;self.scan_fields={};self.scanner.generation=key
+                event=self.scanner.take()
+                while event:
+                    generation,value=event
+                    if generation==key and value:
+                        field="part" if self.settings.value["barcode"]["scan_order"]=="part_serial" and "part" not in self.scan_fields else "serial"
+                        if field not in self.scan_fields:self.scan_fields[field]=value
+                    event=self.scanner.take()
+                self.logger.submit(s,self.test)
+                self.error=None
             except asyncio.CancelledError:raise
             except Exception as e:self.error=str(e)
-            await asyncio.sleep(self.profile["poll_ms"]/1000)
+            remaining=self.profile["poll_ms"]/1000-(monotonic()-start)
+            if remaining<0:self.poll_overruns+=1
+            await asyncio.sleep(max(0,remaining))
     async def action(self,a,actor="Demo operator"):
         """Validate the active request and perform commit-before-ACK."""
         async with self.lock:
@@ -73,12 +106,18 @@ class Runtime:
                 if name=="barcode":
                     serial=str(a.get("serial","")).strip()
                     if not serial or len(serial)>100:raise ValueError("Invalid serial")
-                    self.barcode=(serial,str(a.get("part","")),str(a.get("model","")))
-                    self.recipe=choose_recipe(self.settings.value,serial,self.barcode[1])
+                    component=(serial,str(a.get("part","")),str(a.get("model","")))
+                    if any(len(x)>100 for x in component):raise ValueError("Component identifier too long")
+                    self.recipe=choose_recipe(self.settings.value,serial,component[1]);self.barcode=component
                     self.sim_writes["recipe"]=self.settings.value["recipes"][self.recipe]["profile"]
                 elif name=="timestamp":
                     if not self.barcode:raise ValueError("Barcode not completed")
-                    self.test=await self.db(self.store.register,self.key(),*self.barcode)
+                    key=self.key()
+                    registered=await self.db(self.store.register,key,*self.barcode,actor,"A" if 6<=datetime.now().hour<14 else "B" if 14<=datetime.now().hour<22 else "C")
+                    if self.key()!=key or self.telegram.get("pc_command")!=2 or not self.telegram.get("sequence_on") or self.telegram.get("bench_status")==2:
+                        await self.db(self.store.end,registered["id"]);raise ValueError("Request changed during database commit")
+                    self.test=registered
+                    self.sim_writes["timestamp"]=registered["id"]
                 else:
                     if not self.test:raise ValueError("Master record required")
                     await self.db(self.store.report,self.key(),self.test["id"],s.copy())
@@ -104,7 +143,7 @@ class Runtime:
     async def ack(self,command,request_id):
         """Retry only ACK, never the committed database operation."""
         for attempt in range(5):
-            if self.telegram.get("request_id")!=request_id:raise ValueError("Obsolete acknowledgement")
+            if self.telegram.get("request_id")!=request_id or not self.telegram.get("sequence_on") or self.telegram.get("bench_status")==2:raise ValueError("Obsolete acknowledgement")
             if self.telegram.get("pc_command")==0 and self.telegram.get("pc_ack")==command:return
             try:
                 s=await self.exchange({"action":"ack","command":command,"request_id":request_id})
@@ -114,11 +153,15 @@ class Runtime:
                 await asyncio.sleep(.1)
         raise RuntimeError("Acknowledgement verification failed")
     def state(self):
-        return {"mode":"SIMULATION ONLY","database_backend":self.backend,"profile_id":self.profile["id"],"telegram":self.telegram,"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":active_popup(self.settings.value,self.telegram),"recipe":self.recipe,"sim_writes":self.sim_writes}
+        return {"mode":"SIMULATION ONLY","database_backend":self.backend,"profile_id":self.profile["id"],"telegram":self.telegram,"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":active_popup(self.settings.value,self.telegram),"recipe":self.recipe,"sim_writes":self.sim_writes,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error}
     async def close(self):
+        self.resource_task.cancel()
         self.task.cancel()
         try:await self.task
         except asyncio.CancelledError:pass
+        await asyncio.gather(self.resource_task,return_exceptions=True)
+        if self.fault_tasks:await asyncio.gather(*self.fault_tasks,return_exceptions=True)
+        await asyncio.to_thread(self.scanner.close)
         await asyncio.to_thread(self.logger.close)
         await self.transport.close();await self.db(self.store.close);self.dbpool.shutdown()
 @asynccontextmanager
@@ -183,6 +226,25 @@ async def put_settings(a:dict,user=Depends(require("configure"))):
         try:result=r.settings.save(a)
         except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
         r.audit.add(user["name"],"configuration saved");return result
+
+@app.get("/api/tags/workbook")
+async def tags_export(user=Depends(require("configure"))):
+    content=await asyncio.to_thread(export_tags,app.state.runtime.settings.value["tags"])
+    return Response(content,media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":"attachment; filename=PLC_Tags.xlsx"})
+
+@app.put("/api/tags/workbook")
+async def tags_import(request:Request,user=Depends(require("configure"))):
+    r=app.state.runtime
+    data=bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data)>4*1024*1024:raise HTTPException(413,"Workbook too large")
+    try:rows=await asyncio.to_thread(import_tags,bytes(data))
+    except Exception:raise HTTPException(400,"Invalid tag workbook")
+    async with r.lock:
+        if r.telegram.get("sequence_on"):raise HTTPException(409,"Sequence active")
+        r.settings.save({**r.settings.value,"tags":rows});r.audit.add(user["name"],"tag workbook imported",len(rows))
+    return {"count":len(rows)}
 
 @app.get("/api/users")
 async def users(user=Depends(require("users"))):return app.state.runtime.accounts.list()
