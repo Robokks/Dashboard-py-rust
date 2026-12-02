@@ -3,3 +3,5 @@
 
 
 textarea,select{font:inherit;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:10px}label input[type=checkbox]{width:auto;margin-right:8px}.blink{animation:attention 1.5s infinite}@keyframes attention{50%{opacity:.5}}@media(prefers-reduced-motion:reduce){.blink{animation:none}}#popupButtons,#logList,#history{display:flex;gap:8px;flex-wrap:wrap}
+
+[hidden]{display:none!important}.config-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.mapping-row{display:flex;align-items:end;gap:10px;flex-wrap:wrap}.scroll{overflow:auto;max-height:440px}select{width:100%;margin-top:5px}button{min-height:36px}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}#operatorName{color:var(--muted)}@media(max-width:850px){.config-grid{grid-template-columns:1fr}.mapping-row{display:block}}

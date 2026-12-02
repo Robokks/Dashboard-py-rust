@@ -19,6 +19,7 @@ from . import viewers
 from fastapi import Request, Response, Depends
 from fastapi.responses import JSONResponse
 import sqlite3
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .barcode import BarcodeReader
 from .resources import ResourceMonitor
 from .tag_workbook import import_tags, export_tags
@@ -110,6 +111,7 @@ class Runtime:
                     if any(len(x)>100 for x in component):raise ValueError("Component identifier too long")
                     self.recipe=choose_recipe(self.settings.value,serial,component[1]);self.barcode=component
                     self.sim_writes["recipe"]=self.settings.value["recipes"][self.recipe]["profile"]
+                    self.sim_writes.update(serial=component[0],part=component[1],model=component[2])
                 elif name=="timestamp":
                     if not self.barcode:raise ValueError("Barcode not completed")
                     key=self.key()
@@ -170,6 +172,18 @@ async def lifespan(app):
     try:yield
     finally:await app.state.runtime.close()
 app=FastAPI(lifespan=lifespan)
+app.add_middleware(TrustedHostMiddleware,allowed_hosts=["127.0.0.1","localhost","testserver"])
+@app.middleware("http")
+async def secure_headers(request,call_next):
+    origin=request.headers.get("origin")
+    if request.method not in ("GET","HEAD","OPTIONS") and origin and origin!=str(request.base_url).rstrip("/"):
+        return JSONResponse({"detail":"Invalid origin"},status_code=403)
+    response=await call_next(request)
+    response.headers["X-Content-Type-Options"]="nosniff"
+    response.headers["X-Frame-Options"]="DENY"
+    response.headers["Referrer-Policy"]="no-referrer"
+    if request.url.path.startswith("/api/"):response.headers["Cache-Control"]="no-store"
+    return response
 app.mount("/assets",StaticFiles(directory=ROOT/"frontend"),name="assets")
 @app.get("/api/profile")
 async def profile():return app.state.runtime.profile
@@ -214,6 +228,7 @@ async def action(a:dict,user=Depends(require("simulate"))):
     if a.get("action")=="download" and "configure" not in user["permissions"]:raise HTTPException(403,"Access denied")
     try:await app.state.runtime.action(a,user["name"]);return app.state.runtime.state()
     except (ValueError,RuntimeError) as e:raise HTTPException(409,str(e))
+    except Exception:raise HTTPException(503,"Engine operation failed; see diagnostics")
 
 @app.get("/api/settings")
 async def get_settings(user=Depends(require("configure"))):return app.state.runtime.settings.value

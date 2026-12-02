@@ -15,6 +15,7 @@ DEFAULTS = {
 }
 def validate(config):
     """Reject invalid periods, paths, oversized memory windows and unsafe simulator destinations."""
+    config=deepcopy(config)
     if set(config) != set(DEFAULTS):
         raise ValueError("Configuration keys do not match schema")
     for name in ("regular","critical"):

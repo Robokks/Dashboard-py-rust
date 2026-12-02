@@ -13,3 +13,5 @@ Shared logger: four upstream recording modules imported and regular TDMS writer 
 
 ## Increment 0.4 integration improvements
 Added serial COM reader with reconnect and scoped scan capture; Excel XLSX tag import/export (SIM namespace); serial extraction; operator/shift persistence; nonblocking fault database tasks; monotonic poll timing and resource metrics; TDMS channel units. Scanner captures fields for operator confirmation; automatic submission and hardware scanner qualification remain pending. XLS legacy format, actual tag mapping application, complete database rollover, remote backup, gRPC, durable ACK state and full GUI integration remain pending. Physical HIL deferred. CI has not verified this increment.
+
+GUI integration: structured settings, barcode mapping, XLSX import/export, hierarchical reports and TDMS selection, scanner display, resource probes and desktop export dialog. Static changes not yet CI-verified.

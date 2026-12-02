@@ -40,7 +40,7 @@ def excel(headers,rows):
     book=Workbook(write_only=True);sheet=book.create_sheet("Data");sheet.append(headers)
     for row in rows:
         # Prevent formula injection from external labels/serial numbers.
-        sheet.append([("'"+v if isinstance(v,str) and v.startswith(("=","+","-","@")) else v) for v in row])
+        sheet.append([("'"+v if isinstance(v,str) and v.lstrip(" \t\r\n\ufeff").startswith(("=","+","-","@")) else v) for v in row])
     b=BytesIO();book.save(b);return b.getvalue()
 
 def report_rows(data):
