@@ -8,3 +8,5 @@ Two example project profiles, profile validation, shared web presentation with s
 
 ## Increment 0.3 simulator feature expansion
 Added local accounts/session permissions, settings persistence, simulated recipe writes and dynamic popup responses, independent TDMS logging worker with regular and one-hour critical retention/post-trigger, historical file viewer/export, generic report Excel/PDF export, audit and SQLite backup. Actual serial COM and physical PLC, remote backup/rollover, durable restart ACK state, full workbook editors, final report template, production security/installer/endurance/HIL remain pending. New code must pass CI; no production claim. Configuration editor is JSON-based at this stage. Critical checkpoint cadence 30 seconds; crash recovery and large load validation pending.
+
+Shared logger: four upstream recording modules imported and regular TDMS writer integrated with the upstream journal. Roundtrip test added. CI not yet verified for this increment.

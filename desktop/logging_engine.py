@@ -10,6 +10,7 @@ import re
 import uuid
 import numpy as np
 from nptdms import TdmsWriter, ChannelObject
+from .logger_journal import RecordingJournal
 
 CHANNELS=("speed","torque","pressure","temperature","power","step","bench_status","pc_command")
 def safe_serial(serial):
@@ -48,15 +49,29 @@ class LoggingEngine:
         label=safe_serial(test["serial"])+("_"+str(test["repeat_no"]) if test["repeat_no"] else "") if test else "Critical"
         # Unique directory prevents accidental overwrite; basename preserves serial/repeat.
         folder=folder/ident;folder.mkdir()
-        return {"id":ident,"folder":folder,"name":label,"cfg":cfg,"last":-1e20,"due":None,"rows":deque(),"segment":1,"test":test,"checkpoint":t,"path":folder/(label+".tdms")}
+        return {"id":ident,"folder":folder,"name":label,"cfg":cfg,"last":-1e20,"due":None,"rows":deque(),"segment":1,"test":test,"checkpoint":t,"path":folder/(label+".tdms"),"journal":None,"journaled":False}
     def flush_regular(self,ctx):
         rows=ctx["rows"]
         if not rows:return
+        if ctx.get("failed"):raise RuntimeError("TDMS write failed; recover from recording journal")
         p=ctx["path"]
         # Conservative estimate, segment boundaries rather than per-sample file splitting.
         if p.exists() and p.stat().st_size+len(rows)*1024>ctx["cfg"]["max_mb"]*1024**2:
             ctx["segment"]+=1;p=ctx["folder"]/(ctx["name"]+"_Part%03d.tdms"%ctx["segment"]);ctx["path"]=p
-        write_samples(p,rows,"a" if p.exists() else "w")
+        # Persist the batch before TDMS writing. Keep the journal for recovery.
+        # A failed TDMS write leaves a durable record and an explicit error.
+        if ctx["journal"] is None:
+            ctx["journal"]=RecordingJournal(ctx["folder"]/"recording.sqlite",CHANNELS,{"test":ctx["test"],"kind":"regular"})
+        if not ctx["journaled"]:
+            ctx["journal"].append(rows)
+            ctx["journaled"]=True
+        try:
+            write_samples(p,rows,"a" if p.exists() else "w")
+        except Exception:
+            # Do not retry a potentially partially written TDMS segment.
+            ctx["failed"]=True
+            raise
+        ctx["journaled"]=False
         with self.lock:self.health["written"]+=len(rows)
         rows.clear()
     def flush_critical(self,ctx):
@@ -69,7 +84,11 @@ class LoggingEngine:
     def finish(self,kind):
         ctx=self.reg if kind=="regular" else self.crit
         if ctx is None:return
-        if kind=="regular":self.flush_regular(ctx);self.reg=None
+        if kind=="regular":
+            try:self.flush_regular(ctx)
+            finally:
+                if ctx["journal"]:ctx["journal"].close()
+                self.reg=None
         else:self.flush_critical(ctx);self.crit=None
         meta={"id":ctx["id"],"kind":kind,"serial":ctx["test"]["serial"] if ctx["test"] else None,
               "repeat":ctx["test"]["repeat_no"] if ctx["test"] else None,
@@ -89,7 +108,7 @@ class LoggingEngine:
                 if ctx:ctx["due"]=t+ctx["cfg"]["post_sec"]
         self.previous=on
         for kind,ctx in (("regular",self.reg),("critical",self.crit)):
-            if not ctx:continue
+            if not ctx or ctx.get("failed"):continue
             if ctx["due"] is not None and t>=ctx["due"]:
                 self.finish(kind);continue
             if kind=="critical":
@@ -101,7 +120,7 @@ class LoggingEngine:
                 self.flush_regular(ctx);ctx["checkpoint"]=t
             if kind=="critical" and t-ctx["checkpoint"]>=30:
                 self.flush_critical(ctx);ctx["checkpoint"]=t
-        self.metric(state="recording" if self.reg or self.crit else "idle",
+        self.metric(state="error" if self.status()["error"] else "recording" if self.reg or self.crit else "idle",
                     regular=str(self.reg["path"].name) if self.reg else None,
                     critical=str(self.crit["path"].name) if self.crit else None,
                     critical_samples=len(self.crit["rows"]) if self.crit else 0)
