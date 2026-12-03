@@ -1,0 +1,102 @@
+"""SLMP binary 3E block adapter for software-in-the-loop qualification.
+
+Supports Q-compatible 24-bit D/M addressing, direct CPU route, TCP only.
+This adapter is restricted to loopback until physical commissioning is approved.
+No automatic write retry: a timed-out write has an unknown outcome.
+"""
+import asyncio
+import ipaddress
+import struct
+from typing import Protocol
+from .plc_transactions import split_address
+
+class BlockAdapter(Protocol):
+    async def read_block(self,address:str,count:int)->tuple: ...
+    async def write_block(self,address:str,payload:tuple)->None: ...
+    async def close(self)->None: ...
+
+class SLMPError(RuntimeError):
+    def __init__(self,code):
+        self.code=code
+        super().__init__(f"SLMP end code 0x{code:04X}")
+
+ROUTE=bytes.fromhex("00 FF FF 03 00")
+CODES={"D":0xA8,"M":0x90}
+
+def request(address,count,payload=None):
+    device,offset=split_address(address)
+    if type(count) is not int or not 1<=count<=960 or offset+count>1<<24:
+        raise ValueError("Invalid SLMP point range")
+    command=0x0401 if payload is None else 0x1401
+    body=struct.pack("<HHH",4,command,int(device=="M"))+offset.to_bytes(3,"little")+bytes([CODES[device]])+struct.pack("<H",count)
+    if payload is not None:
+        if not isinstance(payload,(list,tuple)) or len(payload)!=count:
+            raise ValueError("Payload length mismatch")
+        if device=="D":
+            if any(type(v) is not int or not 0<=v<=65535 for v in payload):raise ValueError("Invalid word")
+            body+=struct.pack(f"<{count}H",*payload)
+        else:
+            if any(type(v) is not bool for v in payload):raise ValueError("Invalid bit")
+            body+=bytes((int(payload[i])<<4)|(int(payload[i+1]) if i+1<count else 0) for i in range(0,count,2))
+    return b"\x50\x00"+ROUTE+struct.pack("<H",len(body))+body
+
+class SLMP3E:
+    def __init__(self,host,port,timeout=2.0,*,allow_write=False):
+        if not ipaddress.ip_address(host).is_loopback:
+            raise ValueError("Hardware connection disabled; use loopback SIL server")
+        if type(port) is not int or not 1<=port<=65535 or not 0<timeout<=10:
+            raise ValueError("Invalid SLMP endpoint or timeout")
+        self.host=host;self.port=port;self.timeout=timeout
+        self.allow_write=allow_write;self.lock=asyncio.Lock()
+        self.reader=None;self.writer=None
+
+    async def close(self):
+        async with self.lock:await self._close()
+
+    async def _close(self):
+        writer=self.writer
+        self.reader=self.writer=None
+        if writer:
+            writer.close()
+            try:await asyncio.wait_for(writer.wait_closed(),self.timeout)
+            except (OSError,TimeoutError):pass
+
+    async def _exchange(self,packet,expected):
+        async with self.lock:
+            try:
+                async with asyncio.timeout(self.timeout):
+                    if self.writer is None:
+                        self.reader,self.writer=await asyncio.open_connection(self.host,self.port)
+                    self.writer.write(packet)
+                    await self.writer.drain()
+                    header=await self.reader.readexactly(9)
+                    if header[:7]!=b"\xD0\x00"+ROUTE:
+                        raise ValueError("Invalid SLMP response header")
+                    n=struct.unpack_from("<H",header,7)[0]
+                    if not 2<=n<=4096:raise ValueError("Invalid response length")
+                    body=await self.reader.readexactly(n)
+                    code=struct.unpack_from("<H",body)[0]
+                    if code:raise SLMPError(code)
+                    if n!=expected+2:raise ValueError("Unexpected SLMP payload length")
+                    return body[2:]
+            except BaseException:
+                await self._close()
+                raise
+
+    async def read_block(self,address,count):
+        packet=request(address,count)
+        device,_=split_address(address)
+        raw=await self._exchange(packet,2*count if device=="D" else (count+1)//2)
+        if device=="D":return struct.unpack(f"<{count}H",raw)
+        nibbles=[n for byte in raw for n in (byte>>4,byte&15)]
+        if any(n not in (0,1) for n in nibbles) or count%2 and nibbles[-1]!=0:
+            await self.close();raise ValueError("Invalid SLMP bit response")
+        return tuple(bool(n) for n in nibbles[:count])
+
+    async def write_block(self,address,payload):
+        if not self.allow_write:raise PermissionError("SLMP writes disabled")
+        await self._exchange(request(address,len(payload),payload),0)
+
+    async def read_words(self,address,count):
+        if not address.startswith("D"):raise ValueError("D word block required")
+        return await self.read_block(address,count)
