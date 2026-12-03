@@ -1,5 +1,6 @@
 """Local SQLite simulation store. Production MySQL is not implemented here."""
 import sqlite3,json,uuid
+from contextlib import closing
 from pathlib import Path
 from datetime import datetime,timezone
 def now():return datetime.now(timezone.utc).isoformat()
@@ -67,7 +68,7 @@ class Store:
             name=ref["database_name"]
             import re
             if not re.fullmatch(r"general_performance_[1-9][0-9]*_[0-9]{4}",name):raise ValueError("Invalid reference")
-            with sqlite3.connect((self.root/(name+".sqlite")).resolve().as_uri()+"?mode=ro",uri=True) as shard:
+            with closing(sqlite3.connect((self.root/(name+".sqlite")).resolve().as_uri()+"?mode=ro",uri=True)) as shard:
                 payload=shard.execute("SELECT payload FROM report WHERE request=?",(ref["request"],)).fetchone()
                 if not payload:raise RuntimeError("Missing performance record")
                 out["report"].append(json.loads(payload[0]))

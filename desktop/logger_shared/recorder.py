@@ -11,6 +11,7 @@ import sqlite3
 import threading
 import uuid
 from collections import deque
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -154,7 +155,7 @@ def index_recording(file: str | Path) -> bool:
     path = Path(file)
     if not path.is_file():
         raise ValueError('Recording file not found')
-    with sqlite3.connect(path, timeout=30) as db:
+    with closing(sqlite3.connect(path, timeout=30)) as db, db:
         has_key = any(row[1] == 'sequence' and row[5] for row in db.execute('PRAGMA table_info(samples)'))  # old PK
         if has_key or db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?", (CHANNEL_INDEX,)).fetchone():
             return False
@@ -166,7 +167,7 @@ def read_session(file: str | Path, session_id: str | None = None) -> dict[str, A
     if not Path(file).is_file():
         raise ValueError('Recording file not found')
     uri=Path(file).resolve().as_uri()+'?mode=ro'
-    with sqlite3.connect(uri,uri=True) as db:
+    with closing(sqlite3.connect(uri,uri=True)) as db:
         db.row_factory=sqlite3.Row
         if session_id:
             row=db.execute('SELECT * FROM sessions WHERE id=?',(session_id,)).fetchone()
@@ -205,7 +206,7 @@ def export_csv(file: str | Path, output: str | Path, session_id: str | None = No
     uri=Path(file).resolve().as_uri()+'?mode=ro'
     output=Path(output)
     output.parent.mkdir(parents=True,exist_ok=True)
-    with sqlite3.connect(uri,uri=True) as db:
+    with closing(sqlite3.connect(uri,uri=True)) as db:
         db.row_factory=sqlite3.Row
         if session_id:
             row=db.execute('SELECT * FROM sessions WHERE id=?',(session_id,)).fetchone()

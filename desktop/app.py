@@ -1,7 +1,7 @@
 """Simulator orchestration and read-only monitoring API; no real PLC credentials."""
 import asyncio,os,sys,uuid
 from pathlib import Path
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI,HTTPException,WebSocket,WebSocketDisconnect
 from fastapi.responses import FileResponse, RedirectResponse
@@ -518,11 +518,11 @@ async def backup(user=Depends(require("backup"))):
         target=r.data/"backups";target.mkdir(exist_ok=True)
         folder=target/uuid.uuid4().hex;folder.mkdir()
         dst=folder/"sim.sqlite"
-        with sqlite3.connect(dst) as out:r.store.db.backup(out)
+        with closing(sqlite3.connect(dst)) as out:r.store.db.backup(out)
         for source in r.data.glob("general_performance_*.sqlite"):
-            with sqlite3.connect(source.resolve().as_uri()+"?mode=ro",uri=True) as src, sqlite3.connect(folder/source.name) as out:src.backup(out)
+            with closing(sqlite3.connect(source.resolve().as_uri()+"?mode=ro",uri=True)) as src, closing(sqlite3.connect(folder/source.name)) as out:src.backup(out)
         for path in folder.glob("*.sqlite"):
-            with sqlite3.connect(path) as check:
+            with closing(sqlite3.connect(path)) as check:
                 if check.execute("PRAGMA integrity_check").fetchone()[0]!="ok":raise RuntimeError("Backup integrity failure")
         return folder.name
     return {"file":await r.db(copy_db)}

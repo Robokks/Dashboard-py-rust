@@ -5,6 +5,7 @@ the recovered files after complete reconstruction. Critical recovery can expose
 only the last completed checkpoint; data after that checkpoint is unavailable.
 """
 from pathlib import Path
+from contextlib import closing
 from datetime import datetime
 from itertools import groupby
 import json
@@ -18,7 +19,7 @@ def write_manifest(path,value):
     temp.replace(path)
 
 def journal_batches(path,channels):
-    with sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True) as db:
+    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True)) as db:
         sessions=db.execute("SELECT id,metadata FROM sessions").fetchall()
         if len(sessions)!=1:raise ValueError("Expected one recording session")
         sid,metadata=sessions[0]
