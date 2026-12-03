@@ -119,6 +119,11 @@ def main():
                         child.locator('[data-group="Fault"]').click()
                         assert child.locator("#arrayAddress").input_value() == "D1500[50]"
                         assert child.locator('#tagRows input[aria-label="Array count"]').input_value() == "50"
+                    if name == "fault":
+                        child.locator("#catalogAdmin").wait_for(state="visible")
+                        child.locator("#faultFile").set_input_files({"name":"faults.csv","mimeType":"text/csv","buffer":b"Fault ID,Fault Name,Cause,Remedy\\n205,GUI Fault,Simulated cause,Simulated remedy\\n".replace(b"\\\\n",b"\\n")})
+                        child.locator("#importFaultCatalog").click()
+                        child.wait_for_function("document.getElementById('error').textContent === 'Fault catalog imported'")
                     child.screenshot(path=str(output / (name + ".png")), full_page=True)
                     child.close()
 
@@ -167,6 +172,8 @@ def main():
                 click_action('[data-act="datalog"]')
                 click_action("#inject")
                 page.locator("#fault").wait_for(state="visible")
+                assert "GUI Fault" in page.locator("#faults").inner_text()
+                assert "Simulated remedy" in page.locator("#faults").inner_text()
                 page.screenshot(path=str(output / "fault-active.png"))
                 click_action("#clear")
                 page.locator("#fault").wait_for(state="hidden")

@@ -1,3 +1,18 @@
-import {$,api,node,table,warn,send,download,fill,applyTheme,subscribe} from '../common.js';
+import {$,api,warn,send,applyTheme,subscribe} from '../common.js';
+import {createFaultPanel} from '../fault-panel.js';
 applyTheme();window.addEventListener('storage',applyTheme);$('closeTool').onclick=()=>window.close();
-const profile=await api('/api/profile');$('ack').onclick=()=>send('fault_ack');subscribe(d=>{const s=d.telegram;const list=s.faults?.filter(v=>v!==-1)||[];const target=$('faults');target.replaceChildren();if(!s.connected){target.append(node('p','Communication lost; fault state is stale'));return}if(!list.length){target.append(node('p','No active faults'));return}for(const id of list){const item=node('article');item.className='fault-item';const fault=profile.faults[id]||{};item.append(node('h3',id+' — '+(fault.name||'Unknown fault')),node('p','Cause: '+(fault.cause||'Not configured')),node('p','Remedy: '+(fault.remedy||'Not configured')));target.append(item)}},()=>warn('Connection lost'));
+const user=await api('/api/me');
+$('ack').onclick=()=>send('fault_ack');
+const render=createFaultPanel($('faults'));
+subscribe(d=>{render(d.active_fault_details||[],!!d.telegram.connected&&!d.error);$('ack').disabled=!d.telegram.connected;},()=>render([],false));
+if(user.permissions.includes('configure')){
+    $('catalogAdmin').hidden=false;
+    const refresh=async()=>{$('catalogCount').textContent=(await api('/api/fault-catalog')).count+' configured fault definitions'};
+    await refresh();
+    $('importFaultCatalog').onclick=async()=>{try{const f=$('faultFile').files[0];if(!f)throw Error('Select CSV or XLSX');
+        const kind=f.name.toLowerCase().endsWith('.csv')?'csv':'xlsx';
+        const r=await fetch('/api/fault-catalog?kind='+kind,{method:'PUT',body:f});
+        if(!r.ok)throw Error((await r.json()).detail);
+        await refresh();$('error').textContent='Fault catalog imported';
+    }catch(e){warn(e)}};
+}

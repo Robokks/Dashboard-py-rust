@@ -25,6 +25,7 @@ from .resources import ResourceMonitor
 from .tag_workbook import import_tags, export_tags, validate_tags
 from .tag_editor import MappingDraft
 from .sim_plc import SimPLC, demo_map
+from .fault_catalog import FaultCatalog, import_catalog
 from datetime import datetime
 from time import monotonic
 ROOT=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parents[1]))
@@ -44,6 +45,7 @@ class Runtime:
         data=data/self.profile["id"];data.mkdir(parents=True,exist_ok=True)
         self.data=data
         self.settings=Settings(data);self.accounts=Accounts(data);self.audit=Audit(data)
+        self.fault_catalog=FaultCatalog(data,self.profile.get("faults",{}))
         self.recipe=None;self.sim_writes={}
         self.mapping_file=MappingDraft(data/'sim-active-map.json',self.profile)
         self.sim_plc=SimPLC(self.mapping_file.load() if self.mapping_file.path.exists() else demo_map(self.profile))
@@ -238,7 +240,7 @@ class Runtime:
                 await asyncio.sleep(.1)
         raise RuntimeError("Acknowledgement verification failed")
     def state(self):
-        return {"mode":"SIMULATION ONLY","ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":self.telegram,"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":active_popup(self.settings.value,self.telegram),"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
+        return {"mode":"SIMULATION ONLY","ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":self.telegram,"active_fault_details":self.fault_catalog.active(self.telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":active_popup(self.settings.value,self.telegram),"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
         self.command_task.cancel()
         await asyncio.gather(self.command_task,return_exceptions=True)
@@ -338,6 +340,25 @@ async def action(a:dict,user=Depends(require("simulate"))):
     try:await app.state.runtime.action(a,user["name"]);return app.state.runtime.state()
     except (ValueError,RuntimeError) as e:raise HTTPException(409,str(e))
     except Exception:raise HTTPException(503,"Engine operation failed; see diagnostics")
+
+@app.get("/api/fault-catalog")
+async def fault_catalog(user=Depends(require("configure"))):
+    return {"count":len(app.state.runtime.fault_catalog.value)}
+
+@app.put("/api/fault-catalog")
+async def save_fault_catalog(request:Request,kind:str="csv",user=Depends(require("configure"))):
+    data=bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data)>4*1024*1024:raise HTTPException(413,"Fault catalog too large")
+    try:value=await asyncio.to_thread(import_catalog,bytes(data),kind)
+    except Exception as exc:raise HTTPException(400,str(exc) if isinstance(exc,ValueError) else "Invalid fault catalog")
+    r=app.state.runtime
+    async with r.lock:
+        if r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":
+            raise HTTPException(409,"Finish active logging first")
+        r.fault_catalog.save(value);r.audit.add(user["name"],"fault catalog imported",len(value))
+    return {"count":len(value)}
 
 @app.get("/api/settings")
 async def get_settings(user=Depends(require("configure"))):return app.state.runtime.settings.value
