@@ -28,7 +28,15 @@ def test_apply_persist_and_download_groups(tmp_path,monkeypatch):
         assert len(r.json()["transfer_receipts"])==5
         assert c.post("/api/sim",json={"action":"start"}).status_code==200
         assert c.post("/api/tags/apply-simulator").status_code==409
-        assert c.post("/api/sim",json={"action":"stop"}).status_code==200
+        def send(action,**kw):
+            r=c.post("/api/sim",json={"action":action,**kw})
+            assert r.status_code==200,r.text
+            return r.json()
+        send("request",command=1)
+        state=send("barcode",serial="ARRAY-001",part="P",model="M")
+        assert state["telegram"]["pc_ack"]==1
+        assert [r["group"] for r in state["transfer_receipts"]]==["profile","serial","part","model","pc_ack"]
+        send("stop")
     with TestClient(app) as c:
         login(c)
         assert c.get("/api/tags/editor").json()["active"]["blocks"]["telegram"]["array_address"]=="D1600[20]"

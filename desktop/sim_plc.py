@@ -17,6 +17,12 @@ DEMO_ROWS = [
     ("TripLimits","minimum","D2300","real32",2,"minimum"),
     ("TripLimits","maximum","D2304","real32",2,"maximum"),
     ("TripLimits","enabled","M200","boolean",2,"enabled"),
+    ("PCWrite","serial","D2400","string",100,"serial"),
+    ("PCWrite","part","D2450","string",100,"part"),
+    ("PCWrite","model","D2500","string",100,"model"),
+    ("PCWrite","timestamp","D2550","string",32,"timestamp"),
+    ("PCWrite","pc_ack","D2566","uint16",1,"pc_ack"),
+    ("PCWrite","fault_reset","M250","boolean",1,"fault_reset"),
 ]
 MOTION = {"lh_servo_position","rh_servo_position","lh_servo_velocity","rh_servo_velocity"}
 # Keep workflow/status metadata under the simulator's authority.
@@ -50,6 +56,7 @@ class SimPLC:
 
     def validate_write_ranges(self):
         occupied=set()
+        event_sources=set()
         for row in self.mapping["rows"]:
             if row["sheet"] not in (*GROUPS.values(),"PCWrite"):
                 continue
@@ -60,6 +67,11 @@ class SimPLC:
             length=(n+1)//2 if kind=="string" else n*WIDTHS.get(kind,1)
             if length>960:
                 raise ValueError("Write field exceeds block limit; segment explicitly")
+            if row["sheet"]=="PCWrite":
+                key=row["source"] or row["name"]
+                if key in event_sources:raise ValueError("Duplicate event binding")
+                event_sources.add(key)
+            if len(occupied)+length>100000:raise ValueError("Simulator mapping exceeds memory budget")
             keys={(device,start+i) for i in range(length)}
             if device=="D" and start<1800 and start+length>1500:
                 raise ValueError("Write mapping overlaps read-only simulator input memory")
@@ -134,8 +146,24 @@ class SimPLC:
             operations.append((group,plan_writes(encoded_fields,vals)))
         return operations
 
-    async def download(self,recipe,groups):
-        operations=self.prepare(recipe,groups)  # validate all groups before writing any
+    def prepare_events(self,values):
+        operations=[]
+        for name,value in values.items():
+            fields=[r for r in self.mapping["rows"] if r["sheet"]=="PCWrite" and (r["source"] or r["name"])==name]
+            if not fields:continue  # legacy drafts have no event binding
+            row={**fields[0],"word_order":"low_first","encoding":"ascii","byte_order":"low_first"}
+            operations.append((name,plan_writes([row],{row["name"]:value},event=True)))
+        return operations
+
+    async def download(self,recipe,groups,events=None):
+        operations=self.prepare(recipe,groups)+self.prepare_events(events or {})
+        return await self.execute(operations)
+
+    async def events(self,values):
+        return await self.execute(self.prepare_events(values))
+
+    async def execute(self,operations):
+        # All operations are prevalidated before any simulated write.
         stage=dict(self.memory)
         receipts=[]
         async def write(addr,payload):

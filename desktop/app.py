@@ -47,7 +47,7 @@ class Runtime:
         self.recipe=None;self.sim_writes={}
         self.mapping_file=MappingDraft(data/'sim-active-map.json',self.profile)
         self.sim_plc=SimPLC(self.mapping_file.load() if self.mapping_file.path.exists() else demo_map(self.profile))
-        self.transfer_receipts=[]
+        self.transfer_receipts=[];self.pending_ack=None
         self.auto_commands=os.getenv("DASHBOARD_AUTO_COMMANDS","1")!="0"
         self.sequence_actor=None;self.command_error=None;self.command_retries=0
         self.ack_retries=0;self.restarts=0
@@ -75,7 +75,7 @@ class Runtime:
             old=self.test
             self.test=None;self.barcode=None;self.recipe=None;self.sequence_actor=None
             self.session=uuid.uuid4().hex;self.scanner.generation=None
-            self.sim_plc=SimPLC(self.sim_plc.mapping);self.transfer_receipts=[];self.sim_writes={}
+            self.sim_plc=SimPLC(self.sim_plc.mapping);self.transfer_receipts=[];self.sim_writes={};self.pending_ack=None
             self.scan_fields={};self.scan_key=None;self.faults.clear()
             self.logger.submit({**self.telegram,"sequence_on":False,"connected":False},old)
             if old:
@@ -164,30 +164,39 @@ class Runtime:
             if name in {"barcode","timestamp","datalog"}:
                 expected={"barcode":1,"timestamp":2,"datalog":6}[name]
                 if not s.get("connected") or not s.get("sequence_on") or s.get("bench_status")==2 or s.get("pc_command")!=expected:raise ValueError("No matching active request")
-                if name=="barcode":
-                    serial=str(a.get("serial","")).strip()
-                    if not serial or len(serial)>100:raise ValueError("Invalid serial")
-                    component=(serial,str(a.get("part","")),str(a.get("model","")))
-                    if any(len(x)>100 for x in component):raise ValueError("Component identifier too long")
-                    recipe_name=choose_recipe(self.settings.value,serial,component[1])
-                    recipe=self.settings.value["recipes"][recipe_name]
-                    self.transfer_receipts=await self.sim_plc.download(recipe,["profile"])
-                    self.recipe=recipe_name;self.barcode=component
-                    self.sim_writes["recipe"]=recipe["profile"]
-                    self.sim_writes.update(serial=component[0],part=component[1],model=component[2])
-                elif name=="timestamp":
-                    if not self.barcode:raise ValueError("Barcode not completed")
-                    key=self.key()
-                    registered=await self.db(self.store.register,key,*self.barcode,actor,"A" if 6<=datetime.now().hour<14 else "B" if 14<=datetime.now().hour<22 else "C")
-                    if self.key()!=key or self.telegram.get("pc_command")!=2 or not self.telegram.get("sequence_on") or self.telegram.get("bench_status")==2:
-                        await self.db(self.store.end,registered["id"]);raise ValueError("Request changed during database commit")
-                    self.test=registered
-                    self.sim_writes["timestamp"]=registered["id"]
-                else:
-                    if not self.test:raise ValueError("Master record required")
-                    report_data=self.sim_plc.report(s)
-                    await self.db(self.store.report,self.key(),self.test["id"],{**s,"report_data":report_data})
+                request=(self.key(),expected)
+                if self.pending_ack!=request:
+                    if name=="barcode":
+                        serial=str(a.get("serial","")).strip()
+                        if not serial or len(serial)>100:raise ValueError("Invalid serial")
+                        component=(serial,str(a.get("part","")),str(a.get("model","")))
+                        if any(len(x)>100 for x in component):raise ValueError("Component identifier too long")
+                        recipe_name=choose_recipe(self.settings.value,serial,component[1])
+                        recipe=self.settings.value["recipes"][recipe_name]
+                        self.transfer_receipts=await self.sim_plc.download(recipe,["profile"],{"serial":component[0],"part":component[1],"model":component[2]})
+                        self.recipe=recipe_name;self.barcode=component
+                        self.sim_writes["recipe"]=recipe["profile"]
+                        self.sim_writes.update(serial=component[0],part=component[1],model=component[2])
+                    elif name=="timestamp":
+                        if not self.barcode:raise ValueError("Barcode not completed")
+                        key=self.key()
+                        registered=await self.db(self.store.register,key,*self.barcode,actor,"A" if 6<=datetime.now().hour<14 else "B" if 14<=datetime.now().hour<22 else "C")
+                        if self.key()!=key or not self.telegram.get("connected") or self.telegram.get("pc_command")!=2 or not self.telegram.get("sequence_on") or self.telegram.get("bench_status")==2:
+                            await self.db(self.store.end,registered["id"]);raise ValueError("Request changed during database commit")
+                        self.test=registered
+                        self.transfer_receipts=await self.sim_plc.events({"timestamp":registered["id"]})
+                        self.sim_writes["timestamp"]=registered["id"]
+                    else:
+                        if not self.test:raise ValueError("Master record required")
+                        report_data=self.sim_plc.report(s)
+                        await self.db(self.store.report,self.key(),self.test["id"],{**s,"report_data":report_data})
+                    # Preparation and DB commit are complete. ACK retries must not
+                    # repeat the download, scanner transfer or report commit.
+                    self.pending_ack=request
+                if not self.telegram.get("connected") or self.key()!=request[0] or self.telegram.get("pc_command")!=expected or not self.telegram.get("sequence_on") or self.telegram.get("bench_status")==2:
+                    raise ValueError("Request changed before acknowledgement")
                 await self.ack(expected,s["request_id"])
+                self.pending_ack=None
                 self.audit.add(actor,name,self.key())
             elif name=="popup_response":
                 result=popup_write(self.settings.value,s,a.get("id"),a.get("button"))
@@ -200,18 +209,25 @@ class Runtime:
                 self.transfer_receipts=await self.sim_plc.download(recipe,groups)
                 self.sim_writes.update({g:recipe[g] for g in groups});self.audit.add(actor,name,groups)
             elif name in {"start","stop","fault","clear_fault","connect","request","popup","interlock","fault_ack","inject_ack_failure"}:
+                if name=="fault_ack":
+                    if not s.get("connected"):raise ValueError("Simulator offline")
+                    self.transfer_receipts=await self.sim_plc.events({"fault_reset":True})
                 await self.exchange(a)
+                if name=="fault_ack":
+                    self.transfer_receipts+=await self.sim_plc.events({"fault_reset":False})
                 if name in {"start","stop"}:
                     self.sequence_actor=actor if name=="start" else None
                     self.logger.submit(self.telegram,self.test)
                     if self.test:await self.db(self.store.end,self.test["id"])
-                    self.test=None;self.barcode=None
-                if name=="fault":self.barcode=None
+                    self.test=None;self.barcode=None;self.pending_ack=None
+                if name=="fault":self.barcode=None;self.pending_ack=None
             else:raise ValueError("Unsupported simulator action")
     async def ack(self,command,request_id):
         """Retry only ACK, never the committed database operation."""
+        # The isolated event is staged once per ACK invocation; Rust owns consumption.
+        self.transfer_receipts+=await self.sim_plc.events({"pc_ack":command})
         for attempt in range(5):
-            if self.telegram.get("request_id")!=request_id or not self.telegram.get("sequence_on") or self.telegram.get("bench_status")==2:raise ValueError("Obsolete acknowledgement")
+            if not self.telegram.get("connected") or self.telegram.get("request_id")!=request_id or not self.telegram.get("sequence_on") or self.telegram.get("bench_status")==2:raise ValueError("Obsolete acknowledgement")
             if self.telegram.get("pc_command")==0 and self.telegram.get("pc_ack")==command:return
             try:
                 s=await self.exchange({"action":"ack","command":command,"request_id":request_id})
@@ -372,7 +388,7 @@ async def apply_simulator_mapping(user=Depends(require("configure"))):
             r.mapping_file.save(candidate.mapping)
         except (ValueError,KeyError,TypeError) as exc:
             raise HTTPException(400,str(exc))
-        r.sim_plc=candidate;r.telegram=snapshot;r.transfer_receipts=[];r.sim_writes={}
+        r.sim_plc=candidate;r.telegram=snapshot;r.transfer_receipts=[];r.sim_writes={};r.pending_ack=None
         r.audit.add(user["name"],"simulator array map applied")
         return {"ok":True}
 

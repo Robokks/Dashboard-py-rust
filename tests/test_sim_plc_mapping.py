@@ -32,9 +32,22 @@ def test_grouped_write_atomicity_and_report():
 
 def test_reject_unsafe_mapping():
     m=demo_map({})
-    m["rows"][-1]["address"]="D1600"
+    next(r for r in m["rows"] if r["sheet"]=="Calibration")["address"]="D1600"
     with pytest.raises(ValueError):SimPLC(m)
     m=demo_map({})
     m["blocks"]["fault"]["array_address"]="D1500[49]"
     m["rows"][0]["count"]=49
     with pytest.raises(ValueError,match="complete"):SimPLC(m)
+
+def test_events_remain_isolated_and_prevalidated():
+    p=SimPLC(demo_map({}))
+    receipts=asyncio.run(p.download({"profile":[1000,200]},["profile"],{"serial":"AB123","part":"P","model":"M"}))
+    assert [r["address"] for r in receipts]==["D2000","D2400","D2450","D2500"]
+    assert p.memory["D",2400]==0x4241
+    previous=p.memory.copy()
+    with pytest.raises(ValueError):
+        asyncio.run(p.download({"profile":[10,20]},["profile"],{"serial":"x"*101}))
+    assert p.memory==previous
+    ack=asyncio.run(p.events({"pc_ack":6}))
+    assert ack==[{"group":"pc_ack","address":"D2566","count":1,"verified":True}]
+    assert p.memory["D",2566]==6
