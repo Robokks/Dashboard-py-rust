@@ -119,7 +119,26 @@ def main():
                         child.locator('[data-group="Fault"]').click()
                         assert child.locator("#arrayAddress").input_value() == "D1500[50]"
                         assert child.locator('#tagRows input[aria-label="Array count"]').input_value() == "50"
+                    if name == "diag":
+                        child.locator(".engine-card").first.wait_for()
+                        assert child.locator(".engine-card").count() == 4
+                        assert child.locator(".resource-meter").count() == 3
+                        assert child.locator("#timingChart").is_visible()
+                        child.locator('[data-view="communication"]').click()
+                        child.locator("#filter").fill("heartbeat")
+                        assert child.locator("#telegram").inner_text().lower().find("heartbeat") >= 0
+                        child.locator('[data-view="trace"]').click()
+                        assert child.locator("#events").is_visible()
+                        child.locator('[data-view="overview"]').click()
+                        child.locator("#pauseDiag").click()
+                        assert child.locator("#pauseDiag").get_attribute("aria-pressed") == "true"
+                        child.locator("#pauseDiag").click()
+                    if name == "download":
+                        child.locator("#downloadRecipe").wait_for()
+                        assert child.locator("#downloadLog").is_visible()
+                        assert child.locator("#dlProfileStatus").inner_text() == "Not sent"
                     if name == "fault":
+                        child.locator("#faultConfig").click()
                         child.locator("#catalogAdmin").wait_for(state="visible")
                         child.locator("#faultFile").set_input_files({"name":"faults.csv","mimeType":"text/csv","buffer":b"Fault ID,Fault Name,Cause,Remedy\n205,GUI Fault,Simulated cause,Simulated remedy\n"})
                         child.locator("#importFaultCatalog").click()

@@ -13,7 +13,7 @@ export function createFaultPanel(target){
         const detail=node('div');detail.className='fault-detail';
         function select(id){selected=id;for(const b of list.children)b.setAttribute('aria-current',String(Number(b.dataset.id)===id));detail.replaceChildren();
             const f=faults.find(x=>x.id===id);
-            for(const [label,text] of [['Cause',f.cause],['Remedy',f.remedy]]){const box=node('div');box.className='card';box.append(node('h3',label),node('p',text));detail.append(box)}}
+            for(const [label,text] of [['Cause of the fault',f.cause],['Remedy for the fault',f.remedy]]){const box=node('div');box.className='card';box.append(node('h3',label),node('p',text));detail.append(box)}}
         for(const f of faults){const b=node('button',f.id+' — '+f.name);b.dataset.id=String(f.id);b.onclick=()=>select(f.id);list.append(b)}
         target.append(list,detail);select(selected);
     }
