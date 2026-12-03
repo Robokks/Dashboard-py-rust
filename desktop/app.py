@@ -24,7 +24,7 @@ from .barcode import BarcodeReader
 from .resources import ResourceMonitor
 from .tag_workbook import import_tags, export_tags, validate_tags
 from .tag_editor import MappingDraft
-from .plc_blocks import PlcReadPlan
+from .sim_plc import SimPLC, demo_map
 from datetime import datetime
 from time import monotonic
 ROOT=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parents[1]))
@@ -34,7 +34,6 @@ class Runtime:
         self.dbpool=ThreadPoolExecutor(max_workers=1);self.session=uuid.uuid4().hex
         self.telegram={};self.test=None;self.barcode=None;self.faults=set();self.error=None
         self.profile=load_profile(ROOT)
-        self.plc_plan=PlcReadPlan(self.profile['plc_read_blocks']) if 'plc_read_blocks' in self.profile else None
         self.backend=os.getenv("DASHBOARD_DB_BACKEND","sqlite").lower()
     async def db(self,fn,*args):
         with self.probes.measure("Database","DB."+fn.__name__.upper(),self.key()):
@@ -46,6 +45,9 @@ class Runtime:
         self.data=data
         self.settings=Settings(data);self.accounts=Accounts(data);self.audit=Audit(data)
         self.recipe=None;self.sim_writes={}
+        self.mapping_file=MappingDraft(data/'sim-active-map.json',self.profile)
+        self.sim_plc=SimPLC(self.mapping_file.load() if self.mapping_file.path.exists() else demo_map(self.profile))
+        self.transfer_receipts=[]
         self.auto_commands=os.getenv("DASHBOARD_AUTO_COMMANDS","1")!="0"
         self.sequence_actor=None;self.command_error=None;self.command_retries=0
         self.ack_retries=0;self.restarts=0
@@ -63,9 +65,7 @@ class Runtime:
         """Capture telemetry at a named probe point; store only complete responses."""
         with self.probes.measure("PLC","PLC."+action["action"].upper(),self.key()):
             snapshot=await self.transport.exchange(action)
-            if self.plc_plan:
-                snapshot.update(self.plc_plan.decode(snapshot['telegram_words'],snapshot['fault_words']))
-            self.telegram=snapshot
+            self.telegram=self.sim_plc.decode(snapshot)
         return self.telegram
     async def recover_simulator(self):
         """A process restart invalidates old request IDs. Never replay obsolete writes."""
@@ -75,6 +75,7 @@ class Runtime:
             old=self.test
             self.test=None;self.barcode=None;self.recipe=None;self.sequence_actor=None
             self.session=uuid.uuid4().hex;self.scanner.generation=None
+            self.sim_plc=SimPLC(self.sim_plc.mapping);self.transfer_receipts=[];self.sim_writes={}
             self.scan_fields={};self.scan_key=None;self.faults.clear()
             self.logger.submit({**self.telegram,"sequence_on":False,"connected":False},old)
             if old:
@@ -168,8 +169,11 @@ class Runtime:
                     if not serial or len(serial)>100:raise ValueError("Invalid serial")
                     component=(serial,str(a.get("part","")),str(a.get("model","")))
                     if any(len(x)>100 for x in component):raise ValueError("Component identifier too long")
-                    self.recipe=choose_recipe(self.settings.value,serial,component[1]);self.barcode=component
-                    self.sim_writes["recipe"]=self.settings.value["recipes"][self.recipe]["profile"]
+                    recipe_name=choose_recipe(self.settings.value,serial,component[1])
+                    recipe=self.settings.value["recipes"][recipe_name]
+                    self.transfer_receipts=await self.sim_plc.download(recipe,["profile"])
+                    self.recipe=recipe_name;self.barcode=component
+                    self.sim_writes["recipe"]=recipe["profile"]
                     self.sim_writes.update(serial=component[0],part=component[1],model=component[2])
                 elif name=="timestamp":
                     if not self.barcode:raise ValueError("Barcode not completed")
@@ -181,7 +185,8 @@ class Runtime:
                     self.sim_writes["timestamp"]=registered["id"]
                 else:
                     if not self.test:raise ValueError("Master record required")
-                    await self.db(self.store.report,self.key(),self.test["id"],s.copy())
+                    report_data=self.sim_plc.report(s)
+                    await self.db(self.store.report,self.key(),self.test["id"],{**s,"report_data":report_data})
                 await self.ack(expected,s["request_id"])
                 self.audit.add(actor,name,self.key())
             elif name=="popup_response":
@@ -192,6 +197,7 @@ class Runtime:
                 if s.get("sequence_on") or not s.get("connected"):raise ValueError("Download requires connected idle simulator")
                 recipe=self.settings.value["recipes"].get(a.get("recipe"));groups=a.get("groups",[])
                 if not recipe or not groups or any(g not in recipe for g in groups):raise ValueError("Invalid download selection")
+                self.transfer_receipts=await self.sim_plc.download(recipe,groups)
                 self.sim_writes.update({g:recipe[g] for g in groups});self.audit.add(actor,name,groups)
             elif name in {"start","stop","fault","clear_fault","connect","request","popup","interlock","fault_ack","inject_ack_failure"}:
                 await self.exchange(a)
@@ -216,7 +222,7 @@ class Runtime:
                 await asyncio.sleep(.1)
         raise RuntimeError("Acknowledgement verification failed")
     def state(self):
-        return {"mode":"SIMULATION ONLY","database_backend":self.backend,"profile_id":self.profile["id"],"telegram":self.telegram,"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":active_popup(self.settings.value,self.telegram),"recipe":self.recipe,"sim_writes":self.sim_writes,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
+        return {"mode":"SIMULATION ONLY","database_backend":self.backend,"profile_id":self.profile["id"],"telegram":self.telegram,"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":active_popup(self.settings.value,self.telegram),"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
         self.command_task.cancel()
         await asyncio.gather(self.command_task,return_exceptions=True)
@@ -333,7 +339,7 @@ async def put_settings(a:dict,user=Depends(require("configure"))):
 async def tag_editor(user=Depends(require("configure"))):
     r=app.state.runtime
     draft=MappingDraft(r.settings.path.with_name("slmp-map-draft.json"),r.profile)
-    return {"simulator":r.settings.value["tags"],"slmp":draft.load()}
+    return {"simulator":r.settings.value["tags"],"slmp":draft.load() if draft.path.exists() else demo_map(r.profile),"active":r.sim_plc.mapping}
 
 @app.put("/api/tags/editor")
 async def save_tag_editor(a:dict,user=Depends(require("configure"))):
@@ -351,6 +357,23 @@ async def save_tag_editor(a:dict,user=Depends(require("configure"))):
             else:raise ValueError("Unknown mapping mode")
         except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
         r.audit.add(user["name"],"tag mapping saved",a["mode"])
+        return {"ok":True}
+
+@app.post("/api/tags/apply-simulator")
+async def apply_simulator_mapping(user=Depends(require("configure"))):
+    r=app.state.runtime
+    async with r.lock:
+        if not r.telegram.get("connected") or r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":
+            raise HTTPException(409,"Connected idle simulator required")
+        draft=MappingDraft(r.settings.path.with_name("slmp-map-draft.json"),r.profile)
+        try:
+            candidate=SimPLC(draft.load() if draft.path.exists() else demo_map(r.profile))
+            snapshot=candidate.decode(r.telegram)
+            r.mapping_file.save(candidate.mapping)
+        except (ValueError,KeyError,TypeError) as exc:
+            raise HTTPException(400,str(exc))
+        r.sim_plc=candidate;r.telegram=snapshot;r.transfer_receipts=[];r.sim_writes={}
+        r.audit.add(user["name"],"simulator array map applied")
         return {"ok":True}
 
 @app.get("/api/tags/workbook")

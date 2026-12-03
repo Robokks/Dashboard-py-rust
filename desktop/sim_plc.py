@@ -1,0 +1,152 @@
+"""Simulator-only array acquisition and verified, atomic grouped memory writes.
+
+Raw input blocks originate in Rust. Writable D/M memory is isolated in Python.
+No network connection or physical device access exists in this adapter.
+"""
+from copy import deepcopy
+from .tag_editor import compile_map, default_map
+from .plc_blocks import address, BlockPlan, WIDTHS
+from .plc_transactions import plan_writes, write_verified, split_address
+
+GROUPS = {"profile":"Recipe","setup":"SystemSetup","calibration":"Calibration","trip_limits":"TripLimits"}
+# Synthetic addresses are for the demo only; not a site PLC address assignment.
+DEMO_ROWS = [
+    ("Recipe","profile_demo","D2000","int32",2,"profile"),
+    ("SystemSetup","setup_demo","D2100","int32",2,"setup"),
+    ("Calibration","calibration_demo","D2200","real32",2,"calibration"),
+    ("TripLimits","minimum","D2300","real32",2,"minimum"),
+    ("TripLimits","maximum","D2304","real32",2,"maximum"),
+    ("TripLimits","enabled","M200","boolean",2,"enabled"),
+]
+MOTION = {"lh_servo_position","rh_servo_position","lh_servo_velocity","rh_servo_velocity"}
+# Keep workflow/status metadata under the simulator's authority.
+RESERVED = {"revision","sequence_on","bench_status","machine_mode","heartbeat","step","interlock_id",
+            "popup_id","pc_command","request_id","pc_ack","faults","connected","elapsed_ms",
+            "speed","torque","pressure","temperature","power","rig_runtime_ms","cycle_time_ms",
+            "telegram_words","fault_words","report_data","mapped_tags"}
+
+def demo_map(profile):
+    mapping=default_map(profile)
+    mapping["rows"].extend(dict(zip(("sheet","name","address","type","count","source"),r)) for r in DEMO_ROWS)
+    return mapping
+
+class SimPLC:
+    def __init__(self, mapping, memory=None):
+        self.mapping=deepcopy(mapping)
+        self.plan=compile_map(mapping)
+        t,f=self.plan.telegram,self.plan.fault
+        # Rust demo has exactly these emulated ranges. Do not truncate the fault array.
+        if not 1600<=address(t.start) or address(t.start)+t.count>1800:
+            raise ValueError("Simulator Telegram must fit D1600[200]")
+        if (f.start,f.count)!=("D1500",50):
+            raise ValueError("Simulator requires the complete D1500[50] fault array")
+        if any(x.name in RESERVED or (x.name in MOTION and (x.kind!="real32" or x.count!=1))
+               for x in t.fields):
+            raise ValueError("Invalid mapped name or reserved simulator control field")
+        self.memory={} if memory is None else dict(memory)
+        self.last_transfers=[]
+        self.report_plans=self.compile_reports()
+        self.validate_write_ranges()
+
+    def validate_write_ranges(self):
+        occupied=set()
+        for row in self.mapping["rows"]:
+            if row["sheet"] not in (*GROUPS.values(),"PCWrite"):
+                continue
+            device,start=split_address(row["address"])
+            kind,n=row["type"],row["count"]
+            if device=="M" and kind!="boolean" or device=="D" and kind=="boolean":
+                raise ValueError("Boolean fields require M bit devices")
+            length=(n+1)//2 if kind=="string" else n*WIDTHS.get(kind,1)
+            if length>960:
+                raise ValueError("Write field exceeds block limit; segment explicitly")
+            keys={(device,start+i) for i in range(length)}
+            if device=="D" and start<1800 and start+length>1500:
+                raise ValueError("Write mapping overlaps read-only simulator input memory")
+            if occupied.intersection(keys):
+                raise ValueError("Overlapping simulator write fields")
+            occupied.update(keys)
+
+    def compile_reports(self):
+        fields=[]
+        for r in self.mapping["rows"]:
+            if r["sheet"]!="Report":continue
+            if r["type"] not in WIDTHS or not r["address"].startswith("D"):
+                raise ValueError("Simulator report fields require numeric D-word data")
+            start=address(r["address"]);length=WIDTHS[r["type"]]*r["count"]
+            if length>960:raise ValueError("Report field exceeds block limit")
+            fields.append((start,start+length,r))
+        plans=[]
+        for start,end,row in sorted(fields,key=lambda x:x[0]):
+            item={k:row[k] for k in ("name","address","type","count")}
+            if plans and start<plans[-1]["end"]:
+                raise ValueError("Overlapping report fields")
+            if plans and start==plans[-1]["end"] and end-plans[-1]["start"]<=960:
+                plans[-1]["end"]=end;plans[-1]["fields"].append(item)
+            else:plans.append({"start":start,"end":end,"fields":[item]})
+        return [BlockPlan.compile({"start":f'D{p["start"]}',"count":p["end"]-p["start"],
+                                  "word_order":"low_first","fields":p["fields"]}) for p in plans]
+
+    def decode(self,snapshot):
+        t=self.plan.telegram
+        raw=snapshot["telegram_words"]
+        if len(raw)!=200 or len(snapshot["fault_words"])!=50:
+            raise ValueError("Incomplete simulator input arrays")
+        offset=address(t.start)-1600
+        decoded=self.plan.decode(raw[offset:offset+t.count],snapshot["fault_words"])
+        # Separate mapped values from legacy simulator metadata; custom names also
+        # appear at top level for trend/digital/profile bindings.
+        return {**snapshot,**decoded,"mapped_tags":decoded}
+
+    def report(self,snapshot):
+        result={}
+        for plan in self.report_plans:
+            raw=[]
+            for i in range(address(plan.start),address(plan.start)+plan.count):
+                if 1600<=i<1800:raw.append(snapshot["telegram_words"][i-1600])
+                elif 1500<=i<1550:raw.append(snapshot["fault_words"][i-1500])
+                elif ("D",i) in self.memory:raw.append(self.memory["D",i])
+                else:raise ValueError("Report address is not populated in simulator memory")
+            result.update(plan.decode(raw))
+        return result
+
+    def prepare(self,recipe,groups):
+        if not isinstance(groups,list) or not groups or len(set(groups))!=len(groups):
+            raise ValueError("Select unique download groups")
+        operations=[]
+        for group in groups:
+            if group not in GROUPS or group not in recipe:
+                raise ValueError("Unknown download group")
+            fields=[r for r in self.mapping["rows"] if r["sheet"]==GROUPS[group]]
+            if not fields:raise ValueError("No configured write fields for "+group)
+            value=recipe[group]
+            vals={}
+            for row in fields:
+                key=row["source"] or row["name"]
+                if isinstance(value,dict):
+                    if key not in value:raise ValueError("Missing recipe value: "+key)
+                    vals[row["name"]]=value[key]
+                elif len(fields)==1:
+                    vals[row["name"]]=value
+                else:raise ValueError("Named recipe values required for "+group)
+            # Demo encoding is explicitly low-word-first ASCII, never assumed for hardware.
+            encoded_fields=[{**r,"word_order":"low_first","encoding":"ascii","byte_order":"low_first"} for r in fields]
+            operations.append((group,plan_writes(encoded_fields,vals)))
+        return operations
+
+    async def download(self,recipe,groups):
+        operations=self.prepare(recipe,groups)  # validate all groups before writing any
+        stage=dict(self.memory)
+        receipts=[]
+        async def write(addr,payload):
+            device,start=split_address(addr)
+            stage.update({(device,start+i):v for i,v in enumerate(payload)})
+        async def read(addr,count):
+            device,start=split_address(addr)
+            return tuple(stage[device,start+i] for i in range(count))
+        for group,transfers in operations:
+            await write_verified(transfers,write,read)
+            receipts.extend({"group":group,"address":t.address,"count":len(t.payload),"verified":True} for t in transfers)
+        self.memory=stage
+        self.last_transfers=receipts
+        return receipts

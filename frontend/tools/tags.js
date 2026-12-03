@@ -5,7 +5,7 @@ const simTypes=['real','integer','boolean','string'], slmpTypes=['real32','int16
 let state=null,mode='simulator',group='Calibration',dirty=false,busy=false;
 const rows=()=>mode==='simulator'?state.simulator:state.slmp.rows;
 const block=()=>mode==='slmp'&&['Telegram','Fault'].includes(group)?state.slmp.blocks[group.toLowerCase()]:null;
-function changed(){dirty=true;$('saveTags').disabled=busy;$('tagSummary').textContent=rows().length+' tags • Unsaved changes'}
+function changed(){dirty=true;$('applySimulator').disabled=true;$('saveTags').disabled=busy;$('tagSummary').textContent=rows().length+' tags • Unsaved changes'}
 function field(row,key,kind='text'){
   const el=node(kind==='select'?'select':'input');
   el.setAttribute('aria-label',key==='count'?'Array count':key==='type'?'Data type':key==='index'?'Local word index':key);
@@ -14,13 +14,14 @@ function field(row,key,kind='text'){
   el.value=row[key]??'';el.oninput=()=>{row[key]=kind==='number'?(el.value===''?null:Number(el.value)):el.value;changed()};return el;
 }
 function render(){
+  $('applySimulator').hidden=mode!=='slmp';$('applySimulator').disabled=busy||dirty;
   $('tagGroups').replaceChildren();
   for(const [id,label] of groups.filter(([id])=>mode==='slmp'||id!=='TripLimits')){
     const b=node('button',label);b.dataset.group=id;b.setAttribute('aria-current',id===group?'true':'false');
     b.onclick=()=>{group=id;render()};$('tagGroups').append(b);
   }
   $('groupTitle').textContent=groups.find(([id])=>id===group)[1];
-  $('mappingNote').textContent=mode==='simulator'?'Virtual simulator address namespace: SIM.*. Count = 1 for a scalar; greater than 1 for an array.':'Offline SLMP engineering draft only. Saving does not activate PLC communication. Telegram and faults use contiguous block reads; addresses are decoded locally.';
+  $('mappingNote').textContent=mode==='simulator'?'Virtual simulator address namespace: SIM.*. Count = 1 for a scalar; greater than 1 for an array.':'SLMP engineering map. Save the draft, then Apply to simulator while idle. No physical PLC connection. All demo addresses are synthetic.';
   const b=block();$('blockConfig').hidden=!b;
   $('tagAddressHeading').textContent=b?'Local word index':'PLC address';
   $('localMappingNote').hidden=!b;
@@ -47,6 +48,7 @@ window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.return
 $('mappingMode').onchange=async()=>{if(!state||busy||!allowDiscard()){$('mappingMode').value=mode;return}const next=$('mappingMode').value;try{state=await api('/api/tags/editor');mode=next;dirty=false;group='Calibration';render()}catch(e){$('mappingMode').value=mode;warn(e)}};
 $('addTag').onclick=()=>{rows().push({sheet:group,name:'',...(block()?{index:0}:{address:mode==='simulator'?'SIM.':'D'}),type:mode==='simulator'?'real':'real32',count:1,source:''});changed();render();$('tagRows').lastElementChild.querySelector('input').focus()};
 $('saveTags').onclick=async()=>{busy=true;$('saveTags').disabled=true;$('addTag').disabled=true;$('mappingMode').disabled=true;try{await api('/api/tags/editor','PUT',{mode,value:mode==='simulator'?state.simulator:state.slmp});await load();$('error').textContent='Configuration saved'}catch(e){warn(e)}finally{busy=false;$('mappingMode').disabled=false;render()}};
+$('applySimulator').onclick=async()=>{if(dirty||busy)return;busy=true;render();try{await api('/api/tags/apply-simulator','POST',{});await load();$('error').textContent='Array mapping applied to simulator'}catch(e){warn(e)}finally{busy=false;render()}};
 $('exportTags').onclick=()=>download('/api/tags/workbook');
 $('importTags').onclick=async()=>{try{if(busy||!allowDiscard())return;const f=$('tagFile').files[0];if(!f)throw Error('Select workbook');const r=await fetch('/api/tags/workbook',{method:'PUT',body:f});if(!r.ok)throw Error((await r.json()).detail);await load();$('error').textContent='Workbook imported'}catch(e){warn(e)}};
 try{await load()}catch(e){warn(e)}

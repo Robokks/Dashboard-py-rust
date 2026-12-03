@@ -7,7 +7,7 @@ DEFAULTS = {
     "regular": {"enabled": True, "interval_ms": 100, "max_mb": 100, "post_sec": 2, "folder": "regular"},
     "critical": {"enabled": True, "interval_ms": 1000, "max_mb": 100, "post_sec": 5, "folder": "critical"},
     "barcode": {"port": "", "baud": 9600, "scan_order": "part_serial", "mapping": {}, "serial_start": 0, "serial_length": 0, "parity": "N", "stopbits": 1, "bytesize": 8},
-    "recipes": {"DEMO": {"profile": [1000, 200], "setup": [1, 2], "calibration": [1.0, 0.0]}},
+    "recipes": {"DEMO": {"profile": [1000, 200], "setup": [1, 2], "calibration": [1.0, 0.0], "trip_limits": {"minimum": [0.0,0.0], "maximum": [100.0,100.0], "enabled": [True,True]}}},
     "popups": [{"id": 105, "trigger": "popup_id", "value": 105, "title": "Component inspection",
                 "message": "Verify the component mounting", "blink": True, "media": "", "parameters": ["speed","pressure"],
                 "buttons": [{"label": "OK", "address": "SIM.OK", "value": True},{"label": "Reject", "address": "SIM.REJECT", "value": True}]}],
@@ -44,9 +44,9 @@ def validate(config):
     if any(v not in config["recipes"] for v in b["mapping"].values()):
         raise ValueError("Unknown mapped recipe")
     for recipe in config["recipes"].values():
-        if set(recipe)!={"profile","setup","calibration"}:
+        if not isinstance(recipe,dict) or not {"profile","setup","calibration"}<=set(recipe) or set(recipe)-{"profile","setup","calibration","trip_limits"}:
             raise ValueError("Recipe groups required")
-        if not all(isinstance(x,(int,float,bool,str,list)) for x in recipe.values()):
+        if not all(isinstance(x,(int,float,bool,str,list,dict)) for x in recipe.values()):
             raise ValueError("Invalid recipe data")
     seen=set()
     for p in config["popups"]:
