@@ -191,6 +191,9 @@ def main():
                         child.locator("#faultFile").set_input_files({"name":"faults.csv","mimeType":"text/csv","buffer":b"Fault ID,Fault Name,Cause,Remedy\n205,GUI Fault,Simulated cause,Simulated remedy\n"})
                         child.locator("#importFaultCatalog").click()
                         child.wait_for_function("document.getElementById('error').textContent === 'Fault catalog imported'")
+                    if name == "fault":
+                        child.locator("#cancelFaultConfig").click()
+                        assert child.locator(".fv-description").count() == 2
                     child.screenshot(path=str(output / (name + ".png")), full_page=True)
                     child.close()
 
@@ -262,6 +265,20 @@ def main():
                 page.locator("#fault").wait_for(state="visible")
                 assert "GUI Fault" in page.locator("#faults").inner_text()
                 assert "Simulated remedy" in page.locator("#faults").inner_text()
+                assert page.locator(".fv-description").count() == 2
+                assert page.locator("#ack").is_enabled()
+                for width,height in ((1920,1080),(1366,768),(1024,600)):
+                    page.set_viewport_size({"width":width,"height":height})
+                    assert page.locator("#fault").evaluate("""d => {
+                        const r=d.getBoundingClientRect(), f=d.querySelector('.fv-footer').getBoundingClientRect(),
+                              l=d.querySelector('.fault-select').getBoundingClientRect(),
+                              t=d.querySelector('.fault-detail').getBoundingClientRect();
+                        return r.top>=0 && r.bottom<=innerHeight+1 && r.left>=0 && r.right<=innerWidth+1 &&
+                               l.bottom<=t.top+1 && f.bottom<=r.bottom+1 &&
+                               [...d.querySelectorAll('footer button:not([hidden])')].every(b=>b.getBoundingClientRect().bottom<=innerHeight);
+                    }""")
+                    page.screenshot(path=str(output / f"fault-active-{width}x{height}.png"))
+                page.set_viewport_size({"width":1440,"height":900})
                 page.screenshot(path=str(output / "fault-active.png"))
                 click_action("#clear")
                 page.locator("#fault").wait_for(state="hidden")

@@ -1,12 +1,13 @@
 import {$,api,warn,send,applyTheme,subscribe} from '../common.js';
-import {createFaultPanel} from '../fault-panel.js';
+import {createFaultPanel,bindFaultAck} from '../fault-panel.js';
 applyTheme();window.addEventListener('storage',applyTheme);$('closeTool').onclick=()=>window.close();
 const user=await api('/api/me');
-$('ack').onclick=()=>send('fault_ack');
+bindFaultAck();
 const render=createFaultPanel($('faults'));
-subscribe(d=>{render(d.active_fault_details||[],!!d.telegram.connected&&!d.error);$('ack').disabled=!d.telegram.connected;},()=>render([],false));
+subscribe(d=>{render(d.active_fault_details||[],!!d.telegram.connected&&!d.error);},()=>render([],false));
 if(user.permissions.includes('configure')){
-    $('faultConfig').hidden=false;$('faultConfig').onclick=()=>{$('catalogAdmin').hidden=!$('catalogAdmin').hidden};
+    $('faultConfig').hidden=false;$('faultConfig').onclick=()=>{$('catalogAdmin').showModal()};
+    $('cancelFaultConfig').onclick=()=>$('catalogAdmin').close();
     const refresh=async()=>{$('catalogCount').textContent=(await api('/api/fault-catalog')).count+' configured fault definitions'};
     await refresh();
     $('importFaultCatalog').onclick=async()=>{try{const f=$('faultFile').files[0];if(!f)throw Error('Select CSV or XLSX');
