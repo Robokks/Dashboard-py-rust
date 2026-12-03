@@ -73,7 +73,7 @@ def main():
                                 fits: nav.scrollWidth <= nav.clientWidth + 1,
                                 maxIcon: Math.max(...buttons.map(b => b.querySelector('svg').getBoundingClientRect().width))};
                     }""")
-                    assert result["count"] == 9, result
+                    assert result["count"] == 10, result
                     assert result["sameRow"] and result["fits"], result
                     assert result["height"] <= 50 and result["maxIcon"] == 24, result
 
@@ -93,7 +93,7 @@ def main():
                     assert child.locator("[role=tab]").count() == 0
                     return child
 
-                for name in ("download", "settings", "tags", "diag", "reports", "logs", "users", "fault"):
+                for name in ("download", "settings", "tags", "diag", "io", "reports", "logs", "users", "fault"):
                     child = open_tool(name)
                     child.wait_for_timeout(350)
                     if name == "tags":
@@ -119,6 +119,21 @@ def main():
                         child.locator('[data-group="Fault"]').click()
                         assert child.locator("#arrayAddress").input_value() == "D1500[50]"
                         assert child.locator('#tagRows input[aria-label="Array count"]').input_value() == "50"
+                    if name == "io":
+                        child.wait_for_function("document.getElementById('ioHealth').textContent.includes('ONLINE')")
+                        assert child.locator(".io-panel").count() == 4
+                        assert child.locator("#rowsDI .io-indicator").count() >= 2
+                        assert "No mapped channels" in child.locator("#rowsAO").inner_text()
+                        child.locator("#ioConfigure").click()
+                        child.locator("#ioConfig").wait_for(state="visible")
+                        child.locator("#addIO").click()
+                        child.locator('#ioEditRows input[aria-label="name"]').last.fill("QA analog output")
+                        child.locator('#ioEditRows select[aria-label="group"]').last.select_option("AO")
+                        child.locator('#ioEditRows input[aria-label="address"]').last.fill("D3000")
+                        child.locator("#saveIO").click()
+                        child.locator("#ioConfig").wait_for(state="hidden")
+                        child.wait_for_function("document.getElementById('rowsAO').textContent.includes('UNAVAILABLE')")
+                        child.screenshot(path=str(output / "io-diagnostics.png"), full_page=True)
                     if name == "diag":
                         child.locator(".engine-card").first.wait_for()
                         assert child.locator(".engine-card").count() == 4

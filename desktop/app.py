@@ -23,6 +23,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .barcode import BarcodeReader
 from .resources import ResourceMonitor
 from .display_config import DisplayConfig
+from .io_diagnostics import IODiagnostics
 from .tag_workbook import import_tags, export_tags, validate_tags
 from .tag_editor import MappingDraft
 from .sim_plc import SimPLC, demo_map
@@ -53,6 +54,7 @@ class Runtime:
         self.recipe=None;self.sim_writes={}
         self.mapping_file=MappingDraft(data/'sim-active-map.json',self.profile)
         self.sim_plc=SimPLC(self.mapping_file.load() if self.mapping_file.path.exists() else demo_map(self.profile))
+        self.io_diagnostics=IODiagnostics(data/"io-diagnostics.json",self.sim_plc,self.profile)
         self.transfer_receipts=[];self.pending_ack=None
         self.auto_commands=os.getenv("DASHBOARD_AUTO_COMMANDS","1")!="0"
         self.sequence_actor=None;self.command_error=None;self.command_retries=0
@@ -310,7 +312,7 @@ def index(request:Request):
     if not user or "view" not in user["permissions"]:return RedirectResponse("/login",status_code=303)
     return FileResponse(ROOT/"frontend/index.html",headers={"Cache-Control":"no-store"})
 
-TOOL_PERMISSIONS={"download" : "configure","settings" : "configure","tags" : "configure","fault" : "view","diag" : "view","reports" : "reports","logs" : "logs","users" : "users","sim" : "simulate"}
+TOOL_PERMISSIONS={"download" : "configure","settings" : "configure","tags" : "configure","fault" : "view","diag" : "view","io" : "view","reports" : "reports","logs" : "logs","users" : "users","sim" : "simulate"}
 @app.get("/tools/{tool}")
 def tool_window(tool:str,request:Request):
     permission=TOOL_PERMISSIONS.get(tool)
@@ -379,6 +381,26 @@ async def save_fault_catalog(request:Request,kind:str="csv",user=Depends(require
             raise HTTPException(409,"Finish active logging first")
         r.fault_catalog.save(value);r.audit.add(user["name"],"fault catalog imported",len(value))
     return {"count":len(value)}
+
+@app.get("/api/io")
+async def read_io(user=Depends(require("view"))):
+    r=app.state.runtime
+    good=bool(r.telegram.get("connected") and r.telegram.get("revision") and not r.error)
+    return {"connected":good,"mode":"SIMULATION ONLY","groups":r.io_diagnostics.read(r.sim_plc,r.telegram,good)}
+
+@app.get("/api/io/config")
+async def get_io_config(user=Depends(require("configure"))):
+    r=app.state.runtime
+    return r.io_diagnostics.mapping(r.sim_plc)
+
+@app.put("/api/io/config")
+async def save_io_config(a:dict,user=Depends(require("configure"))):
+    r=app.state.runtime
+    async with r.lock:
+        try:result=r.io_diagnostics.save(a["rows"])
+        except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
+        r.audit.add(user["name"],"I/O diagnostics mapping saved",len(result))
+        return result
 
 @app.get("/api/display/{kind}")
 async def get_display(kind:str,user=Depends(require("view"))):
