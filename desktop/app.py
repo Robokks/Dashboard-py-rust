@@ -26,6 +26,7 @@ from .tag_workbook import import_tags, export_tags, validate_tags
 from .tag_editor import MappingDraft
 from .sim_plc import SimPLC, demo_map
 from .fault_catalog import FaultCatalog, import_catalog
+from .project_lock import ProjectLock
 from datetime import datetime
 from time import monotonic
 ROOT=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parents[1]))
@@ -44,6 +45,7 @@ class Runtime:
         data=Path(os.getenv("DASHBOARD_DATA",str(Path.home()/".dashboard-sim")));data.mkdir(parents=True,exist_ok=True)
         data=data/self.profile["id"];data.mkdir(parents=True,exist_ok=True)
         self.data=data
+        self.project_lock=ProjectLock(data);self.project_lock.acquire()
         self.settings=Settings(data);self.accounts=Accounts(data);self.audit=Audit(data)
         self.fault_catalog=FaultCatalog(data,self.profile.get("faults",{}))
         self.recipe=None;self.sim_writes={}
@@ -242,22 +244,33 @@ class Runtime:
     def state(self):
         return {"mode":"SIMULATION ONLY","ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":self.telegram,"active_fault_details":self.fault_catalog.active(self.telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":active_popup(self.settings.value,self.telegram),"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
-        self.command_task.cancel()
-        await asyncio.gather(self.command_task,return_exceptions=True)
-        self.resource_task.cancel()
-        self.task.cancel()
-        try:await self.task
-        except asyncio.CancelledError:pass
-        await asyncio.gather(self.resource_task,return_exceptions=True)
-        if self.fault_tasks:await asyncio.gather(*self.fault_tasks,return_exceptions=True)
-        await asyncio.to_thread(self.scanner.close)
-        await asyncio.to_thread(self.logger.close)
-        await self.transport.close();await self.db(self.store.close);self.dbpool.shutdown()
+        """Release every started resource, including after partial startup failure."""
+        errors=[]
+        async def attempt(fn,*args):
+            try:await fn(*args)
+            except Exception as exc:errors.append(exc)
+        try:
+            tasks=[getattr(self,name,None) for name in ("command_task","resource_task","task")]
+            tasks=[task for task in tasks if task is not None]
+            for task in tasks:task.cancel()
+            if tasks:await asyncio.gather(*tasks,return_exceptions=True)
+            if getattr(self,"fault_tasks",None):await asyncio.gather(*self.fault_tasks,return_exceptions=True)
+            if getattr(self,"scanner",None):await attempt(asyncio.to_thread,self.scanner.close)
+            if getattr(self,"logger",None):await attempt(asyncio.to_thread,self.logger.close)
+            if getattr(self.transport.adapter,"process",None):await attempt(self.transport.close)
+            if getattr(self,"store",None):await attempt(self.db,self.store.close)
+        finally:
+            self.dbpool.shutdown()
+            if getattr(self,"project_lock",None):self.project_lock.close()
+        if errors:raise RuntimeError("One or more engines failed to close") from errors[0]
 @asynccontextmanager
 async def lifespan(app):
-    app.state.runtime=Runtime();await app.state.runtime.start()
-    try:yield
-    finally:await app.state.runtime.close()
+    app.state.runtime=Runtime()
+    try:
+        await app.state.runtime.start()
+        yield
+    finally:
+        await app.state.runtime.close()
 app=FastAPI(lifespan=lifespan)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=["127.0.0.1","localhost","testserver"])
 @app.middleware("http")

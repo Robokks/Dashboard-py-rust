@@ -1,8 +1,11 @@
 """Single-owner development IPC; gRPC is default and JSONL is explicit diagnostic mode."""
-import asyncio,json
+import asyncio,json,os,subprocess
+
+def child_options():
+    return {"creationflags":subprocess.CREATE_NO_WINDOW} if os.name=="nt" else {}
 class JsonLineTransport:
     async def start(self,binary):
-        self.process=await asyncio.create_subprocess_exec(str(binary),stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE)
+        self.process=await asyncio.create_subprocess_exec(str(binary),stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,**child_options())
         self.lock=asyncio.Lock()
         self.broken=False
     async def exchange(self,action):
@@ -44,7 +47,7 @@ class GrpcTransport:
         self.lock=asyncio.Lock();self.broken=True
         self.token=secrets.token_hex(32);self.channel=None
         self.process=await asyncio.create_subprocess_exec(str(binary),"--grpc",stdout=asyncio.subprocess.PIPE,
-            env={**os.environ,"DASHBOARD_IPC_TOKEN":self.token})
+            env={**os.environ,"DASHBOARD_IPC_TOKEN":self.token},**child_options())
         try:
             line=await asyncio.wait_for(self.process.stdout.readline(),10)
             if not line.startswith(b"GRPC_PORT="):raise RuntimeError("Invalid core startup response")

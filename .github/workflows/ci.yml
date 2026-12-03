@@ -35,9 +35,32 @@ jobs:
           path: qa-results/
       - run: python -m compileall -q desktop
       - if: github.event_name == 'workflow_dispatch' && inputs.package_exe
-        run: python -m PyInstaller --noconfirm --onedir --name DashboardSimulator --paths . --add-data "frontend;frontend" --add-data "config;config" --hidden-import sqlalchemy.dialects.mysql.pymysql --hidden-import sqlalchemy.dialects.mssql.pyodbc --hidden-import pymysql --hidden-import pyodbc --add-binary "core/target/release/dashboard-core.exe;bin" --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.protocols.websockets.wsproto_impl --collect-submodules wsproto --collect-submodules grpc --collect-submodules google.protobuf --hidden-import uvicorn.lifespan.on desktop/launch.py
+        run: python -m PyInstaller --noconfirm --onedir --windowed --version-file packaging/version_info.txt --name DashboardSimulator --paths . --add-data "frontend;frontend" --add-data "config;config" --hidden-import sqlalchemy.dialects.mysql.pymysql --hidden-import sqlalchemy.dialects.mssql.pyodbc --hidden-import pymysql --hidden-import pyodbc --add-binary "core/target/release/dashboard-core.exe;bin" --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.protocols.websockets.wsproto_impl --collect-submodules wsproto --collect-submodules grpc --collect-submodules google.protobuf --hidden-import uvicorn.lifespan.on desktop/launch.py
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch' && inputs.package_exe
         with:
           name: DashboardSimulator-Windows
           path: dist/DashboardSimulator/
+
+      - name: Build Windows installer
+        if: github.event_name == 'workflow_dispatch' && inputs.package_exe
+        shell: pwsh
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $compiler)) { choco install innosetup --yes --no-progress }
+          & $compiler packaging/dashboard.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup build failed' }
+      - name: Install, upgrade and uninstall verification
+        if: github.event_name == 'workflow_dispatch' && inputs.package_exe
+        shell: pwsh
+        run: ./qa/installer_smoke.ps1
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.package_exe && success()
+        with:
+          name: DashboardSimulator-Installer
+          path: dist/installer/DashboardSimulator-Setup.exe
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.package_exe && always()
+        with:
+          name: Installer-QA
+          path: qa-results/installed-*.json

@@ -1,5 +1,7 @@
 """Windows desktop host for the operator application and independent tool windows."""
 import sys
+import os
+import ctypes
 import socket
 import threading
 import time
@@ -65,6 +67,10 @@ class DesktopWindow(QWebEngineView):
 
     def closeEvent(self, event):
         if self is self.root:
+            runtime=getattr(app.state,"runtime",None)
+            if runtime and (runtime.telegram.get("sequence_on") or runtime.logger.status()["state"]=="recording"):
+                QMessageBox.warning(self,"Test active","Finish the active test and logging before exiting.")
+                event.ignore();return
             for child in list(self.children_windows):
                 child.close()
         elif self in self.root.children_windows:
@@ -99,7 +105,27 @@ class DesktopWindow(QWebEngineView):
 
 
 def main():
+    if len(sys.argv)==3 and sys.argv[1]=="--self-test":
+        from desktop.packaged_check import run
+        return run(sys.argv[2])
+    if sys.stdout is None or sys.stderr is None:
+        log_root=Path(os.getenv("DASHBOARD_DATA",str(Path.home()/".dashboard-sim")))
+        log_root.mkdir(parents=True,exist_ok=True)
+        stream=(log_root/"desktop-startup.log").open("a",encoding="utf8",buffering=1)
+        sys.stdout=sys.stderr=stream
     qt = QApplication(sys.argv)
+    mutex=None
+    kernel=None
+    if os.name=="nt":
+        kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+        kernel.CreateMutexW.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_wchar_p]
+        kernel.CreateMutexW.restype=ctypes.c_void_p
+        kernel.CloseHandle.argtypes=[ctypes.c_void_p]
+        mutex=kernel.CreateMutexW(None,0,"Local\\DynaspedeDashboardSimulator")
+        if not mutex or ctypes.get_last_error()==183:
+            if mutex:kernel.CloseHandle(mutex)
+            QMessageBox.warning(None,"Dashboard already open","Close the running dashboard before opening another instance.")
+            return 1
     splash = None
     server = None
     worker = None
@@ -147,6 +173,7 @@ def main():
         if splash:
             splash.close()
         QMessageBox.critical(None, "Application startup failed", str(exc))
+        return 1
     finally:
         if server:
             server.should_exit = True
@@ -154,7 +181,9 @@ def main():
             worker.join()
         if sock:
             sock.close()
+        if mutex and kernel:kernel.CloseHandle(mutex)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

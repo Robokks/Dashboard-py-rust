@@ -1,0 +1,27 @@
+$ErrorActionPreference = 'Stop'
+$setup = (Resolve-Path 'dist/installer/DashboardSimulator-Setup.exe').Path
+$install = Join-Path $env:RUNNER_TEMP 'DashboardSimulator-install'
+$data = Join-Path $env:RUNNER_TEMP 'dashboard-upgrade-data'
+New-Item -ItemType Directory -Force -Path $data | Out-Null
+$sentinel = Join-Path $data 'preserve.json'
+'{"preserve":true}' | Set-Content $sentinel
+$env:DASHBOARD_DATA = $data
+function Install-Candidate {
+    $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=\`"$install\`"" -Wait -PassThru
+    if ($p.ExitCode -ne 0) { throw "Installer failed $($p.ExitCode)" }
+}
+function Test-Candidate([string]$name) {
+    $result = Join-Path (Resolve-Path qa-results).Path "$name.json"
+    $exe = Join-Path $install 'DashboardSimulator.exe'
+    $p = Start-Process -FilePath $exe -ArgumentList "--self-test \`"$result\`"" -Wait -PassThru
+    if ($p.ExitCode -ne 0 -or -not (Test-Path $result)) { throw "Installed EXE self-test failed" }
+    $report = Get-Content $result -Raw | ConvertFrom-Json
+    if (-not $report.ok -or $report.ipc -ne 'grpc') { throw "Invalid packaged self-test report" }
+}
+Install-Candidate
+Test-Candidate 'installed-first'
+Install-Candidate
+Test-Candidate 'installed-upgrade'
+if ((Get-Content $sentinel -Raw).Trim() -ne '{"preserve":true}') { throw 'Project data changed during upgrade' }
+$p = Start-Process -FilePath (Join-Path $install 'unins000.exe') -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+if ($p.ExitCode -ne 0 -or -not (Test-Path $sentinel)) { throw 'Uninstall failed or project data removed' }
