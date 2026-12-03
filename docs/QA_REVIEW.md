@@ -14,3 +14,6 @@ Additional integration: Rust ACK-failure injection and regression test for exact
 
 ## Additional verified local tests
 Exact Git blob matches: desktop/auth.py 126c550b708ca1418c32f89d74a1775909f015fe; desktop/tag_workbook.py 6e2fea7ff1e79c487ebf457064cb3c8949b386a3; desktop/store.py 164db17da1feeb790cf7e90d260c6eb6d3ec7595. Local pytest run of test_local_security and test_rollover_extended equivalents: 8 passed in 0.86 s. Coverage includes authentication, password hashing, token invalidation, rate limiting, workbook import/export, invalid/duplicate tag and formula rejection, archive expansion limit, repeat numbering, rollover, rollback and request collisions. Full Rust/SIL/GUI/Windows/database-server integration tests not executed in local environment. No new CI result returned for c7ac5ff.
+
+## Windows CI diagnostic and correction
+Run 46948211100: Rust 4 tests passed; Python 30 tests passed (1 warning); GUI smoke failed at initial live connection. Uvicorn logs explicitly report missing WebSocket protocol library and GET /ws 404. Added wsproto runtime dependency and explicit PyInstaller WebSocket backend collection; security scans now run even when a GUI test fails, without bypassing release gates. Fix requires a fresh successful GUI and packaging run; no claim of pass yet.
