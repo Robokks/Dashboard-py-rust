@@ -2,7 +2,7 @@
 from copy import deepcopy
 import json
 import re
-from .plc_blocks import PlcReadPlan
+from .plc_blocks import PlcReadPlan, address, WIDTHS
 
 GROUPS = ("Calibration", "SystemSetup", "TripLimits", "Recipe", "PCWrite", "Telegram", "Report", "Fault")
 KINDS = ("real32", "int16", "uint16", "int32", "uint32", "boolean", "string")
@@ -18,42 +18,75 @@ def default_map(profile):
         for f in blocks[key].pop("fields"):
             rows.append({"sheet": group, "name": f["name"], "address": f["address"],
                          "type": f["type"], "count": f.get("count", 1), "source": f["name"]})
-    return {"blocks": blocks, "rows": rows}
+    return migrate({"blocks": blocks, "rows": rows})
 
-def validate_map(value):
+def parse_array(value):
+    """D1600[20] denotes 20 consecutive 16-bit SLMP registers."""
+    match = re.fullmatch(r"(D[0-9]{1,7})\[([1-9][0-9]{0,2})\]", value) if isinstance(value, str) else None
+    if not match or int(match[2]) > 960:
+        raise ValueError("Use array address D1600[20], 1–960 words")
+    return match[1], int(match[2])
+
+def migrate(value):
+    """Upgrade existing drafts without changing their acquisition ranges."""
+    value = deepcopy(value)
+    for group, block in value["blocks"].items():
+        if "array_address" not in block:
+            base = address(block["start"])
+            for row in value["rows"]:
+                if row["sheet"].lower() == group and "address" in row:
+                    row["index"] = address(row.pop("address")) - base
+            block["array_address"] = f'{block.pop("start")}[{block.pop("count")}]'
+    return value
+
+def compile_map(value):
     if not isinstance(value, dict) or set(value) != {"blocks", "rows"}:
         raise ValueError("Invalid SLMP map")
     blocks, rows = value["blocks"], value["rows"]
     if not isinstance(blocks, dict) or set(blocks) != {"telegram", "fault"}:
-        raise ValueError("Both read blocks are required")
+        raise ValueError("Both read arrays are required")
     if not isinstance(rows, list) or len(rows) > 10000:
         raise ValueError("Invalid mapping size")
-    compiled = deepcopy(blocks)
-    for block in compiled.values():
-        if not isinstance(block, dict) or set(block) != {"start", "count", "word_order"}:
-            raise ValueError("Invalid read block fields")
+    compiled = {}
+    for key, block in blocks.items():
+        if not isinstance(block, dict) or set(block) != {"array_address", "word_order"}:
+            raise ValueError("Invalid array fields")
         if block["word_order"] not in ("low_first", "high_first"):
             raise ValueError("Invalid word order")
-        block["fields"] = []
+        start, count = parse_array(block["array_address"])
+        compiled[key] = {"start": start, "count": count, "word_order": block["word_order"], "fields": []}
     seen = set()
     for row in rows:
-        if not isinstance(row, dict) or set(row) != {"sheet", "name", "address", "type", "count", "source"}:
+        if not isinstance(row, dict):
             raise ValueError("Invalid mapping row")
-        group, name, addr, kind, count, source = (row[k] for k in ("sheet","name","address","type","count","source"))
+        group = row.get("sheet")
+        local = group in ("Telegram", "Fault")
+        if set(row) != {"sheet", "name", "index" if local else "address", "type", "count", "source"}:
+            raise ValueError("Invalid mapping row")
+        name, kind, count, source = (row[k] for k in ("name","type","count","source"))
         if group not in GROUPS or not isinstance(name, str) or not name.strip() or len(name)>128:
             raise ValueError("Invalid group or tag name")
-        if not isinstance(addr, str) or not re.fullmatch(r"[DM][0-9]{1,7}", addr):
-            raise ValueError("Use D word or M bit addresses in this draft")
         if kind not in KINDS or type(count) is not int or not 1 <= count <= 10000:
             raise ValueError("Invalid data type or array length")
         if not isinstance(source, str) or len(source)>256 or (group,name) in seen:
             raise ValueError("Invalid source or duplicate name")
-        if addr.startswith("M") and kind != "boolean":
-            raise ValueError("M bit addresses require Boolean type")
         seen.add((group,name))
-        if group in ("Telegram","Fault"):
-            compiled[group.lower()]["fields"].append({k:row[k] for k in ("name","address","type","count")})
-    PlcReadPlan(compiled)
+        if local:
+            idx = row["index"]
+            b = compiled[group.lower()]
+            if kind not in WIDTHS or type(idx) is not int or not 0 <= idx < b["count"]:
+                raise ValueError("Invalid local word index or data type")
+            b["fields"].append({"name":name,"address":f'D{address(b["start"])+idx}',"type":kind,"count":count})
+        else:
+            addr = row["address"]
+            if not isinstance(addr, str) or not re.fullmatch(r"[DM][0-9]{1,7}", addr):
+                raise ValueError("Use D word or M bit addresses in this draft")
+            if addr.startswith("M") and kind != "boolean":
+                raise ValueError("M bit addresses require Boolean type")
+    return PlcReadPlan(compiled)
+
+def validate_map(value):
+    compile_map(value)
     return deepcopy(value)
 
 class MappingDraft:
@@ -62,7 +95,7 @@ class MappingDraft:
         self.default = default_map(profile)
 
     def load(self):
-        return validate_map(json.loads(self.path.read_text(encoding="utf8")) if self.path.exists() else self.default)
+        return validate_map(migrate(json.loads(self.path.read_text(encoding="utf8"))) if self.path.exists() else self.default)
 
     def save(self, value):
         checked = validate_map(value)

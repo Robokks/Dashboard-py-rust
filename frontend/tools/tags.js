@@ -8,10 +8,10 @@ const block=()=>mode==='slmp'&&['Telegram','Fault'].includes(group)?state.slmp.b
 function changed(){dirty=true;$('saveTags').disabled=busy;$('tagSummary').textContent=rows().length+' tags • Unsaved changes'}
 function field(row,key,kind='text'){
   const el=node(kind==='select'?'select':'input');
-  el.setAttribute('aria-label',key==='count'?'Array count':key==='type'?'Data type':key);
-  if(kind==='select'){for(const t of (mode==='simulator'?simTypes:slmpTypes))el.append(new Option(t,t));}
-  else {el.type=kind;if(kind==='number'){el.min=1;el.max=10000;}}
-  el.value=row[key]??'';el.oninput=()=>{row[key]=kind==='number'?Number(el.value):el.value;changed()};return el;
+  el.setAttribute('aria-label',key==='count'?'Array count':key==='type'?'Data type':key==='index'?'Local word index':key);
+  if(kind==='select'){for(const t of (mode==='simulator'?simTypes:block()?slmpTypes.filter(t=>!['boolean','string'].includes(t)):slmpTypes))el.append(new Option(t,t));}
+  else {el.type=kind;if(kind==='number'){el.min=key==='index'?0:1;el.max=10000;}}
+  el.value=row[key]??'';el.oninput=()=>{row[key]=kind==='number'?(el.value===''?null:Number(el.value)):el.value;changed()};return el;
 }
 function render(){
   $('tagGroups').replaceChildren();
@@ -22,11 +22,19 @@ function render(){
   $('groupTitle').textContent=groups.find(([id])=>id===group)[1];
   $('mappingNote').textContent=mode==='simulator'?'Virtual simulator address namespace: SIM.*. Count = 1 for a scalar; greater than 1 for an array.':'Offline SLMP engineering draft only. Saving does not activate PLC communication. Telegram and faults use contiguous block reads; addresses are decoded locally.';
   const b=block();$('blockConfig').hidden=!b;
-  if(b){for(const [id,key] of [['blockStart','start'],['blockCount','count'],['wordOrder','word_order']]){const el=$(id);el.value=b[key];el.oninput=()=>{b[key]=key==='count'?Number(el.value):el.value;changed()}}}
+  $('tagAddressHeading').textContent=b?'Local word index':'PLC address';
+  $('localMappingNote').hidden=!b;
+  if(b){
+    const arr=$('arrayAddress'),order=$('wordOrder');
+    const showLength=()=>{const match=/^D[0-9]{1,7}\[([1-9][0-9]{0,2})\]$/.exec(arr.value);$('arrayLength').value=match&&Number(match[1])<=960?match[1]:'Invalid array'};
+    arr.value=b.array_address;order.value=b.word_order;showLength();
+    arr.oninput=()=>{b.array_address=arr.value;showLength();changed()};
+    order.oninput=()=>{b.word_order=order.value;changed()};
+  }
   const list=rows().filter(r=>r.sheet===group);
   $('tagRows').replaceChildren();
   list.forEach((r,i)=>{const tr=node('tr');tr.append(node('td',i+1));
-    for(const [key,type] of [['name','text'],['address','text'],['type','select'],['count','number'],['source','text']]){const td=node('td');td.append(field(r,key,type));tr.append(td)}
+    for(const [key,type] of [['name','text'],[b?'index':'address',b?'number':'text'],['type','select'],['count','number'],['source','text']]){const td=node('td');td.append(field(r,key,type));tr.append(td)}
     const td=node('td'),del=node('button','Remove');del.setAttribute('aria-label','Remove row '+(i+1));del.onclick=()=>{rows().splice(rows().indexOf(r),1);changed();render()};td.append(del);tr.append(td);$('tagRows').append(tr);
   });
   $('tagEmpty').hidden=list.length>0;$('tagSummary').textContent=rows().length+' tags'+(dirty?' • Unsaved changes':' • Saved');
@@ -37,7 +45,7 @@ function allowDiscard(){return !dirty||window.confirm('Discard unsaved tag chang
 $('closeTool').onclick=()=>{if(allowDiscard()){dirty=false;window.close()}};
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
 $('mappingMode').onchange=async()=>{if(!state||busy||!allowDiscard()){$('mappingMode').value=mode;return}const next=$('mappingMode').value;try{state=await api('/api/tags/editor');mode=next;dirty=false;group='Calibration';render()}catch(e){$('mappingMode').value=mode;warn(e)}};
-$('addTag').onclick=()=>{rows().push({sheet:group,name:'',address:mode==='simulator'?'SIM.':'D',type:mode==='simulator'?'real':'real32',count:1,source:''});changed();render();$('tagRows').lastElementChild.querySelector('input').focus()};
+$('addTag').onclick=()=>{rows().push({sheet:group,name:'',...(block()?{index:0}:{address:mode==='simulator'?'SIM.':'D'}),type:mode==='simulator'?'real':'real32',count:1,source:''});changed();render();$('tagRows').lastElementChild.querySelector('input').focus()};
 $('saveTags').onclick=async()=>{busy=true;$('saveTags').disabled=true;$('addTag').disabled=true;$('mappingMode').disabled=true;try{await api('/api/tags/editor','PUT',{mode,value:mode==='simulator'?state.simulator:state.slmp});await load();$('error').textContent='Configuration saved'}catch(e){warn(e)}finally{busy=false;$('mappingMode').disabled=false;render()}};
 $('exportTags').onclick=()=>download('/api/tags/workbook');
 $('importTags').onclick=async()=>{try{if(busy||!allowDiscard())return;const f=$('tagFile').files[0];if(!f)throw Error('Select workbook');const r=await fetch('/api/tags/workbook',{method:'PUT',body:f});if(!r.ok)throw Error((await r.json()).detail);await load();$('error').textContent='Workbook imported'}catch(e){warn(e)}};

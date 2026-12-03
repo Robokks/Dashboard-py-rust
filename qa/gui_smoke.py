@@ -111,11 +111,13 @@ def main():
                         child.locator("#mappingMode").select_option("slmp")
                         child.locator('[data-group="TripLimits"]').wait_for()
                         child.locator('[data-group="Telegram"]').click()
-                        assert child.locator("#blockStart").input_value() == "D1600"
-                        assert child.locator("#blockCount").input_value() == "200"
+                        assert child.locator("#arrayAddress").input_value() == "D1600[200]"
+                        assert child.locator("#arrayLength").input_value() == "200"
+                        assert child.locator("#tagAddressHeading").inner_text() == "Local word index"
+                        assert child.locator('#tagRows input[aria-label="Local word index"]').first.input_value() == "0"
                         child.screenshot(path=str(output / "tags-slmp-telegram.png"), full_page=True)
                         child.locator('[data-group="Fault"]').click()
-                        assert child.locator("#blockStart").input_value() == "D1500"
+                        assert child.locator("#arrayAddress").input_value() == "D1500[50]"
                         assert child.locator('#tagRows input[aria-label="Array count"]').input_value() == "50"
                     child.screenshot(path=str(output / (name + ".png")), full_page=True)
                     child.close()
