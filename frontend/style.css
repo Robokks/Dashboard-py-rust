@@ -21,3 +21,12 @@ button,input,select,textarea{border-radius:5px}button{min-height:36px;font-weigh
 @media(max-width:1050px){.overview-split{grid-template-columns:1fr}.details{grid-template-columns:repeat(3,minmax(0,1fr))}.app-header{padding:12px}.operator-main{padding:12px}}@media(max-width:650px){.login-shell{grid-template-columns:1fr}.login-side,.login-form{padding:24px}.login-status{margin-top:12px}.app-header{grid-template-columns:1fr}.company,.client{justify-content:center}.metric-grid{grid-template-columns:repeat(2,1fr)}.digital{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 @media(max-width:1100px){.tool-strip{gap:2px;padding-inline:8px}.tool-button{padding-inline:5px;font-size:11px;gap:4px}}@media(max-width:700px){.tool-button{min-width:34px}.tool-button span{display:none}} 
+
+/* Light surfaces use darker semantic text for readable industrial displays. */
+body.light .login-side{background:#e3edf5;color:#17344d}
+body.light .login-side .eyebrow,body.light .login-side p,body.light .login-status{color:#3d596e}
+body.light .login-form #loginError,body.light #barcodeError{color:#b42318}
+body.light .sim-label{background:#fff3cd;color:#684b0b}
+body.light .fault-item{border-left-color:#b42318}
+body.light .tool-button:hover{background:#e3edf5}
+body.light dialog::backdrop{background:#14253566}

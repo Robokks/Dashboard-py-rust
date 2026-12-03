@@ -38,6 +38,7 @@ def main():
                 page = context.new_page()
                 page.goto("http://127.0.0.1:18765/")
                 assert page.url.endswith("/login")
+                page.wait_for_function("document.body.classList.contains('light')")
                 assert page.locator("[role=tab]").count() == 0
                 page.screenshot(path=str(output / "01-login.png"))
                 page.locator("#loginPassword").fill("gui-test-password")
@@ -45,6 +46,7 @@ def main():
                 page.wait_for_url("http://127.0.0.1:18765/")
                 page.wait_for_function("document.getElementById('health')?.textContent.includes('online')")
                 assert page.locator("[role=tab]").count() == 3
+                assert page.locator("body").evaluate("(el)=>el.classList.contains('light')")
                 assert page.locator(".sim").count() == 0
 
                 def assert_compact_toolbar():
@@ -71,6 +73,7 @@ def main():
                     child.wait_for_load_state()
                     assert child.url.endswith("/tools/" + name)
                     child.locator("#closeTool").wait_for()
+                    child.wait_for_function("document.body.classList.contains('light')")
                     assert page.locator('[role=tab][aria-selected=true]').get_attribute("data-page") == selected
                     assert child.locator("[role=tab]").count() == 0
                     return child
@@ -134,6 +137,10 @@ def main():
 
                 page.set_viewport_size({"width": 1280, "height": 720})
                 assert_compact_toolbar()
+                page.screenshot(path=str(output / "light-1280.png"), full_page=True)
+                page.locator("#theme").click()
+                assert not page.locator("body").evaluate("(el)=>el.classList.contains('light')")
+                page.screenshot(path=str(output / "dark-1280.png"), full_page=True)
                 page.locator("#theme").click()
                 assert page.locator("body").evaluate("(el)=>el.classList.contains('light')")
                 page.screenshot(path=str(output / "light-1280.png"), full_page=True)

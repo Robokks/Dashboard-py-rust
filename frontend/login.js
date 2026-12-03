@@ -1,4 +1,5 @@
-import {$,api} from './common.js';
+import {$,api,applyTheme} from './common.js';
+applyTheme();
 try {const p=await api('/api/profile');$('passwordLocation').textContent='%USERPROFILE%\\.dashboard-sim\\'+p.id+'\\initial-admin-password.txt'}catch{$('passwordLocation').textContent='Project data folder / initial-admin-password.txt'}
 $('loginForm').addEventListener('submit',async e=>{
     e.preventDefault();$('loginSubmit').disabled=true;$('loginError').textContent='';

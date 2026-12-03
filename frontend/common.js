@@ -11,7 +11,7 @@ export function warn(e){$('error').textContent=e.message||String(e)}
 export async function send(action,extra={}){try{await api('/api/sim','POST',{action,...extra});$('error').textContent='';return true}catch(e){warn(e);return false}}
 export function download(path){const a=document.createElement('a');a.href=path;a.download='';a.click()}
 export function fill(id,values,all){let el=$(id),prev=el.value;el.replaceChildren(...(all!==undefined?[new Option(all,'')]:[]),...[...new Set(values)].map(v=>new Option(v,v)));if([...el.options].some(o=>o.value===prev))el.value=prev}
-export function applyTheme(){document.body.classList.toggle('light',localStorage.getItem('theme')==='light')}
+export function applyTheme(){document.body.classList.toggle('light',localStorage.getItem('theme')!=='dark')}
 export function toggleTheme(){document.body.classList.toggle('light');localStorage.setItem('theme',document.body.classList.contains('light')?'light':'dark')}
 export function subscribe(render,onLost=()=>{}){
     let socket,timer,closed=false;
