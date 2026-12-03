@@ -15,3 +15,8 @@ Dialogs: consistent design and explicit progress/error/retry. Login first; user 
 Diagnostics: overview, engine drilldown, telegram searchable live values, raw read/write details, DB operations, tracking IDs, timing trends, errors, resources. Read only for production PLC data.
 ## Quality gates
 Design actual screenshots for login, main, trends, digital, faults, barcode, config, report, TDMS and diagnostics at target resolutions and both proposed themes. Verify resize, scaling, keyboard, no clipped text/controls, no browser chrome, responsiveness under data streaming, modal layering, permission visibility and long-running rendering memory. No real PLC writes from demo mode. 
+
+## Navigation implementation revision
+Login has its own route and document. Main has only Main screen, Trend graph and Digital display tabs. Nine permission-filtered toolbar icons launch separate top-level tool windows, with a standalone simulator laboratory. The native shell handles window creation; browser Playwright verifies navigation and captures screenshots of connected views. Existing process schematic is a simulator illustration, not a customer drawing. The package workflow remains explicitly gated by screenshot review.
+
+Native tool windows share the session and are hosted by the same local backend. Separate tool routes enforce server-side permissions. The screenshot QA covers login, exactly three tabs, tool windows, simulated barcode/registration/report/fault/popup actions and dark/light views at two resolutions. Final visual approval remains separate from functional testing.

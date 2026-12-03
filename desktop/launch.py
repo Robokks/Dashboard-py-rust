@@ -1,27 +1,125 @@
-"""Local webview desktop shell; simulator only."""
-import sys,socket,threading,time
+"""Windows desktop host for the operator application and independent tool windows."""
+import sys
+import socket
+import threading
+import time
+from pathlib import Path
 import uvicorn
-from PySide6.QtWidgets import QApplication, QFileDialog
+from PySide6.QtCore import Qt, QUrl, QTimer
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu
+from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtCore import QUrl
 from desktop.app import app
+
+
+class LocalPage(QWebEnginePage):
+    """Keep every native window inside the application's local HTTP origin."""
+
+    def __init__(self, profile, owner):
+        super().__init__(profile, owner)
+        self.owner = owner
+
+    def acceptNavigationRequest(self, url, navigation_type, is_main_frame):
+        if url.toString() == "about:blank":
+            return True
+        local = (
+            url.scheme() == "http"
+            and url.host() == "127.0.0.1"
+            and url.port() == self.owner.port
+        )
+        if local and is_main_frame and url.path() == "/desktop/exit":
+            QTimer.singleShot(0, self.owner.close)
+            return False
+        return local
+
+
+class DesktopWindow(QWebEngineView):
+    """Shared browser profile preserves the authenticated session in tool windows."""
+
+    def __init__(self, port, root=None):
+        super().__init__()
+        self.port = port
+        self.root = root or self
+        if root is None:
+            self.children_windows = []
+        else:
+            self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        self.setWindowTitle("Dynaspede | Operator station")
+        profile = root.page().profile() if root else self.page().profile()
+        self.setPage(LocalPage(profile, self))
+        self.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
+        self.page().windowCloseRequested.connect(self.close)
+        self.titleChanged.connect(self.setWindowTitle)
+        if root is None:
+            profile.downloadRequested.connect(self.save_download)
+
+    def createWindow(self, window_type):
+        # Tool navigation runs in a real top-level desktop window, not an operator tab.
+        child = DesktopWindow(self.port, self.root)
+        child.resize(1180, 780)
+        self.root.children_windows.append(child)
+        child.show()
+        return child
+
+    def closeEvent(self, event):
+        if self is self.root:
+            for child in list(self.children_windows):
+                child.close()
+        elif self in self.root.children_windows:
+            self.root.children_windows.remove(self)
+        super().closeEvent(event)
+
+    def contextMenuEvent(self, event):
+        menu = QMenu(self)
+        for action in (
+            QWebEnginePage.WebAction.Undo, QWebEnginePage.WebAction.Redo,
+            QWebEnginePage.WebAction.Cut, QWebEnginePage.WebAction.Copy,
+            QWebEnginePage.WebAction.Paste, QWebEnginePage.WebAction.SelectAll,
+        ):
+            item = self.pageAction(action)
+            if item.isEnabled():
+                menu.addAction(item)
+        if menu.actions():
+            menu.exec(event.globalPos())
+
+    def save_download(self, request):
+        if request.page() is None:
+            request.cancel()
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Save export", request.suggestedFileName())
+        if not path:
+            request.cancel()
+            return
+        destination = Path(path)
+        request.setDownloadDirectory(str(destination.parent))
+        request.setDownloadFileName(destination.name)
+        request.accept()
+
+
 def main():
-    sock=socket.socket();sock.bind(("127.0.0.1",0));sock.listen(128);port=sock.getsockname()[1]
-    server=uvicorn.Server(uvicorn.Config(app,log_level="warning"))
-    worker=threading.Thread(target=lambda:server.run(sockets=[sock]));worker.start()
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(128)
+    port = sock.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+    worker = threading.Thread(target=lambda: server.run(sockets=[sock]))
+    worker.start()
     try:
-        end=time.monotonic()+15
-        while not server.started and worker.is_alive() and time.monotonic()<end:time.sleep(.05)
-        if not server.started:raise RuntimeError("Backend unavailable")
-        qt=QApplication(sys.argv);view=QWebEngineView();view.setWindowTitle("Dynaspede | Simulator");view.resize(1440,900)
+        deadline = time.monotonic() + 15
+        while not server.started and worker.is_alive() and time.monotonic() < deadline:
+            time.sleep(.05)
+        if not server.started:
+            raise RuntimeError("Backend unavailable")
+        qt = QApplication(sys.argv)
+        view = DesktopWindow(port)
+        view.resize(1440, 900)
         view.load(QUrl(f"http://127.0.0.1:{port}/"))
-        def save_download(request):
-            path,_=QFileDialog.getSaveFileName(view,"Save export",request.suggestedFileName())
-            if path:
-                from pathlib import Path
-                p=Path(path);request.setDownloadDirectory(str(p.parent));request.setDownloadFileName(p.name);request.accept()
-            else:request.cancel()
-        view.page().profile().downloadRequested.connect(save_download)
-        view.show();qt.exec()
-    finally:server.should_exit=True;worker.join()
-if __name__=="__main__":main()
+        view.show()
+        qt.exec()
+    finally:
+        server.should_exit = True
+        worker.join()
+
+
+if __name__ == "__main__":
+    main()

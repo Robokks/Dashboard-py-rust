@@ -4,7 +4,7 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI,HTTPException,WebSocket,WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from .profile import load_profile
 from .storage import open_storage
 from fastapi.staticfiles import StaticFiles
@@ -244,8 +244,32 @@ async def secure_headers(request,call_next):
 app.mount("/assets",StaticFiles(directory=ROOT/"frontend"),name="assets")
 @app.get("/api/profile")
 async def profile():return app.state.runtime.profile
+@app.get("/desktop/exit")
+def browser_exit():
+    return RedirectResponse("/",status_code=303)
+
+@app.get("/login")
+def login_page(request:Request):
+    user=app.state.runtime.accounts.identify(request.cookies.get("dashboard_session"))
+    if user and "view" in user["permissions"]:return RedirectResponse("/",status_code=303)
+    return FileResponse(ROOT/"frontend/login.html",headers={"Cache-Control":"no-store"})
+
 @app.get("/")
-def index():return FileResponse(ROOT/"frontend/index.html")
+def index(request:Request):
+    user=app.state.runtime.accounts.identify(request.cookies.get("dashboard_session"))
+    if not user or "view" not in user["permissions"]:return RedirectResponse("/login",status_code=303)
+    return FileResponse(ROOT/"frontend/index.html",headers={"Cache-Control":"no-store"})
+
+TOOL_PERMISSIONS={"download" : "configure","settings" : "configure","tags" : "configure","fault" : "view","diag" : "view","reports" : "reports","logs" : "logs","users" : "users","sim" : "simulate"}
+@app.get("/tools/{tool}")
+def tool_window(tool:str,request:Request):
+    permission=TOOL_PERMISSIONS.get(tool)
+    if not permission:raise HTTPException(404,"Unknown tool")
+    user=app.state.runtime.accounts.identify(request.cookies.get("dashboard_session"))
+    if not user:raise HTTPException(401,"Login required")
+    if permission not in user["permissions"]:raise HTTPException(403,"Access denied")
+    return FileResponse(ROOT/"frontend/tools"/(tool+".html"),headers={"Cache-Control":"no-store"})
+
 def require(permission):
     def check(request: Request):
         runtime=request.app.state.runtime

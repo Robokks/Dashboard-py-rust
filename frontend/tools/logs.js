@@ -1,0 +1,12 @@
+import {$,api,node,table,warn,send,download,fill,applyTheme,subscribe} from '../common.js';
+applyTheme();window.addEventListener('storage',applyTheme);$('closeTool').onclick=()=>window.close();
+let logId=null;
+let logFiles=[];
+async function loadLogs(){try{logFiles=await api('/api/logs');fill('logYear',logFiles.map(x=>x.date.slice(0,4)),'All years');logSelect()}catch(e){warn(e)}}
+function logSelect(){let list=logFiles.filter(x=>!$('logYear').value||x.date.slice(0,4)===$('logYear').value);fill('logDate',list.map(x=>x.date),'All dates');list=list.filter(x=>!$('logDate').value||x.date===$('logDate').value);$('logList').replaceChildren(...list.map(x=>new Option((x.serial||'Unregistered')+' · '+(x.repeat??'')+' · '+x.kind,x.id)));loadChannels()}
+async function loadChannels(){logId=$('logList').value||null;if(!logId){$('logChannels').replaceChildren();return}try{let d=await api('/api/logs/'+logId+'?count=1');$('logChannels').replaceChildren(...d.channels.map(k=>new Option(k,k)))}catch(e){warn(e)}}
+$('logYear').onchange=logSelect;$('logDate').onchange=logSelect;$('logList').onchange=loadChannels;
+const logQuery=()=>new URLSearchParams({channels:[...$('logChannels').selectedOptions].map(x=>x.value).join(','),start:$('logStart').value,count:$('logCount').value});
+async function displayLog(){if(!logId)return;try{let d=await api('/api/logs/'+logId+'?'+logQuery());let tr=node('tr');tr.append(...d.channels.map(k=>node('td',k)));$('logTable').replaceChildren(tr,...d.rows.slice(0,100).map(r=>{let t=node('tr');t.append(...r.map(v=>node('td',v)));return t}));let c=$('logChart'),r=c.getBoundingClientRect();c.width=r.width;c.height=r.height;let x=c.getContext('2d');for(let k=0;k<d.channels.length;k++){if(d.channels[k]==='timestamp'||!d.rows.length)continue;let vals=d.rows.map(v=>v[k]),min=Infinity,max=-Infinity;for(let v of vals){min=Math.min(min,v);max=Math.max(max,v)}x.strokeStyle=['#38bdf8','#42d9a0','#f5c75c','#fb7185'][k%4];x.beginPath();let stride=Math.max(1,Math.floor(vals.length/2000));for(let i=0;i<vals.length;i+=stride){let px=i*c.width/Math.max(1,vals.length-1),py=c.height-10-(vals[i]-min)/Math.max(.001,max-min)*(c.height-20);i?x.lineTo(px,py):x.moveTo(px,py)}x.stroke()}}catch(e){warn(e)}}
+$('refreshLogs').onclick=loadLogs;$('showLog').onclick=displayLog;$('logExcel').onclick=()=>logId&&download('/api/logs/'+logId+'/export/xlsx?'+logQuery());$('logText').onclick=()=>logId&&download('/api/logs/'+logId+'/export/txt?'+logQuery());
+await loadLogs();
