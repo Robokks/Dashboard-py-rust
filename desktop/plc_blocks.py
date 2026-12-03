@@ -8,7 +8,7 @@ import math
 import re
 import struct
 
-WIDTHS = {"uint16": 1, "int16": 1, "uint32": 2, "int32": 2, "real32": 2}
+WIDTHS = {"uint16": 1, "int16": 1, "uint32": 2, "int32": 2, "real32": 2, "uint64": 4, "int64": 4}
 
 def address(value):
     if not isinstance(value, str) or not re.fullmatch(r"D[0-9]{1,7}", value):
@@ -73,22 +73,15 @@ class BlockPlan:
             width = WIDTHS[field.kind]
             for i in range(field.count):
                 pos = field.offset + i * width
-                lo = words[pos]
-                if width == 1:
-                    value = signed16(lo) if field.kind == "int16" else lo
-                else:
-                    hi = words[pos + 1]
-                    if field.word_order == "high_first":
-                        lo, hi = hi, lo
-                    bits = lo | (hi << 16)
-                    if field.kind == "real32":
-                        value = struct.unpack("<f", struct.pack("<I", bits))[0]
-                        if not math.isfinite(value):
-                            value = None  # invalid measurement, never substitute zero
-                    elif field.kind == "int32":
-                        value = bits - (1 << 32) if bits >= (1 << 31) else bits
-                    else:
-                        value = bits
+                chunk=words[pos:pos+width]
+                if field.word_order=="high_first":chunk=tuple(reversed(chunk))
+                bits=sum(word<<(16*j) for j,word in enumerate(chunk))
+                if field.kind=="real32":
+                    value=struct.unpack("<f",struct.pack("<I",bits))[0]
+                    if not math.isfinite(value):value=None
+                elif field.kind.startswith("int"):
+                    value=bits-(1<<(16*width)) if bits>=1<<(16*width-1) else bits
+                else:value=bits
                 values.append(value)
             result[field.name] = values[0] if field.count == 1 else values
         return result

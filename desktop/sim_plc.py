@@ -24,12 +24,28 @@ DEMO_ROWS = [
     ("PCWrite","pc_ack","D2566","uint16",1,"pc_ack"),
     ("PCWrite","fault_reset","M250","boolean",1,"fault_reset"),
 ]
-MOTION = {"lh_servo_position","rh_servo_position","lh_servo_velocity","rh_servo_velocity"}
-# Keep workflow/status metadata under the simulator's authority.
-RESERVED = {"revision","sequence_on","bench_status","machine_mode","heartbeat","step","interlock_id",
-            "popup_id","pc_command","request_id","pc_ack","faults","connected","elapsed_ms",
-            "speed","torque","pressure","temperature","power","rig_runtime_ms","cycle_time_ms",
-            "telegram_words","fault_words","report_data","mapped_tags"}
+SIGNALS = {"lh_servo_position","lh_servo_velocity","rh_servo_position","rh_servo_velocity","speed","torque","pressure","temperature","power"}
+# Synthetic Rust memory schema. Control fields may be decoded only at their
+# canonical positions and checked against the simulator's authoritative state.
+CONTROL = {
+    "sequence_on":(30,"uint16"),
+    "bench_status":(31,"uint16"),
+    "machine_mode":(32,"uint16"),
+    "heartbeat":(33,"uint16"),
+    "step":(34,"uint16"),
+    "interlock_id":(35,"uint16"),
+    "popup_id":(36,"uint16"),
+    "pc_command":(37,"uint16"),
+    "pc_ack":(38,"uint16"),
+    "connected":(39,"uint16"),
+    "revision":(40,"uint64"),
+    "request_id":(44,"uint64"),
+    "elapsed_ms":(48,"uint64"),
+    "rig_runtime_ms":(52,"uint64"),
+    "cycle_time_ms":(56,"uint64"),
+}
+FLAGS={"sequence_on","connected"}
+RESERVED={"faults","telegram_words","fault_words","report_data","mapped_tags"}
 
 def demo_map(profile):
     mapping=default_map(profile)
@@ -46,9 +62,13 @@ class SimPLC:
             raise ValueError("Simulator Telegram must fit D1600[200]")
         if (f.start,f.count)!=("D1500",50):
             raise ValueError("Simulator requires the complete D1500[50] fault array")
-        if any(x.name in RESERVED or (x.name in MOTION and (x.kind!="real32" or x.count!=1))
-               for x in t.fields):
-            raise ValueError("Invalid mapped name or reserved simulator control field")
+        for field in t.fields:
+            if field.name in RESERVED or field.name in SIGNALS and (field.kind!="real32" or field.count!=1):
+                raise ValueError("Invalid mapped name or reserved simulator control field")
+            if field.name in CONTROL:
+                offset,kind=CONTROL[field.name]
+                if (address(t.start)+field.offset,field.kind,field.count,field.word_order)!=(1600+offset,kind,1,"low_first"):
+                    raise ValueError("Invalid reserved simulator control mapping")
         self.memory={} if memory is None else dict(memory)
         self.last_transfers=[]
         self.report_plans=self.compile_reports()
@@ -106,9 +126,16 @@ class SimPLC:
             raise ValueError("Incomplete simulator input arrays")
         offset=address(t.start)-1600
         decoded=self.plan.decode(raw[offset:offset+t.count],snapshot["fault_words"])
-        # Separate mapped values from legacy simulator metadata; custom names also
-        # appear at top level for trend/digital/profile bindings.
-        return {**snapshot,**decoded,"mapped_tags":decoded}
+        # Never derive a control flag from an arbitrary field. In a full demo
+        # map the same values are independently decoded and checked.
+        for name in CONTROL.keys() & decoded.keys():
+            if name in FLAGS:
+                if decoded[name] not in (0,1):raise ValueError("Invalid simulator flag")
+                decoded[name]=bool(decoded[name])
+            if name in snapshot and decoded[name]!=snapshot[name]:
+                raise ValueError("Raw simulator control value mismatch")
+        # An unassigned process signal is unavailable, not a fabricated zero.
+        return {**snapshot,**{name:None for name in SIGNALS},**decoded,"mapped_tags":decoded}
 
     def report(self,snapshot):
         result={}

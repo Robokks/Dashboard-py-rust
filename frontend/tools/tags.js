@@ -1,7 +1,7 @@
 import {$,api,node,warn,download,applyTheme} from '../common.js';
 applyTheme();window.addEventListener('storage',applyTheme);
 const groups=[['Calibration','Calibration'],['SystemSetup','System setup'],['TripLimits','Trip limits'],['Recipe','Profile / recipe'],['PCWrite','PLC write'],['Telegram','Telegram'],['Report','Report'],['Fault','Fault array']];
-const simTypes=['real','integer','boolean','string'], slmpTypes=['real32','int16','uint16','int32','uint32','boolean','string'];
+const simTypes=['real','integer','boolean','string'], slmpTypes=['real32','int16','uint16','int32','uint32','int64','uint64','boolean','string'];
 let state=null,mode='simulator',group='Calibration',dirty=false,busy=false;
 const rows=()=>mode==='simulator'?state.simulator:state.slmp.rows;
 const block=()=>mode==='slmp'&&['Telegram','Fault'].includes(group)?state.slmp.blocks[group.toLowerCase()]:null;

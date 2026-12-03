@@ -20,6 +20,7 @@ def test_apply_persist_and_download_groups(tmp_path,monkeypatch):
         login(c)
         m=c.get("/api/tags/editor").json()["slmp"]
         m["blocks"]["telegram"]["array_address"]="D1600[20]"
+        m["rows"]=[r for r in m["rows"] if r["sheet"]!="Telegram" or r["index"]<20]
         assert c.put("/api/tags/editor",json={"mode":"slmp","value":m}).status_code==200
         assert c.post("/api/tags/apply-simulator").status_code==200
         assert c.get("/api/tags/editor").json()["active"]==m

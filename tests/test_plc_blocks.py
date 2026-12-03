@@ -43,3 +43,10 @@ def test_high_word_first_and_bounds():
     c['fields'][0]['address']='D11'
     with pytest.raises(ValueError):
         BlockPlan.compile(c)
+
+def test_uint64_and_signed64_word_order():
+    for kind,expected in [("uint64",2**64-1),("int64",-1)]:
+        config={"start":"D10","count":4,"word_order":"low_first","fields":[{"name":"value","address":"D10","type":kind}]}
+        assert BlockPlan.compile(config).decode([65535]*4)["value"]==expected
+    config={"start":"D10","count":4,"word_order":"high_first","fields":[{"name":"value","address":"D10","type":"uint64"}]}
+    assert BlockPlan.compile(config).decode([0,0,1,2])["value"]==65538

@@ -73,11 +73,8 @@ def encode(field,value):
             if type(item) is not int or not lo<=item<=hi:
                 raise ValueError("PLC integer out of range")
             bits=item & ((1<<size)-1)
-        words=[bits & 65535]
-        if WIDTHS[kind]==2:
-            words.append((bits>>16)&65535)
-            if order=="high_first":
-                words.reverse()
+        words=[(bits>>(16*i))&65535 for i in range(WIDTHS[kind])]
+        if order=="high_first":words.reverse()
         result.extend(words)
     return tuple(result)
 

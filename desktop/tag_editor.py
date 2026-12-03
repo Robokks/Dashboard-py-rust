@@ -5,7 +5,7 @@ import re
 from .plc_blocks import PlcReadPlan, address, WIDTHS
 
 GROUPS = ("Calibration", "SystemSetup", "TripLimits", "Recipe", "PCWrite", "Telegram", "Report", "Fault")
-KINDS = ("real32", "int16", "uint16", "int32", "uint32", "boolean", "string")
+KINDS = ("real32", "int16", "uint16", "int32", "uint32", "int64", "uint64", "boolean", "string")
 
 def default_map(profile):
     blocks = deepcopy(profile.get("plc_read_blocks", {

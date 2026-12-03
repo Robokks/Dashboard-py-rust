@@ -62,9 +62,15 @@ impl PlcAdapter for Simulator {
   s.power=s.speed*s.torque*std::f64::consts::TAU/60000.;
   s.cycle_time_ms=s.elapsed_ms%165000;s.revision+=1;
   // Emulated D-memory, independent of dashboard's configurable decoder.
-  for (offset,value) in [(0,s.lh_servo_position),(4,s.lh_servo_velocity),(8,s.rh_servo_position),(12,s.rh_servo_velocity)] {
+  for (offset,value) in [(0,s.lh_servo_position),(4,s.lh_servo_velocity),(8,s.rh_servo_position),(12,s.rh_servo_velocity),(20,s.speed),(22,s.torque),(24,s.pressure),(26,s.temperature),(28,s.power)] {
    let bits=(value as f32).to_bits();
    s.telegram_words[offset]=bits as u16;s.telegram_words[offset+1]=(bits>>16) as u16;
+  }
+  for (offset,value) in [(30,s.sequence_on as u16),(31,s.bench_status as u16),(32,s.machine_mode as u16),(33,s.heartbeat),(34,s.step),(35,s.interlock_id),(36,s.popup_id),(37,s.pc_command),(38,s.pc_ack),(39,s.connected as u16)] {
+   s.telegram_words[offset]=value;
+  }
+  for (offset,value) in [(40,s.revision),(44,s.request_id),(48,s.elapsed_ms),(52,s.rig_runtime_ms),(56,s.cycle_time_ms)] {
+   for i in 0..4 {s.telegram_words[offset+i]=(value>>(16*i)) as u16;}
   }
   for (word,id) in s.fault_words.iter_mut().zip(s.faults.iter()){*word=*id as i16 as u16;}
   Ok(s.clone())

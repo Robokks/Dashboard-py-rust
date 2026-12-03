@@ -256,6 +256,106 @@
           "name": "rh_servo_velocity",
           "address": "D1612",
           "type": "real32"
+        },
+        {
+          "name": "speed",
+          "address": "D1620",
+          "type": "real32"
+        },
+        {
+          "name": "torque",
+          "address": "D1622",
+          "type": "real32"
+        },
+        {
+          "name": "pressure",
+          "address": "D1624",
+          "type": "real32"
+        },
+        {
+          "name": "temperature",
+          "address": "D1626",
+          "type": "real32"
+        },
+        {
+          "name": "power",
+          "address": "D1628",
+          "type": "real32"
+        },
+        {
+          "name": "sequence_on",
+          "address": "D1630",
+          "type": "uint16"
+        },
+        {
+          "name": "bench_status",
+          "address": "D1631",
+          "type": "uint16"
+        },
+        {
+          "name": "machine_mode",
+          "address": "D1632",
+          "type": "uint16"
+        },
+        {
+          "name": "heartbeat",
+          "address": "D1633",
+          "type": "uint16"
+        },
+        {
+          "name": "step",
+          "address": "D1634",
+          "type": "uint16"
+        },
+        {
+          "name": "interlock_id",
+          "address": "D1635",
+          "type": "uint16"
+        },
+        {
+          "name": "popup_id",
+          "address": "D1636",
+          "type": "uint16"
+        },
+        {
+          "name": "pc_command",
+          "address": "D1637",
+          "type": "uint16"
+        },
+        {
+          "name": "pc_ack",
+          "address": "D1638",
+          "type": "uint16"
+        },
+        {
+          "name": "connected",
+          "address": "D1639",
+          "type": "uint16"
+        },
+        {
+          "name": "revision",
+          "address": "D1640",
+          "type": "uint64"
+        },
+        {
+          "name": "request_id",
+          "address": "D1644",
+          "type": "uint64"
+        },
+        {
+          "name": "elapsed_ms",
+          "address": "D1648",
+          "type": "uint64"
+        },
+        {
+          "name": "rig_runtime_ms",
+          "address": "D1652",
+          "type": "uint64"
+        },
+        {
+          "name": "cycle_time_ms",
+          "address": "D1656",
+          "type": "uint64"
         }
       ]
     },

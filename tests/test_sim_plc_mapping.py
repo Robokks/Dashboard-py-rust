@@ -51,3 +51,14 @@ def test_events_remain_isolated_and_prevalidated():
     ack=asyncio.run(p.events({"pc_ack":6}))
     assert ack==[{"group":"pc_ack","address":"D2566","count":1,"verified":True}]
     assert p.memory["D",2566]==6
+
+def test_default_profile_decodes_raw_signal_and_controls():
+    import json
+    from pathlib import Path
+    profile=json.loads(Path("config/profiles/seal-press-demo.json").read_text())
+    p=SimPLC(demo_map(profile))
+    raw=[0]*200;raw[20:22]=struct.unpack("<HH",struct.pack("<f",123.5));raw[30]=1;raw[39]=1
+    out=p.decode({"telegram_words":raw,"fault_words":[65535]*50,"speed":999.,"sequence_on":True,"connected":True})
+    assert out["speed"]==123.5 and out["sequence_on"] is True
+    with pytest.raises(ValueError,match="control value mismatch"):
+        p.decode({"telegram_words":raw,"fault_words":[65535]*50,"sequence_on":False})
