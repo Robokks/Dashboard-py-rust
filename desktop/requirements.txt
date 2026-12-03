@@ -13,3 +13,5 @@ reportlab>=4,<5
 pyserial>=3.5,<4
 psutil>=5.9,<8
 wsproto>=1.2,<2
+grpcio>=1.66,<2
+protobuf>=5.28,<8

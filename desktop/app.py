@@ -52,7 +52,7 @@ class Runtime:
         self.sequence_actor=None;self.command_error=None;self.command_retries=0
         self.ack_retries=0;self.restarts=0
         self.store=await self.db(open_storage,data/"sim.sqlite",self.backend)
-        self.logger=LoggingEngine(data,self.settings)
+        self.logger=await asyncio.to_thread(LoggingEngine,data,self.settings)
         binary="dashboard-core.exe" if os.name=="nt" else "dashboard-core"
         default=ROOT/("bin" if getattr(sys,"frozen",False) else "core/target/release")/binary
         self.binary=os.getenv("DASHBOARD_CORE",str(default))
@@ -238,7 +238,7 @@ class Runtime:
                 await asyncio.sleep(.1)
         raise RuntimeError("Acknowledgement verification failed")
     def state(self):
-        return {"mode":"SIMULATION ONLY","database_backend":self.backend,"profile_id":self.profile["id"],"telegram":self.telegram,"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":active_popup(self.settings.value,self.telegram),"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
+        return {"mode":"SIMULATION ONLY","ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":self.telegram,"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":active_popup(self.settings.value,self.telegram),"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
         self.command_task.cancel()
         await asyncio.gather(self.command_task,return_exceptions=True)

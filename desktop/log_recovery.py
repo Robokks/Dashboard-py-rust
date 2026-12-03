@@ -66,7 +66,9 @@ def recover_logs(root,channels,write_samples):
                     else:write_samples(path,batch,"a")
                 if not paths:raise ValueError("No committed samples available")
             elif kind=="critical":
-                path=folder/"Critical.tdms"
+                name=state.get("filename","Critical.tdms")
+                if not isinstance(name,str) or Path(name).name!=name or not name.endswith(".tdms"):raise ValueError("Invalid checkpoint filename")
+                path=folder/name
                 with TdmsFile.open(path) as file:
                     group=file["Data"]
                     if not len(group["timestamp"]) or any(len(group[k])!=len(group["timestamp"]) for k in channels):

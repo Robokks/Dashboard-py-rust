@@ -52,7 +52,7 @@ class LoggingEngine:
         label=safe_serial(test["serial"])+("_"+str(test["repeat_no"]) if test["repeat_no"] else "") if test else "Critical"
         # Unique directory prevents accidental overwrite; basename preserves serial/repeat.
         folder=folder/ident;folder.mkdir()
-        write_manifest(folder/"recording-state.json",{"kind":kind,"test":test,"max_mb":cfg["max_mb"]})
+        write_manifest(folder/"recording-state.json",{"kind":kind,"test":test,"max_mb":cfg["max_mb"],"filename":label+".tdms"})
         return {"id":ident,"folder":folder,"name":label,"cfg":cfg,"last":-1e20,"due":None,"rows":deque(),"segment":1,"test":test,"checkpoint":t,"path":folder/(label+".tdms"),"journal":None,"journaled":False}
     def flush_regular(self,ctx):
         rows=ctx["rows"]
@@ -108,7 +108,7 @@ class LoggingEngine:
             self.reg=self.new("regular",t,test)
         if self.crit and test and self.crit["test"] is None:
             self.crit["test"]=test
-            write_manifest(self.crit["folder"]/"recording-state.json",{"kind":"critical","test":test,"max_mb":self.crit["cfg"]["max_mb"]})
+            write_manifest(self.crit["folder"]/"recording-state.json",{"kind":"critical","test":test,"max_mb":self.crit["cfg"]["max_mb"],"filename":self.crit["path"].name})
         if not on and self.previous:
             for ctx in (self.reg,self.crit):
                 if ctx:ctx["due"]=t+ctx["cfg"]["post_sec"]
