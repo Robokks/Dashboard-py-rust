@@ -24,6 +24,7 @@ jobs:
       - run: python -m playwright install chromium
       - run: python qa/gui_smoke.py
       - run: python -m qa.native_smoke
+      - run: python -m qa.endurance --seconds 15 --output qa-results/endurance.json
       - if: success() || failure()
         run: python -m pip_audit -r desktop/requirements.txt -f json -o qa-results/dependency-audit.json
       - if: success() || failure()
@@ -36,11 +37,6 @@ jobs:
       - run: python -m compileall -q desktop
       - if: github.event_name == 'workflow_dispatch' && inputs.package_exe
         run: python -m PyInstaller --noconfirm --onedir --windowed --version-file packaging/version_info.txt --name DashboardSimulator --paths . --add-data "frontend;frontend" --add-data "config;config" --hidden-import sqlalchemy.dialects.mysql.pymysql --hidden-import sqlalchemy.dialects.mssql.pyodbc --hidden-import pymysql --hidden-import pyodbc --add-binary "core/target/release/dashboard-core.exe;bin" --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.protocols.websockets.wsproto_impl --collect-submodules wsproto --collect-submodules grpc --collect-submodules google.protobuf --hidden-import uvicorn.lifespan.on desktop/launch.py
-      - uses: actions/upload-artifact@v4
-        if: github.event_name == 'workflow_dispatch' && inputs.package_exe
-        with:
-          name: DashboardSimulator-Windows
-          path: dist/DashboardSimulator/
 
       - name: Build Windows installer
         if: github.event_name == 'workflow_dispatch' && inputs.package_exe
@@ -54,6 +50,11 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.package_exe
         shell: pwsh
         run: ./qa/installer_smoke.ps1
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.package_exe && success()
+        with:
+          name: DashboardSimulator-Windows
+          path: dist/DashboardSimulator/
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch' && inputs.package_exe && success()
         with:

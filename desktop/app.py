@@ -56,6 +56,9 @@ class Runtime:
         self.sequence_actor=None;self.command_error=None;self.command_retries=0
         self.ack_retries=0;self.restarts=0
         self.store=await self.db(open_storage,data/"sim.sqlite",self.backend)
+        if self.backend=="sqlite":
+            interrupted=await self.db(self.store.interrupt_open)
+            if interrupted:self.audit.add("system","abandoned simulator tests closed",{"count":interrupted,"reason":"startup recovery; no PLC replay"})
         self.logger=await asyncio.to_thread(LoggingEngine,data,self.settings)
         binary="dashboard-core.exe" if os.name=="nt" else "dashboard-core"
         default=ROOT/("bin" if getattr(sys,"frozen",False) else "core/target/release")/binary
@@ -169,6 +172,8 @@ class Runtime:
                 expected={"barcode":1,"timestamp":2,"datalog":6}[name]
                 if not s.get("connected") or not s.get("sequence_on") or s.get("bench_status")==2 or s.get("pc_command")!=expected:raise ValueError("No matching active request")
                 request=(self.key(),expected)
+                if self.pending_ack==request and name=="barcode" and self.barcode!=(str(a.get("serial","")).strip(),str(a.get("part","")),str(a.get("model",""))):
+                    raise ValueError("Request already prepared with different barcode data")
                 if self.pending_ack!=request:
                     if name=="barcode":
                         serial=str(a.get("serial","")).strip()

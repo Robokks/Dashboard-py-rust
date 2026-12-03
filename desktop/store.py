@@ -52,6 +52,10 @@ class Store:
         with self.db:self.db.execute("INSERT INTO fault(fault_id,captured,payload) VALUES(?,?,?)",(fid,now(),json.dumps(snapshot)))
     def end(self,uid):
         with self.db:self.db.execute("UPDATE master SET ended=? WHERE id=? AND ended IS NULL",(now(),uid))
+    def interrupt_open(self):
+        """Close abandoned simulator tests after acquiring the local project lock."""
+        with self.db:
+            return self.db.execute("UPDATE master SET ended=? WHERE ended IS NULL",(now(),)).rowcount
     def history(self):
         return [dict(x) for x in self.db.execute("SELECT * FROM master ORDER BY started DESC LIMIT 1000")]
     def detail(self,uid):

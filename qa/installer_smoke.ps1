@@ -7,13 +7,15 @@ $sentinel = Join-Path $data 'preserve.json'
 '{"preserve":true}' | Set-Content $sentinel
 $env:DASHBOARD_DATA = $data
 function Install-Candidate {
-    $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=\`"$install\`"" -Wait -PassThru
+    $setupArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="{0}"' -f $install
+    $p = Start-Process -FilePath $setup -ArgumentList $setupArgs -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "Installer failed $($p.ExitCode)" }
 }
 function Test-Candidate([string]$name) {
     $result = Join-Path (Resolve-Path qa-results).Path "$name.json"
     $exe = Join-Path $install 'DashboardSimulator.exe'
-    $p = Start-Process -FilePath $exe -ArgumentList "--self-test \`"$result\`"" -Wait -PassThru
+    $testArgs = '--self-test "{0}"' -f $result
+    $p = Start-Process -FilePath $exe -ArgumentList $testArgs -Wait -PassThru
     if ($p.ExitCode -ne 0 -or -not (Test-Path $result)) { throw "Installed EXE self-test failed" }
     $report = Get-Content $result -Raw | ConvertFrom-Json
     if (-not $report.ok -or $report.ipc -ne 'grpc') { throw "Invalid packaged self-test report" }
