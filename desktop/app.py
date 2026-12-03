@@ -465,7 +465,16 @@ async def events(user=Depends(require("users"))):return app.state.runtime.audit.
 @app.post("/api/backup")
 async def backup(user=Depends(require("backup"))):
     r=app.state.runtime
-    if r.backend!="sqlite":raise HTTPException(409,"Server database backup requires dedicated provider implementation")
+    if r.backend!="sqlite":
+        from .storage.backup import backup_relational
+        async with r.lock:
+            if r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":
+                raise HTTPException(409,"Finish active logging before server backup")
+            try:
+                ident=await r.db(backup_relational,r.store,r.data/"backups")
+            except Exception:raise HTTPException(503,"Server backup failed; archive not published")
+            r.audit.add(user["name"],"server database backup",ident)
+            return {"file":ident,"verified":True}
     def copy_db():
         target=r.data/"backups";target.mkdir(exist_ok=True)
         folder=target/uuid.uuid4().hex;folder.mkdir()

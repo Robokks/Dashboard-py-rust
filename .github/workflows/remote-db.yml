@@ -1,0 +1,70 @@
+name: Dedicated MySQL and SQL Server qualification
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'desktop/storage/**'
+      - 'tests/test_remote_database.py'
+      - '.github/workflows/remote-db.yml'
+jobs:
+  remote:
+    runs-on: ubuntu-24.04
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: CiOnly_Db_Test_2026!
+          MYSQL_ROOT_HOST: '%'
+          MYSQL_DATABASE: dashboard_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: 'Y'
+          MSSQL_PID: Developer
+          MSSQL_SA_PASSWORD: CiOnly_Db_Test_2026!
+        ports:
+          - 1433:1433
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Microsoft ODBC driver
+        run: |
+          curl -fsSL https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -o /tmp/msprod.deb
+          sudo dpkg -i /tmp/msprod.deb
+          sudo apt-get update
+          sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18 unixodbc-dev
+      - run: python -m pip install 'SQLAlchemy>=2,<3' 'PyMySQL>=1.1,<2' 'pyodbc>=5.2,<6' 'pytest>=8,<10' cryptography
+      - name: Provision isolated SQL Server database
+        run: |
+          python - <<'PY'
+          import time
+          from sqlalchemy import create_engine,text
+          url='mssql+pyodbc://sa:CiOnly_Db_Test_2026%21@127.0.0.1:1433/master?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes'
+          engine=create_engine(url,isolation_level='AUTOCOMMIT',hide_parameters=True)
+          for i in range(60):
+              try:
+                  with engine.connect() as c:
+                      c.execute(text('CREATE DATABASE dashboard_ci'))
+                  break
+              except Exception:
+                  time.sleep(2)
+          else: raise RuntimeError('SQL Server test database unavailable')
+          engine.dispose()
+          PY
+      - name: Remote database integration tests
+        env:
+          DASHBOARD_TEST_MYSQL: mysql+pymysql://root:CiOnly_Db_Test_2026%21@127.0.0.1:3306/dashboard_ci
+          DASHBOARD_TEST_MSSQL: mssql+pyodbc://sa:CiOnly_Db_Test_2026%21@127.0.0.1:1433/dashboard_ci?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes
+        run: python -m pytest -q tests/test_remote_database.py tests/test_relational_backup.py --junitxml=remote-db-results.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: remote-db-results
+          path: remote-db-results.xml
