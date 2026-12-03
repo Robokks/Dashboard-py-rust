@@ -12,6 +12,8 @@ from PySide6.QtCore import QUrl
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from desktop.launch import DesktopWindow
+from desktop.splash import StartupSplash
+from desktop.profile import load_profile
 
 
 def wait_until(predicate, message, timeout=25):
@@ -69,16 +71,22 @@ def main():
             else:
                 raise RuntimeError("Backend unavailable")
             qt = QApplication([])
+            splash = StartupSplash(load_profile(Path.cwd())["title"])
+            splash.begin()
+            splash.stage("Initializing simulator and local services…")
+            screenshot(splash, output / "native-splash.png")
             view = DesktopWindow(port)
             view.resize(1280, 720)
             view.show()
             view.load(QUrl(f"http://127.0.0.1:{port}/"))
             wait_until(lambda: evaluate(view, "Boolean(document.getElementById('loginForm'))"), "Login page missing")
             wait_until(lambda: evaluate(view, "document.body.classList.contains(\'light\') && Boolean(document.getElementById(\'showPassword\'))"), "Clean light login did not load")
+            splash.close()
             screenshot(view, output / "native-login.png")
             evaluate(view, "document.getElementById('loginPassword').value='native-test-password';document.getElementById('loginSubmit').click();true")
             wait_until(lambda: evaluate(view, "Boolean(document.getElementById('health')?.textContent.includes('online'))"), "Native main window not connected")
             assert evaluate(view, "document.querySelectorAll('[role=tab]').length") == 3
+            assert evaluate(view, "document.getElementById('rigTitle').textContent") == "Seal Press Test Rig"
             screenshot(view, output / "native-main.png")
             evaluate(view, "document.querySelector('[data-tool=settings]').click();true")
             wait_until(lambda: len(view.children_windows) == 1, "Qt did not create an independent tool window")

@@ -57,6 +57,10 @@ def main():
                 page.wait_for_url("http://127.0.0.1:18765/")
                 page.wait_for_function("document.getElementById('health')?.textContent.includes('online')")
                 assert page.locator("[role=tab]").count() == 3
+                assert page.locator("#rigTitle").inner_text() == "Seal Press Test Rig"
+                assert page.locator("#pressMimic").is_visible()
+                assert not page.locator("#legacyMimic").is_visible()
+                assert page.locator("#metrics .card").count() == 4
                 assert page.locator("body").evaluate("(el)=>el.classList.contains('light')")
                 assert page.locator(".sim").count() == 0
 

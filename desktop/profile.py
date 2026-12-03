@@ -6,7 +6,7 @@ from pathlib import Path
 
 def load_profile(root: Path, name: str | None = None) -> dict:
     """Validate the profile before any engine or data store starts."""
-    name = name or os.getenv("DASHBOARD_PROFILE", "transmission-demo")
+    name = name or os.getenv("DASHBOARD_PROFILE", "seal-press-demo")
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", name):
         raise ValueError("Invalid project profile name")
     directory = Path(os.getenv("DASHBOARD_PROFILE_DIR", str(root / "config" / "profiles")))
@@ -30,6 +30,8 @@ def load_profile(root: Path, name: str | None = None) -> dict:
             raise ValueError("Invalid trend configuration")
     if len(profile["mimic"]) != 3 or not all(isinstance(x,str) for x in profile["mimic"]):
         raise ValueError("Expected three mimic labels")
+    if profile.get("mimic_type", "generic") not in ("generic", "seal_press", "transmission", "hydraulic"):
+        raise ValueError("Unsupported mimic type")
     for key in ("poll_ms","screen_ms"):
         if type(profile[key]) is not int or not 20 <= profile[key] <= 10000:
             raise ValueError("Invalid engine period")

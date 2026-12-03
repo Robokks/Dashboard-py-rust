@@ -3,7 +3,12 @@ const user=await api('/api/me').catch(()=>{location.replace('/login');throw Erro
 const profile=await api('/api/profile');
 const tags=new Map(profile.tags.map(t=>[t.id,[t.id,t.label,t.unit]]));
 $('clientName').textContent=profile.client;$('companyName').textContent=profile.company;$('rigTitle').textContent=profile.title;
-profile.mimic.forEach((v,i)=>$('mimic'+i).textContent=v);
+const sealPress=profile.mimic_type==='seal_press';
+$('legacyMimic').hidden=sealPress;
+$('pressMimic').hidden=!sealPress;
+profile.mimic.forEach((v,i)=>{
+    $(sealPress?'pressLabel'+i:'mimic'+i).textContent=v;
+});
 let page='main',history=[],lastFault=[],lastRequest=0,popupKey=null,lastSequenceOn=false;
 function card(parent,k,n,u){let a=node('div');a.className='card';a.dataset.key=k;let v=node('div','—');v.className='number';a.append(node('small',n),v,node('small',u));parent.append(a)}profile.overview.forEach(k=>card($('metrics'),...tags.get(k)));profile.digital.forEach(k=>card($('digitalgrid'),...tags.get(k)));for(let i=profile.digital.length;i<25;i++)card($('digitalgrid'),'unassigned','Unassigned','');profile.details.forEach(t=>card($('details'),...t));
 function duration(ms){const sec=Math.max(0,Math.floor(ms/1000));return [Math.floor(sec/3600),Math.floor(sec/60)%60,sec%60].map(v=>String(v).padStart(2,'0')).join(':')}

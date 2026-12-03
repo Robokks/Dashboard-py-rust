@@ -6,10 +6,12 @@ import time
 from pathlib import Path
 import uvicorn
 from PySide6.QtCore import Qt, QUrl, QTimer
-from PySide6.QtWidgets import QApplication, QFileDialog, QMenu
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from desktop.app import app
+from desktop.app import app, ROOT
+from desktop.profile import load_profile
+from desktop.splash import StartupSplash
 
 
 class LocalPage(QWebEnginePage):
@@ -97,28 +99,56 @@ class DesktopWindow(QWebEngineView):
 
 
 def main():
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    sock.listen(128)
-    port = sock.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
-    worker = threading.Thread(target=lambda: server.run(sockets=[sock]))
-    worker.start()
+    qt = QApplication(sys.argv)
+    splash = None
+    server = None
+    worker = None
+    sock = None
+    view = None
     try:
+        profile = load_profile(ROOT)
+        splash = StartupSplash(profile["title"])
+        splash.begin()
+        splash.stage("Initializing simulator and local services…")
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(128)
+        port = sock.getsockname()[1]
+        server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+        worker = threading.Thread(target=lambda: server.run(sockets=[sock]))
+        worker.start()
         deadline = time.monotonic() + 15
         while not server.started and worker.is_alive() and time.monotonic() < deadline:
-            time.sleep(.05)
+            qt.processEvents()
+            time.sleep(.025)
         if not server.started:
             raise RuntimeError("Backend unavailable")
-        qt = QApplication(sys.argv)
+        splash.stage("Opening operator login…")
         view = DesktopWindow(port)
         view.resize(1440, 900)
+        load_result = []
+        view.loadFinished.connect(lambda ok: load_result.append(ok))
         view.load(QUrl(f"http://127.0.0.1:{port}/"))
+        deadline = time.monotonic() + 20
+        while not load_result and time.monotonic() < deadline:
+            qt.processEvents()
+            time.sleep(.025)
+        if not load_result or not load_result[-1]:
+            raise RuntimeError("Login page unavailable")
         view.show()
+        splash.close()
         qt.exec()
+    except Exception as exc:
+        if splash:
+            splash.close()
+        QMessageBox.critical(None, "Application startup failed", str(exc))
     finally:
-        server.should_exit = True
-        worker.join()
+        if server:
+            server.should_exit = True
+        if worker:
+            worker.join()
+        if sock:
+            sock.close()
 
 
 if __name__ == "__main__":

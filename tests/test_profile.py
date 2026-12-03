@@ -14,3 +14,12 @@ def test_reuse_same_ui_with_two_profiles():
 def test_bad_profile_name():
     with pytest.raises(ValueError):
         load_profile(ROOT,"../secret")
+
+
+def test_default_seal_press_profile(monkeypatch):
+    monkeypatch.delenv('DASHBOARD_PROFILE', raising=False)
+    p=load_profile(ROOT)
+    assert p['id']=='seal-press-demo'
+    assert p['title']=='Seal Press Test Rig'
+    assert p['mimic_type']=='seal_press'
+    assert not {'speed','torque','power'} & set(p['overview']+p['results']+p['digital'])
