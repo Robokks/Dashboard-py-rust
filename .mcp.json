@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "graphy": {
+      "command": "graphy",
+      "args": [
+        "serve",
+        "--watch",
+        "."
+      ]
+    }
+  }
+}

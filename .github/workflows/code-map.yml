@@ -1,0 +1,27 @@
+name: Graphy codebase map
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  map:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install pinned Graphy CLI
+        run: cargo install --git https://github.com/rosshhun/graphy.git --rev 9713cd50d6f863d3524f524fe5e2c26dd614e0c8 graphy --no-default-features
+      - name: Index dashboard and export code map
+        run: |
+          mkdir -p qa-graphy
+          graphy analyze . --full | tee qa-graphy/index.txt
+          graphy stats . > qa-graphy/stats.txt
+          graphy context-gen . --format md > qa-graphy/context.md
+          graphy context-gen . --format json > qa-graphy/context.json
+          graphy hotspots > qa-graphy/hotspots.txt
+          graphy dead-code . > qa-graphy/dead-code.txt
+          graphy taint > qa-graphy/taint.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dashboard-code-map
+          path: qa-graphy/

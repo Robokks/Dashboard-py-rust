@@ -7,3 +7,5 @@ local-data/
 dist/
 build/
 .env
+.graphy/
+qa-graphy/

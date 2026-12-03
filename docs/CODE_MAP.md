@@ -1,0 +1,4 @@
+# Graphy developer code mapping
+Graphy (rosshhun/graphy), pinned revision 9713cd50d6f863d3524f524fe5e2c26dd614e0c8, is a development-only analyzer. It is not part of the Windows runtime. The code-map workflow installs the CLI, indexes the project and exports architecture context, statistics, complexity hotspots, potential dead code and taint-analysis results. These are review inputs, not proof of correct or secure code. The MCP configuration supports compatible local coding agents after installing the CLI.
+On Windows from the repository root: run tools/map-codebase.ps1. To query locally: graphy search auth; graphy context Runtime; graphy impact action.
+The map workflow is separate from simulator QA and the final EXE build. The UI/UX Pro Max pinned submodule is a separate developer skill. Neither tool changes industrial safety logic or adds application features.
