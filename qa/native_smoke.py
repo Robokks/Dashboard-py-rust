@@ -74,6 +74,7 @@ def main():
             view.show()
             view.load(QUrl(f"http://127.0.0.1:{port}/"))
             wait_until(lambda: evaluate(view, "Boolean(document.getElementById('loginForm'))"), "Login page missing")
+            wait_until(lambda: evaluate(view, "document.body.classList.contains(\'light\') && Boolean(document.getElementById(\'showPassword\'))"), "Clean light login did not load")
             screenshot(view, output / "native-login.png")
             evaluate(view, "document.getElementById('loginPassword').value='native-test-password';document.getElementById('loginSubmit').click();true")
             wait_until(lambda: evaluate(view, "Boolean(document.getElementById('health')?.textContent.includes('online'))"), "Native main window not connected")

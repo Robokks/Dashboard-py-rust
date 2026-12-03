@@ -1,3 +1,42 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in | Dynaspede</title><link rel="stylesheet" href="/assets/style.css"></head><body class="login-page"><main class="login-shell"><div class="login-side"><span class="eyebrow">DYNASPEDE INTEGRATED SYSTEMS</span><h1>Test facility<br>operator station</h1><p>Industrial test-rig monitoring and data acquisition.</p><div class="login-status"><span class="sim-label">SIMULATION</span><span>Local desktop application</span></div></div><div class="login-form"><span class="eyebrow">AUTHORIZED ACCESS</span><h2>Sign in</h2><p class="muted">Enter your assigned operator credentials.</p><form id="loginForm"><label>Username<input id="loginName" autocomplete="username" value="admin" required></label><label>Password<input id="loginPassword" type="password" autocomplete="current-password" required></label><button id="loginSubmit" class="primary" type="submit">Sign in</button><p id="loginError" role="alert"></p></form><details class="login-help"><summary>First-time administrator access</summary><p>Open <code>initial-admin-password.txt</code> in your project data directory. Default location:</p><code id="passwordLocation">Loading project…</code><p>Use the generated password, not the username. If a custom data folder or password was configured, use that instead.</p></details></div></main>
-<script type="module" src="/assets/login.js"></script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Login | Dynaspede</title>
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body class="login-page light">
+  <main class="login-shell">
+    <div class="login-brand">
+      <strong>DYNASPEDE</strong>
+      <small>Integrated Systems Pvt. Ltd.</small>
+    </div>
+    <div class="login-form">
+      <h1>Operator login</h1>
+      <p id="loginRig" class="muted">Test rig dashboard</p>
+      <form id="loginForm">
+        <label for="loginName">Username</label>
+        <input id="loginName" name="username" autocomplete="username" value="admin" required>
+        <label for="loginPassword">Password</label>
+        <div class="password-field">
+          <input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
+          <button id="showPassword" type="button" aria-label="Show password" aria-pressed="false" title="Show password">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+        <p id="loginError" role="alert"></p>
+        <button id="loginSubmit" class="primary" type="submit">Sign in</button>
+      </form>
+      <details class="login-help">
+        <summary>First-time login help</summary>
+        <p>Use the generated administrator password in:</p>
+        <code id="passwordLocation">Loading project…</code>
+        <p>If a custom password or data directory was configured, use that instead.</p>
+      </details>
+    </div>
+    <footer class="login-footer"><span>Test facility dashboard</span><span class="sim-label">SIMULATION</span></footer>
+  </main>
+  <script type="module" src="/assets/login.js"></script>
+</body>
+</html>

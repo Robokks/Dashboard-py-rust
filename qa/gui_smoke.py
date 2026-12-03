@@ -40,7 +40,18 @@ def main():
                 assert page.url.endswith("/login")
                 page.wait_for_function("document.body.classList.contains('light')")
                 assert page.locator("[role=tab]").count() == 0
+                assert page.locator(".login-shell").bounding_box()["width"] <= 420
+                assert page.locator(".login-side").count() == 0
+                assert not page.locator(".login-help").evaluate("el => el.open")
                 page.screenshot(path=str(output / "01-login.png"))
+                page.locator("#loginPassword").fill("incorrect-password")
+                page.locator("#loginSubmit").click()
+                page.locator("#loginError").wait_for(state="visible")
+                assert page.url.endswith("/login")
+                page.locator("#showPassword").click()
+                assert page.locator("#loginPassword").get_attribute("type") == "text"
+                page.locator("#showPassword").click()
+                assert page.locator("#loginPassword").get_attribute("type") == "password"
                 page.locator("#loginPassword").fill("gui-test-password")
                 page.locator("#loginSubmit").click()
                 page.wait_for_url("http://127.0.0.1:18765/")
