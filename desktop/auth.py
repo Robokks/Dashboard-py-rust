@@ -50,9 +50,69 @@ class Accounts:
         if not isinstance(password,str) or not 12<=len(password)<=256:
             raise ValueError("Password must contain 12 to 256 characters")
         salt=secrets.token_hex(16)
+        old=self.users.get(name)
         self.users[name]={"salt":salt,"hash":digest(password,salt),"role":role,"permissions":sorted(set(permissions))}
-        self.save()
+        try:self.save()
+        except Exception:
+            if old is None:self.users.pop(name,None)
+            else:self.users[name]=old
+            raise
         self.sessions={k:v for k,v in self.sessions.items() if v[0]!=name}
+    def _check_management(self, actor, name, role=None, permissions=None):
+        manager=self.users.get(actor)
+        if not manager or manager.get("deleted") or "users" not in manager["permissions"]:
+            raise ValueError("User management permission required")
+        target=self.users.get(name)
+        if actor==name:
+            raise ValueError("Cannot change or delete the signed-in account")
+        if name=="admin":
+            raise ValueError("Bootstrap administrator is protected")
+        if manager["role"]!="Admin":
+            if (target and (target["role"]=="Admin" or not set(target["permissions"])<=set(manager["permissions"]))) or role=="Admin" or (permissions is not None and not set(permissions)<=set(manager["permissions"])):
+                raise ValueError("Cannot manage accounts with higher authority")
+
+    @synchronized
+    def create(self,actor,name,password,role,permissions):
+        if not isinstance(name,str) or not name.strip() or name!=name.strip() or len(name)>64 or any(ord(c)<32 for c in name):
+            raise ValueError("Enter a valid user name (1–64 characters)")
+        if name.casefold() in {n.casefold() for n in self.users}:
+            raise ValueError("User name already exists or is reserved in history")
+        self._check_management(actor,name,role,permissions)
+        self.put(name,password,role,permissions)
+
+    @synchronized
+    def edit(self,actor,name,password,role,permissions):
+        target=self.users.get(name)
+        if not target or target.get("deleted"):
+            raise ValueError("User not found")
+        self._check_management(actor,name,role,permissions)
+        if role not in ROLE_DEFAULTS or not isinstance(permissions,list) or not set(permissions)<=PERMISSIONS:
+            raise ValueError("Invalid account permissions")
+        if password:
+            self.put(name,password,role,permissions)
+        else:
+            old=target.copy()
+            self.users[name]={**target,"role":role,"permissions":sorted(set(permissions))}
+            try:self.save()
+            except Exception:
+                self.users[name]=old
+                raise
+            self.sessions={k:v for k,v in self.sessions.items() if v[0]!=name}
+
+    @synchronized
+    def delete(self,actor,name):
+        target=self.users.get(name)
+        if not target or target.get("deleted"):
+            raise ValueError("User not found")
+        self._check_management(actor,name)
+        # Preserve the historical identity, but revoke credentials and sessions.
+        self.users[name]={"role":target["role"],"permissions":[],"deleted":True}
+        try:self.save()
+        except Exception:
+            self.users[name]=target
+            raise
+        self.sessions={k:v for k,v in self.sessions.items() if v[0]!=name}
+
     @synchronized
     def login(self,name,password):
         if not isinstance(name,str) or not isinstance(password,str) or len(password)>256 or len(name)>64:
@@ -63,6 +123,7 @@ class Accounts:
         if count>=5 or len(self.failures)>1000:
             return None
         user=self.users.get(name)
+        if user and user.get("deleted"):user=None
         valid=hmac.compare_digest(digest(password,user["salt"] if user else "00"*16),user["hash"] if user else "00"*64)
         if not user or not valid:
             self.failures[name]=(count+1,current)
@@ -80,11 +141,11 @@ class Accounts:
             return None
         name=session[0]
         user=self.users.get(name)
-        if not user:return None
+        if not user or user.get("deleted"):return None
         return {"name":name,"role":user["role"],"permissions":user["permissions"]}
     @synchronized
     def logout(self,token):
         self.sessions.pop(token,None)
     @synchronized
     def list(self):
-        return [{"name":n,"role":v["role"],"permissions":v["permissions"]} for n,v in self.users.items()]
+        return [{"name":n,"role":v["role"],"permissions":v["permissions"]} for n,v in self.users.items() if not v.get("deleted")]

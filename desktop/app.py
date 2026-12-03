@@ -495,9 +495,25 @@ async def users(user=Depends(require("users"))):return app.state.runtime.account
 @app.post("/api/users")
 async def put_user(a:dict,user=Depends(require("users"))):
     r=app.state.runtime
-    try:await asyncio.to_thread(r.accounts.put,a["name"],a["password"],a["role"],a["permissions"])
+    try:await asyncio.to_thread(r.accounts.create,user["name"],a["name"],a["password"],a["role"],a["permissions"])
     except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
-    r.audit.add(user["name"],"user saved",a["name"]);return {"ok":True}
+    r.audit.add(user["name"],"user created",a["name"]);return {"ok":True}
+
+@app.put("/api/users")
+async def edit_user(a:dict,user=Depends(require("users"))):
+    r=app.state.runtime
+    if r.telegram.get("sequence_on"):raise HTTPException(409,"Finish the active test before changing accounts")
+    try:await asyncio.to_thread(r.accounts.edit,user["name"],a["name"],a.get("password",""),a["role"],a["permissions"])
+    except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
+    r.audit.add(user["name"],"user edited",a["name"]);return {"ok":True}
+
+@app.delete("/api/users")
+async def delete_user(a:dict,user=Depends(require("users"))):
+    r=app.state.runtime
+    if r.telegram.get("sequence_on"):raise HTTPException(409,"Finish the active test before deleting accounts")
+    try:await asyncio.to_thread(r.accounts.delete,user["name"],a["name"])
+    except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
+    r.audit.add(user["name"],"user deleted",a["name"]);return {"ok":True}
 
 @app.get("/api/reports")
 async def reports(user=Depends(require("reports"))):
