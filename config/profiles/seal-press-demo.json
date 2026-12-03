@@ -94,6 +94,26 @@
       "id": "revision",
       "label": "Revision",
       "unit": ""
+    },
+    {
+      "id": "lh_servo_position",
+      "label": "LH servo position",
+      "unit": "sim"
+    },
+    {
+      "id": "rh_servo_position",
+      "label": "RH servo position",
+      "unit": "sim"
+    },
+    {
+      "id": "lh_servo_velocity",
+      "label": "LH servo velocity",
+      "unit": "sim/s"
+    },
+    {
+      "id": "rh_servo_velocity",
+      "label": "RH servo velocity",
+      "unit": "sim/s"
     }
   ],
   "details": [
@@ -143,7 +163,11 @@
     "interlock_id",
     "bench_status",
     "machine_mode",
-    "revision"
+    "revision",
+    "lh_servo_position",
+    "rh_servo_position",
+    "lh_servo_velocity",
+    "rh_servo_velocity"
   ],
   "steps": {
     "2": "Waiting for component",
@@ -167,8 +191,8 @@
     "Fixture"
   ],
   "overview": [
-    "pressure",
-    "temperature",
+    "lh_servo_position",
+    "rh_servo_position",
     "elapsed_ms",
     "cycle_time_ms"
   ],
@@ -190,5 +214,21 @@
       "color": "#198754"
     }
   ],
-  "mimic_type": "seal_press"
+  "mimic_type": "seal_press",
+  "press_motion": {
+    "lh": {
+      "tag": "lh_servo_position",
+      "address": "D1600",
+      "retracted": 0,
+      "extended": 100,
+      "unit": "sim"
+    },
+    "rh": {
+      "tag": "rh_servo_position",
+      "address": "D1608",
+      "retracted": 0,
+      "extended": 100,
+      "unit": "sim"
+    }
+  }
 }

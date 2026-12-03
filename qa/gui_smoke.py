@@ -120,6 +120,13 @@ def main():
                 click_action('[data-act="request"][data-command="2"]')
                 click_action('[data-act="timestamp"]')
                 page.wait_for_function("document.getElementById('details').textContent.includes('GUI-001')")
+                page.wait_for_function("document.getElementById('lhHead').getAttribute('transform') !== 'translate(0 0)'")
+                page.wait_for_function("document.getElementById('pressFeedbackStatus').textContent === 'LIVE POSITION FEEDBACK'")
+                page.wait_for_function("""() => {
+                    const lh=document.getElementById('lhHead').getAttribute('transform');
+                    const rh=document.getElementById('rhHead').getAttribute('transform');
+                    return lh && rh && Math.abs(parseFloat(lh.slice(10))) !== Math.abs(parseFloat(rh.slice(10)));
+                }""")
                 page.screenshot(path=str(output / "04-main-running.png"))
                 for screen in ("trend", "digital"):
                     page.locator(f'[data-page="{screen}"]').click()

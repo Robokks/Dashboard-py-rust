@@ -32,6 +32,16 @@ def load_profile(root: Path, name: str | None = None) -> dict:
         raise ValueError("Expected three mimic labels")
     if profile.get("mimic_type", "generic") not in ("generic", "seal_press", "transmission", "hydraulic"):
         raise ValueError("Unsupported mimic type")
+    # The actual stroke endpoints may be reversed; reject undefined/invalid scaling.
+    if profile.get("mimic_type") == "seal_press":
+        motion=profile.get("press_motion",{})
+        for side in ("lh","rh"):
+            axis=motion.get(side,{})
+            if axis.get("tag") not in ids or not isinstance(axis.get("unit"),str):
+                raise ValueError("Invalid press feedback tag")
+            values=[axis.get(k) for k in ("retracted","extended")]
+            if any(type(v) not in (float,int) or not -float("inf") < v < float("inf") for v in values) or values[0]==values[1]:
+                raise ValueError("Invalid press stroke calibration")
     for key in ("poll_ms","screen_ms"):
         if type(profile[key]) is not int or not 20 <= profile[key] <= 10000:
             raise ValueError("Invalid engine period")

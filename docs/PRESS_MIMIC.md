@@ -1,0 +1,5 @@
+# Feedback-driven Seal Press mimic
+The fixed and moving layers are a schematic inspired by the supplied machine views, not a dimensionally accurate CAD model. No cabinet, HMI, or external panels. No uploaded CAD images are published.
+The TELEGRAM source defines LH position D1600 and RH position D1608 (Real). The dashboard profile's press_motion maps normalized telegram keys to endpoints, independent per side. Simulator endpoints 0–100 and units "sim" are illustrative; actual PLC units, stroke calibration, Real word order and physical adapter remain unverified. Address metadata does not implement PLC reads.
+Only fresh valid feedback changes the SVG. Invalid axis holds its last valid geometry, disconnect and a one-second missing-revision watchdog mark stale. No timer-driven visual motion. The Rust simulator generates independent feedback only on polls when running and connected; fault/stop/disconnect holds position. No PLC command is produced by the mimic.
+Tests: Rust independent travel and fault/disconnect hold; Playwright checks actual differing head positions. Hardware motion validation and final GUI owner review are still required.
