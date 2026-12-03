@@ -96,6 +96,27 @@ def main():
                 for name in ("download", "settings", "tags", "diag", "reports", "logs", "users", "fault"):
                     child = open_tool(name)
                     child.wait_for_timeout(350)
+                    if name == "tags":
+                        child.locator('[data-group="Calibration"]').wait_for()
+                        child.locator("#addTag").click()
+                        child.locator('#tagRows input[aria-label="name"]').fill("M_SENSITIVITY")
+                        child.locator('#tagRows input[aria-label="address"]').fill("SIM.M_SENSITIVITY")
+                        child.locator('#tagRows input[aria-label="Array count"]').fill("48")
+                        child.locator("#saveTags").click()
+                        child.wait_for_function("document.getElementById('error').textContent === 'Configuration saved'")
+                        child.reload()
+                        child.locator('#tagRows input[aria-label="name"]').wait_for()
+                        assert child.locator('#tagRows input[aria-label="Array count"]').input_value() == "48"
+                        child.screenshot(path=str(output / "tags-calibration.png"), full_page=True)
+                        child.locator("#mappingMode").select_option("slmp")
+                        child.locator('[data-group="TripLimits"]').wait_for()
+                        child.locator('[data-group="Telegram"]').click()
+                        assert child.locator("#blockStart").input_value() == "D1600"
+                        assert child.locator("#blockCount").input_value() == "200"
+                        child.screenshot(path=str(output / "tags-slmp-telegram.png"), full_page=True)
+                        child.locator('[data-group="Fault"]').click()
+                        assert child.locator("#blockStart").input_value() == "D1500"
+                        assert child.locator('#tagRows input[aria-label="Array count"]').input_value() == "50"
                     child.screenshot(path=str(output / (name + ".png")), full_page=True)
                     child.close()
 

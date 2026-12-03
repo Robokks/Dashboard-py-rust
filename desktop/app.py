@@ -22,7 +22,8 @@ import sqlite3
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .barcode import BarcodeReader
 from .resources import ResourceMonitor
-from .tag_workbook import import_tags, export_tags
+from .tag_workbook import import_tags, export_tags, validate_tags
+from .tag_editor import MappingDraft
 from .plc_blocks import PlcReadPlan
 from datetime import datetime
 from time import monotonic
@@ -328,6 +329,30 @@ async def put_settings(a:dict,user=Depends(require("configure"))):
         except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
         r.audit.add(user["name"],"configuration saved");return result
 
+@app.get("/api/tags/editor")
+async def tag_editor(user=Depends(require("configure"))):
+    r=app.state.runtime
+    draft=MappingDraft(r.settings.path.with_name("slmp-map-draft.json"),r.profile)
+    return {"simulator":r.settings.value["tags"],"slmp":draft.load()}
+
+@app.put("/api/tags/editor")
+async def save_tag_editor(a:dict,user=Depends(require("configure"))):
+    r=app.state.runtime
+    async with r.lock:
+        if r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":
+            raise HTTPException(409,"Finish active logging first")
+        try:
+            if a["mode"]=="simulator":
+                rows=validate_tags(a["value"])
+                r.settings.save({**r.settings.value,"tags":rows})
+            elif a["mode"]=="slmp":
+                draft=MappingDraft(r.settings.path.with_name("slmp-map-draft.json"),r.profile)
+                draft.save(a["value"])
+            else:raise ValueError("Unknown mapping mode")
+        except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
+        r.audit.add(user["name"],"tag mapping saved",a["mode"])
+        return {"ok":True}
+
 @app.get("/api/tags/workbook")
 async def tags_export(user=Depends(require("configure"))):
     content=await asyncio.to_thread(export_tags,app.state.runtime.settings.value["tags"])
@@ -343,7 +368,7 @@ async def tags_import(request:Request,user=Depends(require("configure"))):
     try:rows=await asyncio.to_thread(import_tags,bytes(data))
     except Exception:raise HTTPException(400,"Invalid tag workbook")
     async with r.lock:
-        if r.telegram.get("sequence_on"):raise HTTPException(409,"Sequence active")
+        if r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":raise HTTPException(409,"Finish active logging first")
         r.settings.save({**r.settings.value,"tags":rows});r.audit.add(user["name"],"tag workbook imported",len(rows))
     return {"count":len(rows)}
 
