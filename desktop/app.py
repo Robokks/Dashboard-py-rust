@@ -22,6 +22,7 @@ import sqlite3
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .barcode import BarcodeReader
 from .resources import ResourceMonitor
+from .display_config import DisplayConfig
 from .tag_workbook import import_tags, export_tags, validate_tags
 from .tag_editor import MappingDraft
 from .sim_plc import SimPLC, demo_map
@@ -47,6 +48,7 @@ class Runtime:
         self.data=data
         self.project_lock=ProjectLock(data);self.project_lock.acquire()
         self.settings=Settings(data);self.accounts=Accounts(data);self.audit=Audit(data)
+        self.display_config=DisplayConfig(data,self.profile)
         self.fault_catalog=FaultCatalog(data,self.profile.get("faults",{}))
         self.recipe=None;self.sim_writes={}
         self.mapping_file=MappingDraft(data/'sim-active-map.json',self.profile)
@@ -377,6 +379,21 @@ async def save_fault_catalog(request:Request,kind:str="csv",user=Depends(require
             raise HTTPException(409,"Finish active logging first")
         r.fault_catalog.save(value);r.audit.add(user["name"],"fault catalog imported",len(value))
     return {"count":len(value)}
+
+@app.get("/api/display/{kind}")
+async def get_display(kind:str,user=Depends(require("view"))):
+    r=app.state.runtime
+    if kind not in r.display_config.values:raise HTTPException(404,"Unknown display")
+    return r.display_config.values[kind]
+
+@app.put("/api/display/{kind}")
+async def put_display(kind:str,a:dict,user=Depends(require("configure"))):
+    r=app.state.runtime
+    async with r.lock:
+        try:result=r.display_config.save(kind,a)
+        except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
+        r.audit.add(user["name"],"display configuration saved",kind)
+        return result
 
 @app.get("/api/settings")
 async def get_settings(user=Depends(require("configure"))):return app.state.runtime.settings.value
