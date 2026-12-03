@@ -1,6 +1,6 @@
 [Setup]
 AppId={{9DC4FE12-C569-49DD-865B-19F4F03236F7}
-AppName=Dynaspede Dashboard Simulator
+AppName=Dashboard
 AppVersion=0.9.0
 AppPublisher=Dynaspede Integrated Systems Pvt Ltd
 DefaultDirName={localappdata}\Programs\Dynaspede\DashboardSimulator
@@ -13,19 +13,24 @@ UsePreviousAppDir=yes
 AppMutex=Local\DynaspedeDashboardSimulator
 CloseApplications=no
 RestartApplications=no
-UninstallDisplayIcon={app}\DashboardSimulator.exe
+UninstallDisplayIcon={app}\Dashboard.exe
 OutputDir=..\dist\installer
-OutputBaseFilename=DashboardSimulator-Setup
+OutputBaseFilename=Dashboard-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 
 [Files]
-Source: "..\dist\DashboardSimulator\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\Dashboard\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[InstallDelete]
+Type: files; Name: "{app}\DashboardSimulator.exe"
+Type: files; Name: "{group}\Dashboard Simulator.lnk"
+Type: files; Name: "{userdesktop}\Dashboard Simulator.lnk"
 
 [Icons]
-Name: "{group}\Dashboard Simulator"; Filename: "{app}\DashboardSimulator.exe"
-Name: "{userdesktop}\Dashboard Simulator"; Filename: "{app}\DashboardSimulator.exe"
+Name: "{group}\Dashboard"; Filename: "{app}\Dashboard.exe"
+Name: "{userdesktop}\Dashboard"; Filename: "{app}\Dashboard.exe"
 
 [Run]
-Filename: "{app}\DashboardSimulator.exe"; Description: "Launch Dashboard Simulator"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Dashboard.exe"; Description: "Launch Dashboard"; Flags: nowait postinstall skipifsilent

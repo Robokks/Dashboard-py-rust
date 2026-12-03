@@ -3,11 +3,11 @@ VSVersionInfo(
   kids=[
     StringFileInfo([StringTable('040904B0',[
       StringStruct('CompanyName','Dynaspede Integrated Systems Pvt Ltd'),
-      StringStruct('FileDescription','Industrial Dashboard Simulator'),
+      StringStruct('FileDescription','Industrial Dashboard'),
       StringStruct('FileVersion','0.9.0'),
-      StringStruct('InternalName','DashboardSimulator'),
-      StringStruct('OriginalFilename','DashboardSimulator.exe'),
-      StringStruct('ProductName','Dynaspede Dashboard Simulator'),
+      StringStruct('InternalName','Dashboard'),
+      StringStruct('OriginalFilename','Dashboard.exe'),
+      StringStruct('ProductName','Dashboard'),
       StringStruct('ProductVersion','0.9.0')
     ])]),
     VarFileInfo([VarStruct('Translation',[1033,1200])])

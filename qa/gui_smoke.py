@@ -116,6 +116,14 @@ def main():
                         assert child.locator("#tagAddressHeading").inner_text() == "Local word index"
                         assert child.locator('#tagRows input[aria-label="Local word index"]').first.input_value() == "0"
                         child.screenshot(path=str(output / "tags-slmp-telegram.png"), full_page=True)
+                        address_field=child.locator("#arrayAddress")
+                        address_field.fill("D1600[199]")
+                        child.locator("#closeTool").click()
+                        child.locator("#discardDialog").wait_for(state="visible")
+                        child.screenshot(path=str(output / "unsaved-changes-dialog.png"))
+                        child.locator('#discardDialog button[value="cancel"]').click()
+                        assert address_field.input_value() == "D1600[199]"
+                        address_field.fill("D1600[200]")
                         child.locator('[data-group="Fault"]').click()
                         assert child.locator("#arrayAddress").input_value() == "D1500[50]"
                         assert child.locator('#tagRows input[aria-label="Array count"]').input_value() == "50"
@@ -242,6 +250,14 @@ def main():
                 report.screenshot(path=str(output / "report-populated.png"), full_page=True)
                 report.close()
 
+                for width,height in ((1024,600),(1280,720),(1366,768)):
+                    page.set_viewport_size({"width":width,"height":height})
+                    for screen in ("main","digital","trend"):
+                        page.locator(f'[data-page="{screen}"]').click()
+                        assert page.locator(".operator-main").evaluate("el => el.clientWidth >= el.scrollWidth - 1")
+                        assert page.locator("#closeApp").is_visible()
+                    page.locator('[data-page="main"]').click()
+                    page.screenshot(path=str(output / f"responsive-{width}x{height}.png"))
                 page.set_viewport_size({"width": 1280, "height": 720})
                 assert_compact_toolbar()
                 page.screenshot(path=str(output / "light-1280.png"), full_page=True)

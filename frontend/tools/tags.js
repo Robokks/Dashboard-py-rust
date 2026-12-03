@@ -42,13 +42,18 @@ function render(){
   $('workbookActions').hidden=mode!=='simulator';$('saveTags').disabled=busy||!dirty;$('addTag').disabled=busy;
 }
 async function load(){state=await api('/api/tags/editor');dirty=false;render()}
-function allowDiscard(){return !dirty||window.confirm('Discard unsaved tag changes?')}
-$('closeTool').onclick=()=>{if(allowDiscard()){dirty=false;window.close()}};
+async function allowDiscard(){
+  if(!dirty)return true;
+  const dialog=$('discardDialog');
+  if(dialog.open)return false;
+  return new Promise(resolve=>{dialog.returnValue='cancel';dialog.addEventListener('close',()=>resolve(dialog.returnValue==='discard'),{once:true});dialog.showModal();});
+}
+$('closeTool').onclick=async()=>{if(!busy&&await allowDiscard()){dirty=false;window.close()}};
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
-$('mappingMode').onchange=async()=>{if(!state||busy||!allowDiscard()){$('mappingMode').value=mode;return}const next=$('mappingMode').value;try{state=await api('/api/tags/editor');mode=next;dirty=false;group='Calibration';render()}catch(e){$('mappingMode').value=mode;warn(e)}};
+$('mappingMode').onchange=async()=>{if(!state||busy||!(await allowDiscard())){$('mappingMode').value=mode;return}const next=$('mappingMode').value;try{state=await api('/api/tags/editor');mode=next;dirty=false;group='Calibration';render()}catch(e){$('mappingMode').value=mode;warn(e)}};
 $('addTag').onclick=()=>{rows().push({sheet:group,name:'',...(block()?{index:0}:{address:mode==='simulator'?'SIM.':'D'}),type:mode==='simulator'?'real':'real32',count:1,source:''});changed();render();$('tagRows').lastElementChild.querySelector('input').focus()};
 $('saveTags').onclick=async()=>{busy=true;$('saveTags').disabled=true;$('addTag').disabled=true;$('mappingMode').disabled=true;try{await api('/api/tags/editor','PUT',{mode,value:mode==='simulator'?state.simulator:state.slmp});await load();$('error').textContent='Configuration saved'}catch(e){warn(e)}finally{busy=false;$('mappingMode').disabled=false;render()}};
 $('applySimulator').onclick=async()=>{if(dirty||busy)return;busy=true;render();try{await api('/api/tags/apply-simulator','POST',{});await load();$('error').textContent='Array mapping applied to simulator'}catch(e){warn(e)}finally{busy=false;render()}};
 $('exportTags').onclick=()=>download('/api/tags/workbook');
-$('importTags').onclick=async()=>{try{if(busy||!allowDiscard())return;const f=$('tagFile').files[0];if(!f)throw Error('Select workbook');const r=await fetch('/api/tags/workbook',{method:'PUT',body:f});if(!r.ok)throw Error((await r.json()).detail);await load();$('error').textContent='Workbook imported'}catch(e){warn(e)}};
+$('importTags').onclick=async()=>{try{if(busy||!(await allowDiscard()))return;const f=$('tagFile').files[0];if(!f)throw Error('Select workbook');const r=await fetch('/api/tags/workbook',{method:'PUT',body:f});if(!r.ok)throw Error((await r.json()).detail);await load();$('error').textContent='Workbook imported'}catch(e){warn(e)}};
 try{await load()}catch(e){warn(e)}

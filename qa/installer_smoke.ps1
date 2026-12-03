@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$setup = (Resolve-Path 'dist/installer/DashboardSimulator-Setup.exe').Path
+$setup = (Resolve-Path 'dist/installer/Dashboard-Setup.exe').Path
 $install = Join-Path $env:RUNNER_TEMP 'DashboardSimulator-install'
 $data = Join-Path $env:RUNNER_TEMP 'dashboard-upgrade-data'
 New-Item -ItemType Directory -Force -Path $data | Out-Null
@@ -13,7 +13,7 @@ function Install-Candidate {
 }
 function Test-Candidate([string]$name) {
     $result = Join-Path (Resolve-Path qa-results).Path "$name.json"
-    $exe = Join-Path $install 'DashboardSimulator.exe'
+    $exe = Join-Path $install 'Dashboard.exe'
     $testArgs = '--self-test "{0}"' -f $result
     $p = Start-Process -FilePath $exe -ArgumentList $testArgs -Wait -PassThru
     if ($p.ExitCode -ne 0 -or -not (Test-Path $result)) { throw "Installed EXE self-test failed" }

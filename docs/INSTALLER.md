@@ -1,2 +1,4 @@
-# Windows simulator package
+# Windows Dashboard package
 A stable per-user installation directory and application ID are used for install and upgrade. Project data is outside that directory and never removed by the installer. The desktop process creates the Windows installer mutex; the backend holds a crash-released project lock. The native window blocks normal exit during an active sequence/logging. The packaged self-test uses the bundled Rust core and isolated data, tests a complete command cycle and report, and produces JSON evidence. CI installer smoke runs first install, same-location upgrade, both installed self-tests, and uninstall while preserving a sentinel. Package version 0.9.0 is a simulator candidate, not a production release. Publisher metadata is provided; Authenticode signing is not implemented without an organization certificate.
+
+The product and executable are named Dashboard and Dashboard.exe. Existing AppId, installer directory and mutex are deliberately retained for in-place upgrades and data preservation. The backend remains simulation-only until physical PLC integration is qualified.

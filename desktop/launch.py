@@ -23,6 +23,15 @@ class LocalPage(QWebEnginePage):
         super().__init__(profile, owner)
         self.owner = owner
 
+    def javaScriptConfirm(self, security_origin, message):
+        # Do not expose the browser origin in operator-facing confirmations.
+        return QMessageBox.question(self.owner, "Dashboard — Confirmation", message,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
+
+    def javaScriptAlert(self, security_origin, message):
+        QMessageBox.information(self.owner, "Dashboard — Information", message)
+
     def acceptNavigationRequest(self, url, navigation_type, is_main_frame):
         if url.toString() == "about:blank":
             return True
@@ -48,7 +57,7 @@ class DesktopWindow(QWebEngineView):
             self.children_windows = []
         else:
             self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
-        self.setWindowTitle("Dynaspede | Operator station")
+        self.setWindowTitle("Dashboard")
         profile = root.page().profile() if root else self.page().profile()
         self.setPage(LocalPage(profile, self))
         self.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
@@ -60,7 +69,10 @@ class DesktopWindow(QWebEngineView):
     def createWindow(self, window_type):
         # Tool navigation runs in a real top-level desktop window, not an operator tab.
         child = DesktopWindow(self.port, self.root)
-        child.resize(1180, 780)
+        screen = self.screen() or QApplication.primaryScreen()
+        bounds = screen.availableGeometry()
+        child.resize(min(1180, max(400, bounds.width()-32)), min(780, max(300, bounds.height()-64)))
+        child.move(bounds.center()-child.rect().center())
         self.root.children_windows.append(child)
         child.show()
         return child
@@ -114,6 +126,9 @@ def main():
         stream=(log_root/"desktop-startup.log").open("a",encoding="utf8",buffering=1)
         sys.stdout=sys.stderr=stream
     qt = QApplication(sys.argv)
+    qt.setApplicationName("Dashboard")
+    qt.setApplicationDisplayName("Dashboard")
+    qt.setOrganizationName("Dynaspede")
     mutex=None
     kernel=None
     if os.name=="nt":
@@ -151,7 +166,8 @@ def main():
             raise RuntimeError("Backend unavailable")
         splash.stage("Opening operator login…")
         view = DesktopWindow(port)
-        view.resize(1440, 900)
+        bounds = (view.screen() or qt.primaryScreen()).availableGeometry()
+        view.resize(min(1440, bounds.width()), min(900, bounds.height()))
         load_result = []
         view.loadFinished.connect(lambda ok: load_result.append(ok))
         view.load(QUrl(f"http://127.0.0.1:{port}/"))
@@ -166,7 +182,7 @@ def main():
         while not splash.minimum_elapsed():
             qt.processEvents()
             time.sleep(.016)
-        view.show()
+        view.showMaximized()
         splash.close()
         qt.exec()
     except Exception as exc:
