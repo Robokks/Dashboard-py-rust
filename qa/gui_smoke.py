@@ -75,7 +75,7 @@ def main():
                     }""")
                     assert result["count"] == 9, result
                     assert result["sameRow"] and result["fits"], result
-                    assert result["height"] <= 44 and result["maxIcon"] <= 16, result
+                    assert result["height"] <= 50 and result["maxIcon"] == 24, result
 
                 assert_compact_toolbar()
                 page.screenshot(path=str(output / "02-main-idle.png"))
