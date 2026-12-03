@@ -6,11 +6,13 @@ from queue import Queue, Full
 from threading import Thread, Lock
 from time import monotonic
 import json
+import math
 import re
 import uuid
 import numpy as np
 from nptdms import TdmsWriter, ChannelObject
 from .logger_journal import RecordingJournal, UNITS
+from .log_recovery import recover_logs, write_manifest
 
 CHANNELS=("speed","torque","pressure","temperature","power","step","bench_status","pc_command")
 def safe_serial(serial):
@@ -31,6 +33,7 @@ class LoggingEngine:
         self.lock=Lock()
         self.health={"state":"idle","dropped":0,"written":0,"error":None,"regular":None,"critical":None}
         self.reg=None;self.crit=None;self.previous=False
+        self.health["recovery"]=recover_logs(self.root,CHANNELS,write_samples)
         self.thread=Thread(target=self.run,name="TDMS writer",daemon=True)
         self.thread.start()
     def metric(self,**kwargs):
@@ -49,6 +52,7 @@ class LoggingEngine:
         label=safe_serial(test["serial"])+("_"+str(test["repeat_no"]) if test["repeat_no"] else "") if test else "Critical"
         # Unique directory prevents accidental overwrite; basename preserves serial/repeat.
         folder=folder/ident;folder.mkdir()
+        write_manifest(folder/"recording-state.json",{"kind":kind,"test":test,"max_mb":cfg["max_mb"]})
         return {"id":ident,"folder":folder,"name":label,"cfg":cfg,"last":-1e20,"due":None,"rows":deque(),"segment":1,"test":test,"checkpoint":t,"path":folder/(label+".tdms"),"journal":None,"journaled":False}
     def flush_regular(self,ctx):
         rows=ctx["rows"]
@@ -93,7 +97,7 @@ class LoggingEngine:
         meta={"id":ctx["id"],"kind":kind,"serial":ctx["test"]["serial"] if ctx["test"] else None,
               "repeat":ctx["test"]["repeat_no"] if ctx["test"] else None,
               "files":[p.name for p in sorted(ctx["folder"].glob("*.tdms"))]}
-        (ctx["folder"]/"manifest.json").write_text(json.dumps(meta),encoding="utf8")
+        write_manifest(ctx["folder"]/"manifest.json",meta)
     def sample(self,item):
         t,wall,s,test=item
         on=s.get("sequence_on",False)
@@ -102,7 +106,9 @@ class LoggingEngine:
             if self.settings.value["critical"]["enabled"]:self.crit=self.new("critical",t,test)
         if on and test and self.reg is None and self.settings.value["regular"]["enabled"]:
             self.reg=self.new("regular",t,test)
-        if self.crit and test and self.crit["test"] is None:self.crit["test"]=test
+        if self.crit and test and self.crit["test"] is None:
+            self.crit["test"]=test
+            write_manifest(self.crit["folder"]/"recording-state.json",{"kind":"critical","test":test,"max_mb":self.crit["cfg"]["max_mb"]})
         if not on and self.previous:
             for ctx in (self.reg,self.crit):
                 if ctx:ctx["due"]=t+ctx["cfg"]["post_sec"]
@@ -115,7 +121,10 @@ class LoggingEngine:
                 self.finish(kind);continue
             if not s.get("connected") or t-ctx["last"]<ctx["cfg"]["interval_ms"]/1000:continue
             ctx["last"]=t
-            ctx["rows"].append((wall,*(float(s.get(k,0)) for k in CHANNELS)))
+            def numeric(k):
+                value=s.get(k)
+                return float(value) if type(value) in (int,float) and math.isfinite(value) else float("nan")
+            ctx["rows"].append((wall,*(numeric(k) for k in CHANNELS)))
             if kind=="regular" and (len(ctx["rows"])>=128 or t-ctx["checkpoint"]>=2):
                 self.flush_regular(ctx);ctx["checkpoint"]=t
             if kind=="critical" and t-ctx["checkpoint"]>=30:

@@ -1,6 +1,7 @@
 """Report and TDMS retrieval. Exports are bounded and file IDs are resolved by manifest."""
 from io import BytesIO
 import json
+import math
 from pathlib import Path
 import numpy as np
 from nptdms import TdmsFile
@@ -31,7 +32,7 @@ def tdms_view(root,ident,channels,start,count):
             size=len(group["timestamp"])
             if skip>=size:skip-=size;continue
             n=min(remaining,size-skip)
-            arrays=[group[k][skip:skip+n].tolist() for k in names]
+            arrays=[[None if isinstance(v,float) and not math.isfinite(v) else v for v in group[k][skip:skip+n].tolist()] for k in names]
             rows.extend(map(list,zip(*arrays)));remaining-=n;skip=0
             if not remaining:break
     return {"channels":names or [],"rows":rows}
