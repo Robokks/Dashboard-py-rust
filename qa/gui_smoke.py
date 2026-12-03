@@ -46,6 +46,21 @@ def main():
                 page.wait_for_function("document.getElementById('health')?.textContent.includes('online')")
                 assert page.locator("[role=tab]").count() == 3
                 assert page.locator(".sim").count() == 0
+
+                def assert_compact_toolbar():
+                    result = page.locator(".tool-strip").evaluate("""nav => {
+                        const buttons = [...nav.querySelectorAll('button:not([hidden])')];
+                        const rects = buttons.map(b => b.getBoundingClientRect());
+                        return {count: buttons.length, height: nav.getBoundingClientRect().height,
+                                sameRow: rects.every(r => Math.abs(r.top - rects[0].top) < 1),
+                                fits: nav.scrollWidth <= nav.clientWidth + 1,
+                                maxIcon: Math.max(...buttons.map(b => b.querySelector('svg').getBoundingClientRect().width))};
+                    }""")
+                    assert result["count"] == 9, result
+                    assert result["sameRow"] and result["fits"], result
+                    assert result["height"] <= 44 and result["maxIcon"] <= 16, result
+
+                assert_compact_toolbar()
                 page.screenshot(path=str(output / "02-main-idle.png"))
 
                 def open_tool(name):
@@ -118,6 +133,7 @@ def main():
                 report.close()
 
                 page.set_viewport_size({"width": 1280, "height": 720})
+                assert_compact_toolbar()
                 page.locator("#theme").click()
                 assert page.locator("body").evaluate("(el)=>el.classList.contains('light')")
                 page.screenshot(path=str(output / "light-1280.png"), full_page=True)
