@@ -1,15 +1,59 @@
-"""Native, offline startup screen used while application services initialize."""
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QLabel, QProgressBar, QVBoxLayout, QWidget
+"""Native offline startup screen; animation runs only while the splash is visible."""
+from PySide6.QtCore import (
+    Qt, QElapsedTimer, QTimer, QRectF, QPropertyAnimation, QEasingCurve
+)
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import (
+    QApplication, QGraphicsOpacityEffect, QLabel, QVBoxLayout, QWidget
+)
+
+
+class LoadingRail(QWidget):
+    """Time-based sweep; no fabricated completion percentage."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(5)
+        self.setAccessibleName("Application is loading")
+        self.clock = QElapsedTimer()
+        self.timer = QTimer(self)
+        self.timer.setInterval(16)
+        self.timer.timeout.connect(self.update)
+
+    def start(self):
+        self.clock.start()
+        self.timer.start()
+
+    def stop(self):
+        self.timer.stop()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        rail = QRectF(0, 0, self.width(), self.height())
+        painter.setBrush(QColor("#e5edf4"))
+        painter.drawRoundedRect(rail, 2.5, 2.5)
+        elapsed = self.clock.elapsed() if self.clock.isValid() else 0
+        phase = (elapsed % 1250) / 1250
+        width = self.width() * .26
+        x = (self.width() + width) * phase - width
+        painter.setClipRect(rail)
+        painter.setBrush(QColor("#176bab"))
+        painter.drawRoundedRect(QRectF(x, 0, width, self.height()), 2.5, 2.5)
+        painter.end()
 
 
 class StartupSplash(QWidget):
-    """A real top-level splash window; the progress bar is intentionally indeterminate."""
+    """A real top-level splash, with a brief brand reveal and animated loading rail."""
+
+    MIN_VISIBLE_MS = 850
 
     def __init__(self, rig_title):
         super().__init__(None, Qt.WindowType.SplashScreen | Qt.WindowType.FramelessWindowHint)
         self.setObjectName("startupSplash")
         self.setFixedSize(560, 320)
+        self.clock = QElapsedTimer()
         self.setStyleSheet("""
             QWidget#startupSplash { background: #ffffff; border: 1px solid #cbd6df; }
             QLabel { background: transparent; color: #173044; font-family: "Segoe UI"; }
@@ -17,8 +61,6 @@ class StartupSplash(QWidget):
             QLabel#subtitle { color: #536c80; font-size: 12px; }
             QLabel#rig { font-size: 28px; font-weight: 600; }
             QLabel#status { color: #536c80; font-size: 13px; }
-            QProgressBar { border: 0; background: #e5edf4; border-radius: 3px; }
-            QProgressBar::chunk { background: #176bab; border-radius: 3px; }
         """)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(38, 30, 38, 28)
@@ -31,27 +73,47 @@ class StartupSplash(QWidget):
             layout.addWidget(item)
             return item
 
-        label("DYNASPEDE", "brand")
+        brand = label("DYNASPEDE", "brand")
         label("Integrated Systems Pvt. Ltd.", "subtitle")
         layout.addStretch(1)
-        label(rig_title, "rig")
+        title = label(rig_title, "rig")
         label("Industrial test facility dashboard", "subtitle")
         layout.addStretch(1)
         self.status = label("Starting application…", "status")
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 0)
-        self.progress.setTextVisible(False)
-        self.progress.setFixedHeight(6)
+        self.progress = LoadingRail(self)
         layout.addWidget(self.progress)
         label("SIMULATION", "subtitle")
+        self.reveals = []
+        for target in (brand, title):
+            effect = QGraphicsOpacityEffect(target)
+            target.setGraphicsEffect(effect)
+            animation = QPropertyAnimation(effect, b"opacity", self)
+            animation.setDuration(420)
+            animation.setStartValue(.25)
+            animation.setEndValue(1.0)
+            animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+            self.reveals.append(animation)
 
     def begin(self):
         screen = QApplication.primaryScreen()
         if screen:
             self.move(screen.availableGeometry().center() - self.rect().center())
+        self.clock.start()
+        self.progress.start()
+        for animation in self.reveals:
+            animation.start()
         self.show()
         QApplication.processEvents()
 
     def stage(self, message):
         self.status.setText(message)
         QApplication.processEvents()
+
+    def minimum_elapsed(self):
+        return self.clock.isValid() and self.clock.elapsed() >= self.MIN_VISIBLE_MS
+
+    def closeEvent(self, event):
+        self.progress.stop()
+        for animation in self.reveals:
+            animation.stop()
+        super().closeEvent(event)

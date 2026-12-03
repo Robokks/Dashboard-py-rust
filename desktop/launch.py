@@ -135,6 +135,11 @@ def main():
             time.sleep(.025)
         if not load_result or not load_result[-1]:
             raise RuntimeError("Login page unavailable")
+        # Keep the startup reveal visible briefly, but never fake service readiness.
+        splash.stage("Ready — opening operator station…")
+        while not splash.minimum_elapsed():
+            qt.processEvents()
+            time.sleep(.016)
         view.show()
         splash.close()
         qt.exec()

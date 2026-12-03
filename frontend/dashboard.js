@@ -4,8 +4,8 @@ const profile=await api('/api/profile');
 const tags=new Map(profile.tags.map(t=>[t.id,[t.id,t.label,t.unit]]));
 $('clientName').textContent=profile.client;$('companyName').textContent=profile.company;$('rigTitle').textContent=profile.title;
 const sealPress=profile.mimic_type==='seal_press';
-$('legacyMimic').hidden=sealPress;
-$('pressMimic').hidden=!sealPress;
+$('legacyMimic').toggleAttribute('hidden',sealPress);
+$('pressMimic').toggleAttribute('hidden',!sealPress);
 profile.mimic.forEach((v,i)=>{
     $(sealPress?'pressLabel'+i:'mimic'+i).textContent=v;
 });

@@ -74,7 +74,14 @@ def main():
             splash = StartupSplash(load_profile(Path.cwd())["title"])
             splash.begin()
             splash.stage("Initializing simulator and local services…")
+            # Capture real native animation frames and verify the rail changes.
+            QTest.qWait(150)
+            first = splash.progress.grab().toImage()
+            QTest.qWait(240)
+            second = splash.progress.grab().toImage()
+            assert first != second, "Startup loading rail did not animate"
             screenshot(splash, output / "native-splash.png")
+            assert splash.progress.timer.isActive()
             view = DesktopWindow(port)
             view.resize(1280, 720)
             view.show()
@@ -82,6 +89,7 @@ def main():
             wait_until(lambda: evaluate(view, "Boolean(document.getElementById('loginForm'))"), "Login page missing")
             wait_until(lambda: evaluate(view, "document.body.classList.contains(\'light\') && Boolean(document.getElementById(\'showPassword\'))"), "Clean light login did not load")
             splash.close()
+            assert not splash.progress.timer.isActive()
             screenshot(view, output / "native-login.png")
             evaluate(view, "document.getElementById('loginPassword').value='native-test-password';document.getElementById('loginSubmit').click();true")
             wait_until(lambda: evaluate(view, "Boolean(document.getElementById('health')?.textContent.includes('online'))"), "Native main window not connected")
