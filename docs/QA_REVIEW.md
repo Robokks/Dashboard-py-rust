@@ -17,3 +17,6 @@ Exact Git blob matches: desktop/auth.py 126c550b708ca1418c32f89d74a1775909f015fe
 
 ## Windows CI diagnostic and correction
 Run 46948211100: Rust 4 tests passed; Python 30 tests passed (1 warning); GUI smoke failed at initial live connection. Uvicorn logs explicitly report missing WebSocket protocol library and GET /ws 404. Added wsproto runtime dependency and explicit PyInstaller WebSocket backend collection; security scans now run even when a GUI test fails, without bypassing release gates. Fix requires a fresh successful GUI and packaging run; no claim of pass yet.
+
+## CI run 47012931791
+Rust 4 passed; Python 30 passed; Playwright GUI smoke passed; pip-audit reported no known vulnerabilities. Bandit medium findings B608 at shared recorder.py lines 171 and 208: concatenation of constant SQL fragments, with session ID parameter-bound. Refactored both branches to explicit static SQL statements; no suppression or reduced security gate. New CI required to verify. Packaging was blocked by the security step. QA-evidence artifact includes GUI screenshots and test reports.

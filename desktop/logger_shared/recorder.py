@@ -168,8 +168,10 @@ def read_session(file: str | Path, session_id: str | None = None) -> dict[str, A
     uri=Path(file).resolve().as_uri()+'?mode=ro'
     with sqlite3.connect(uri,uri=True) as db:
         db.row_factory=sqlite3.Row
-        row=db.execute('SELECT * FROM sessions '+('WHERE id=?' if session_id else 'ORDER BY start_time DESC LIMIT 1'),
-                       (session_id,) if session_id else ()).fetchone()
+        if session_id:
+            row=db.execute('SELECT * FROM sessions WHERE id=?',(session_id,)).fetchone()
+        else:
+            row=db.execute('SELECT * FROM sessions ORDER BY start_time DESC LIMIT 1').fetchone()
         if row is None:raise ValueError('Recording session not found')
         sid=row['id']
         samples=[{'channel_id':r['channel_id'],'sequence':r['sequence'],'timestamp':r['timestamp'],
@@ -205,8 +207,10 @@ def export_csv(file: str | Path, output: str | Path, session_id: str | None = No
     output.parent.mkdir(parents=True,exist_ok=True)
     with sqlite3.connect(uri,uri=True) as db:
         db.row_factory=sqlite3.Row
-        row=db.execute('SELECT * FROM sessions '+('WHERE id=?' if session_id else 'ORDER BY start_time DESC LIMIT 1'),
-                       (session_id,) if session_id else ()).fetchone()
+        if session_id:
+            row=db.execute('SELECT * FROM sessions WHERE id=?',(session_id,)).fetchone()
+        else:
+            row=db.execute('SELECT * FROM sessions ORDER BY start_time DESC LIMIT 1').fetchone()
         if row is None:
             raise ValueError('Recording session not found')
         sid=row['id']
