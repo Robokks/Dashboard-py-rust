@@ -23,6 +23,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .barcode import BarcodeReader
 from .resources import ResourceMonitor
 from .tag_workbook import import_tags, export_tags
+from .plc_blocks import PlcReadPlan
 from datetime import datetime
 from time import monotonic
 ROOT=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parents[1]))
@@ -32,6 +33,7 @@ class Runtime:
         self.dbpool=ThreadPoolExecutor(max_workers=1);self.session=uuid.uuid4().hex
         self.telegram={};self.test=None;self.barcode=None;self.faults=set();self.error=None
         self.profile=load_profile(ROOT)
+        self.plc_plan=PlcReadPlan(self.profile['plc_read_blocks']) if 'plc_read_blocks' in self.profile else None
         self.backend=os.getenv("DASHBOARD_DB_BACKEND","sqlite").lower()
     async def db(self,fn,*args):
         with self.probes.measure("Database","DB."+fn.__name__.upper(),self.key()):
@@ -59,7 +61,10 @@ class Runtime:
     async def exchange(self,action):
         """Capture telemetry at a named probe point; store only complete responses."""
         with self.probes.measure("PLC","PLC."+action["action"].upper(),self.key()):
-            self.telegram=await self.transport.exchange(action)
+            snapshot=await self.transport.exchange(action)
+            if self.plc_plan:
+                snapshot.update(self.plc_plan.decode(snapshot['telegram_words'],snapshot['fault_words']))
+            self.telegram=snapshot
         return self.telegram
     async def recover_simulator(self):
         """A process restart invalidates old request IDs. Never replay obsolete writes."""

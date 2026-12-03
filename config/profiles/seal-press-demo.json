@@ -230,5 +230,47 @@
       "extended": 100,
       "unit": "sim"
     }
+  },
+  "plc_read_blocks": {
+    "telegram": {
+      "start": "D1600",
+      "count": 200,
+      "word_order": "low_first",
+      "fields": [
+        {
+          "name": "lh_servo_position",
+          "address": "D1600",
+          "type": "real32"
+        },
+        {
+          "name": "lh_servo_velocity",
+          "address": "D1604",
+          "type": "real32"
+        },
+        {
+          "name": "rh_servo_position",
+          "address": "D1608",
+          "type": "real32"
+        },
+        {
+          "name": "rh_servo_velocity",
+          "address": "D1612",
+          "type": "real32"
+        }
+      ]
+    },
+    "fault": {
+      "start": "D1500",
+      "count": 50,
+      "word_order": "low_first",
+      "fields": [
+        {
+          "name": "faults",
+          "address": "D1500",
+          "type": "int16",
+          "count": 50
+        }
+      ]
+    }
   }
 }

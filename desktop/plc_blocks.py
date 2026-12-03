@@ -1,0 +1,115 @@
+"""Compile configurable PLC block maps once, then decode raw word arrays.
+
+The acquisition adapter owns block reads; no tag may issue a network read.
+Word order is explicit, not inferred from a PLC vendor.
+"""
+from dataclasses import dataclass
+import math
+import re
+import struct
+
+WIDTHS = {"uint16": 1, "int16": 1, "uint32": 2, "int32": 2, "real32": 2}
+
+def address(value):
+    if not isinstance(value, str) or not re.fullmatch(r"D[0-9]{1,7}", value):
+        raise ValueError("Invalid D register address")
+    return int(value[1:])
+
+def checked_words(words, count):
+    if not isinstance(words, (list, tuple)) or len(words) != count:
+        raise ValueError("PLC block length mismatch")
+    if any(type(v) is not int or not 0 <= v <= 65535 for v in words):
+        raise ValueError("Invalid raw PLC word")
+    return tuple(words)
+
+def signed16(word):
+    return word - 65536 if word >= 32768 else word
+
+@dataclass(frozen=True)
+class Field:
+    name: str
+    offset: int
+    kind: str
+    count: int
+    word_order: str
+
+@dataclass(frozen=True)
+class BlockPlan:
+    start: str
+    count: int
+    fields: tuple
+
+    @classmethod
+    def compile(cls, config):
+        base = address(config["start"])
+        count = config["count"]
+        if type(count) is not int or not 1 <= count <= 960:
+            raise ValueError("Invalid block word count")
+        used = set()
+        names = set()
+        fields = []
+        for item in config["fields"]:
+            name, kind = item["name"], item["type"]
+            if not isinstance(name, str) or not name or name in names or kind not in WIDTHS:
+                raise ValueError("Invalid or duplicate PLC field")
+            n = item.get("count", 1)
+            order = item.get("word_order", config.get("word_order"))
+            if type(n) is not int or n < 1 or order not in ("low_first", "high_first"):
+                raise ValueError("Invalid field count or word order")
+            offset = address(item["address"]) - base
+            end = offset + WIDTHS[kind] * n
+            if offset < 0 or end > count or used.intersection(range(offset, end)):
+                raise ValueError("PLC field outside block or overlaps another field")
+            used.update(range(offset, end))
+            names.add(name)
+            fields.append(Field(name, offset, kind, n, order))
+        return cls(config["start"], count, tuple(fields))
+
+    def decode(self, raw):
+        words = checked_words(raw, self.count)
+        result = {}
+        for field in self.fields:
+            values = []
+            width = WIDTHS[field.kind]
+            for i in range(field.count):
+                pos = field.offset + i * width
+                lo = words[pos]
+                if width == 1:
+                    value = signed16(lo) if field.kind == "int16" else lo
+                else:
+                    hi = words[pos + 1]
+                    if field.word_order == "high_first":
+                        lo, hi = hi, lo
+                    bits = lo | (hi << 16)
+                    if field.kind == "real32":
+                        value = struct.unpack("<f", struct.pack("<I", bits))[0]
+                        if not math.isfinite(value):
+                            value = None  # invalid measurement, never substitute zero
+                    elif field.kind == "int32":
+                        value = bits - (1 << 32) if bits >= (1 << 31) else bits
+                    else:
+                        value = bits
+                values.append(value)
+            result[field.name] = values[0] if field.count == 1 else values
+        return result
+
+class PlcReadPlan:
+    """Two contiguous reads per poll; decode locally, publish only complete pairs."""
+    def __init__(self, config):
+        self.telegram = BlockPlan.compile(config["telegram"])
+        self.fault = BlockPlan.compile(config["fault"])
+        if len(self.fault.fields) != 1 or self.fault.fields[0] != Field("faults", 0, "int16", self.fault.count, self.fault.fields[0].word_order):
+            raise ValueError("Fault block must be a complete signed array")
+
+    def decode(self, telegram_words, fault_words):
+        result = self.telegram.decode(telegram_words)
+        result["faults"] = self.fault.decode(fault_words)["faults"]
+        if self.fault.count == 1:
+            result["faults"] = [result["faults"]]
+        return result
+
+    async def read(self, read_words):
+        """read_words(start, count) is a serialized async adapter batch-read."""
+        telegram = await read_words(self.telegram.start, self.telegram.count)
+        faults = await read_words(self.fault.start, self.fault.count)
+        return self.decode(telegram, faults)

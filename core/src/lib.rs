@@ -8,10 +8,11 @@ pub struct Telegram {
  pub connected:bool,pub elapsed_ms:u64,pub speed:f64,pub torque:f64,pub pressure:f64,
  pub temperature:f64,pub power:f64,pub rig_runtime_ms:u64,pub cycle_time_ms:u64,
  // Independent simulated servo feedback, not drive commands.
- pub lh_servo_position:f64,pub rh_servo_position:f64,pub lh_servo_velocity:f64,pub rh_servo_velocity:f64
+ pub lh_servo_position:f64,pub rh_servo_position:f64,pub lh_servo_velocity:f64,pub rh_servo_velocity:f64,
+ pub telegram_words:Vec<u16>,pub fault_words:Vec<u16>
 }
 impl Default for Telegram {
- fn default()->Self {Self{revision:0,sequence_on:false,bench_status:0,machine_mode:0,heartbeat:0,step:0,interlock_id:0,popup_id:0,pc_command:0,request_id:0,pc_ack:0,faults:vec![-1;16],connected:true,elapsed_ms:0,speed:0.,torque:0.,pressure:0.,temperature:30.,power:0.,rig_runtime_ms:0,cycle_time_ms:0,lh_servo_position:0.,rh_servo_position:0.,lh_servo_velocity:0.,rh_servo_velocity:0.}}
+ fn default()->Self {Self{revision:0,sequence_on:false,bench_status:0,machine_mode:0,heartbeat:0,step:0,interlock_id:0,popup_id:0,pc_command:0,request_id:0,pc_ack:0,faults:vec![-1;50],connected:true,elapsed_ms:0,speed:0.,torque:0.,pressure:0.,temperature:30.,power:0.,rig_runtime_ms:0,cycle_time_ms:0,lh_servo_position:0.,rh_servo_position:0.,lh_servo_velocity:0.,rh_servo_velocity:0.,telegram_words:vec![0;200],fault_words:vec![65535;50]}}
 }
 #[derive(Debug,Deserialize)]
 #[serde(tag="action",rename_all="snake_case")]
@@ -28,7 +29,7 @@ impl PlcAdapter for Simulator {
    Action::Poll{dt_ms}=>{if dt_ms>10000{return Err("invalid poll interval");}if s.connected{s.heartbeat=s.heartbeat.wrapping_add(1);}if s.sequence_on{s.elapsed_ms+=dt_ms;s.rig_runtime_ms+=dt_ms;}},
    Action::Start=>{if !s.connected||s.sequence_on||s.faults.iter().any(|x|*x != -1){return Err("start unavailable");}s.sequence_on=true;s.elapsed_ms=0;s.step=2;s.pc_ack=0;},
    Action::Stop=>{s.sequence_on=false;s.pc_command=0;s.step=0;s.popup_id=0;s.interlock_id=0;},
-   Action::Fault{index,id}=>{if id<0{return Err("invalid fault ID");}*s.faults.get_mut(index).ok_or("invalid index")?=id;s.popup_id=0;s.pc_command=0;},
+   Action::Fault{index,id}=>{if id == -1 || id < i16::MIN as i32 || id > i16::MAX as i32{return Err("invalid fault ID");}*s.faults.get_mut(index).ok_or("invalid index")?=id;s.popup_id=0;s.pc_command=0;},
    Action::ClearFault{index}=>{*s.faults.get_mut(index).ok_or("invalid index")?=-1;},
    Action::Connect{enabled}=>s.connected=enabled,
    Action::Request{command}=>{if !s.connected||!s.sequence_on||s.pc_command!=0||s.faults.iter().any(|x|*x != -1)||![1,2,6].contains(&command){return Err("request unavailable");}s.request_id+=1;s.pc_command=command;s.pc_ack=0;},
@@ -60,6 +61,12 @@ impl PlcAdapter for Simulator {
   s.temperature=if running{62.+(t*0.1).sin()}else{30.};
   s.power=s.speed*s.torque*std::f64::consts::TAU/60000.;
   s.cycle_time_ms=s.elapsed_ms%165000;s.revision+=1;
+  // Emulated D-memory, independent of dashboard's configurable decoder.
+  for (offset,value) in [(0,s.lh_servo_position),(4,s.lh_servo_velocity),(8,s.rh_servo_position),(12,s.rh_servo_velocity)] {
+   let bits=(value as f32).to_bits();
+   s.telegram_words[offset]=bits as u16;s.telegram_words[offset+1]=(bits>>16) as u16;
+  }
+  for (word,id) in s.fault_words.iter_mut().zip(s.faults.iter()){*word=*id as i16 as u16;}
   Ok(s.clone())
  }
 }
@@ -78,6 +85,12 @@ mod tests{
   let b=s.execute(Action::Poll{dt_ms:50}).unwrap();assert_eq!(b.lh_servo_position,a.lh_servo_position);assert_eq!(b.rh_servo_velocity,0.);
   s.execute(Action::ClearFault{index:0}).unwrap();s.execute(Action::Connect{enabled:false}).unwrap();
   let c=s.execute(Action::Poll{dt_ms:50}).unwrap();assert_eq!(c.rh_servo_position,a.rh_servo_position);
+ }
+ #[test]fn block_arrays_cover_last_fault_and_position(){
+  let mut s=Simulator::default();let r=s.execute(Action::Fault{index:49,id:205}).unwrap();
+  assert_eq!(r.telegram_words.len(),200);assert_eq!(r.fault_words.len(),50);
+  assert_eq!(r.fault_words[0],65535);assert_eq!(r.fault_words[49],205);
+  assert!(s.execute(Action::Fault{index:50,id:205}).is_err());
  }
  #[test]fn disconnect(){let mut s=Simulator::default();s.execute(Action::Connect{enabled:false}).unwrap();assert!(s.execute(Action::Start).is_err());assert!(!s.execute(Action::Poll{dt_ms:50}).unwrap().connected);}
 }
