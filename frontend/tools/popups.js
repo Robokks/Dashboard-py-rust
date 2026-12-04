@@ -1,4 +1,4 @@
-import {$, api, applyTheme, node, download} from '../common.js';
+import {$, api, applyTheme, node} from '../common.js';
 
 applyTheme();
 window.addEventListener('storage', applyTheme);
@@ -82,10 +82,6 @@ function contentRows(popup) {
         }
         return [item.type, item.type === 'text' ? item.text : item.path, properties.join(' · ')];
     });
-    if (!content.length) {
-        if (popup.message) rows.push(['text', popup.message, popup.blink ? 'Blink' : '']);
-        if (popup.media) rows.push(['media', popup.media, '']);
-    }
     return rows;
 }
 
@@ -211,7 +207,18 @@ $('confirmImport').onclick = async () => {
 $('openImport').onclick=()=>$('importDialog').showModal();
 $('closeImport').onclick=$('cancelImportFile').onclick=()=>{if(!busy)$('importDialog').close()};
 $('importDialog').addEventListener('cancel',e=>{if(busy)e.preventDefault()});
-$('exportPopups').onclick=()=>download('/api/popup-config/export');
+$('exportPopups').onclick=async()=>{
+    if(busy||dirty()||!saved.length)return;
+    busy=true;setControls();
+    try{
+        const response=await fetch('/api/popup-config/export');
+        if(!response.ok){const result=await response.json().catch(()=>null);throw Error(result?.detail||'Export failed')}
+        const url=URL.createObjectURL(await response.blob()),link=node('a');
+        link.href=url;link.download='Popup_Master.csv';document.body.append(link);link.click();link.remove();
+        setTimeout(()=>URL.revokeObjectURL(url),60000);
+        setStatus('Saved popup master ready for export.');
+    }catch(e){setStatus(e.message,'error')}finally{busy=false;setControls()}
+};
 function field(key,label,value,opts={}){
     const wrap=node('label');wrap.className='popup-field';
     const el=opts.choices?node('select'):opts.multiline?node('textarea'):node('input');
