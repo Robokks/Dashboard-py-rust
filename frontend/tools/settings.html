@@ -1,59 +1,8 @@
 <!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Test configuration | Dashboard</title>
-  <link rel="stylesheet" href="/assets/style.css">
-</head>
-<body class="tool-window settings-window">
-  <header class="tool-header">
-    <div>
-      <h1>Test configuration</h1>
-      <p>Changes can be saved when the test and logging are idle.</p>
-    </div>
-    <button type="button" id="closeTool">Close window</button>
-  </header>
-  <nav class="settings-nav" role="tablist" aria-label="Configuration sections">
-    <button type="button" id="loggingTab" role="tab" aria-selected="true" aria-controls="loggingPanel">Logging</button>
-    <button type="button" id="barcodeTab" role="tab" aria-selected="false" aria-controls="barcodePanel" tabindex="-1">Barcode</button>
-    <button type="button" id="recipesTab" role="tab" aria-selected="false" aria-controls="recipesPanel" tabindex="-1">Recipes</button>
-  </nav>
-  <form id="settings" novalidate>
-    <main class="settings-content">
-      <fieldset id="settingsFields" aria-label="Test settings" disabled>
-        <section id="loggingPanel" role="tabpanel" aria-labelledby="loggingTab">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Test configuration | Dashboard</title><link rel="stylesheet" href="/assets/style.css"></head>
+<body class="tool-window settings-window" data-settings-section="logging">
+<header class="tool-header"><div><h1>Test configuration</h1><p>Changes can be saved when the test and logging are idle.</p></div><button type="button" id="closeTool">Close window</button></header>
+<form id="settings" novalidate><main class="settings-content"><fieldset id="settingsFields" aria-label="Test configuration" disabled><section id="loggingPanel">
           <div class="settings-grid" id="configFields"></div>
-        </section>
-        <section id="barcodePanel" role="tabpanel" aria-labelledby="barcodeTab" hidden>
-          <div class="settings-grid" id="barcodeFields"></div>
-          <section class="card settings-card mapping-card">
-            <div class="panel-heading">
-              <h2>Barcode mapping</h2>
-              <button type="button" id="addMapping">Add mapping</button>
-            </div>
-            <p class="muted" id="emptyMappings">No barcode mappings configured.</p>
-            <div id="mappingFields"></div>
-            <datalist id="recipeChoices"></datalist>
-          </section>
-        </section>
-        <section id="recipesPanel" role="tabpanel" aria-labelledby="recipesTab" hidden>
-          <div class="card settings-card">
-            <h2><label for="settingsJson">Download recipes</label></h2>
-            <p class="muted" id="settingsJsonHelp">Edit the recipe definitions as JSON.</p>
-            <textarea id="settingsJson" rows="14" spellcheck="false" aria-describedby="settingsJsonHelp"></textarea>
-          </div>
-        </section>
-      </fieldset>
-    </main>
-    <footer class="settings-footer">
-      <p id="error" role="status">Loading configuration…</p>
-      <div class="settings-actions">
-        <button type="button" id="backup" hidden>Backup database</button>
-        <button type="submit" class="primary" id="saveSettings" disabled>Save configuration</button>
-      </div>
-    </footer>
-  </form>
-  <script type="module" src="/assets/tools/settings.js"></script>
-</body>
-</html>
+        </section></fieldset></main>
+<footer class="settings-footer"><p id="error" role="status">Loading configuration…</p><div class="settings-actions"><button type="submit" class="primary" id="saveSettings" disabled>Save configuration</button></div></footer></form><script type="module" src="/assets/tools/settings.js"></script></body></html>

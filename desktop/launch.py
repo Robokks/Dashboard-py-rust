@@ -19,7 +19,9 @@ from desktop.splash import StartupSplash
 
 TOOL_WINDOW_SIZES = {
     "/tools/download": (720, 440),
-    "/tools/settings": (960, 600),
+    "/tools/settings": (960, 480),
+    "/tools/barcode": (960, 640),
+    "/tools/profiles": (960, 640),
     "/tools/popups": (960, 640),
 }
 

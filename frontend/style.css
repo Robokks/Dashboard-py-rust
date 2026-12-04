@@ -977,3 +977,11 @@ dialog#fault.fault-viewer[open],.fault-tool-window .fault-viewer{display:flex;fl
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* Extra independent engineering tools: compact, accessible toolbar with no overlap. */
+@media (min-width:1801px) and (max-width:2100px) {
+ .operator-toolbar .tool-button {padding-inline:4px;gap:4px;font-size:11px}
+}
+.settings-window[data-settings-section="logging"] .settings-content {max-width:none}
+.settings-window[data-settings-section="logging"] #configFields {align-items:stretch}
+.settings-window[data-settings-section="recipes"] #settingsJson {min-height:220px}

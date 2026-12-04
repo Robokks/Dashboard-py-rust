@@ -4,28 +4,7 @@ applyTheme();
 window.addEventListener('storage', applyTheme);
 $('closeTool').onclick = () => window.close();
 
-const tabs = [...document.querySelectorAll('.settings-nav [role=tab]')];
-function showPanel(tab) {
-    for (const button of tabs) {
-        const active = button === tab;
-        button.setAttribute('aria-selected', String(active));
-        button.tabIndex = active ? 0 : -1;
-        $(button.getAttribute('aria-controls')).hidden = !active;
-    }
-    document.querySelector('.settings-content').scrollTop = 0;
-}
-for (const [index, tab] of tabs.entries()) {
-    tab.onclick = () => showPanel(tab);
-    tab.onkeydown = event => {
-        const destinations = {ArrowLeft: (index + tabs.length - 1) % tabs.length,
-            ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1};
-        if (!Object.hasOwn(destinations, event.key)) return;
-        event.preventDefault();
-        const next = tabs[destinations[event.key]];
-        showPanel(next);
-        next.focus();
-    };
-}
+const section = document.body.dataset.settingsSection;
 
 const loggingFields = [
     ['enabled', 'Enable logging', {type: 'checkbox'}],
@@ -112,22 +91,26 @@ function addMapping(match = '', profile = '') {
     updateMappingMessage();
     return matchInput;
 }
-$('addMapping').onclick = () => addMapping().focus();
+if (section === 'barcode') $('addMapping').onclick = () => addMapping().focus();
 
 function renderSettings(value) {
     config = value;
     inputs = [];
-    $('configFields').replaceChildren();
-    $('barcodeFields').replaceChildren();
-    $('mappingFields').replaceChildren();
-    addGroup($('configFields'), 'Regular logging', 'regular', loggingFields, 'Scheduled recording during the test.');
-    addGroup($('configFields'), 'Critical logging', 'critical', loggingFields, 'Buffered recording around critical events.');
-    addGroup($('barcodeFields'), 'Scanner connection', 'barcode', scannerFields);
-    addGroup($('barcodeFields'), 'Barcode capture', 'barcode', scanFields, 'Serial-only mode can use a portion of the scan for recipe matching. Set length to 0 to match the full serial number.');
-    for (const [match, recipe] of Object.entries(config.barcode.mapping)) addMapping(match, recipe);
-    updateMappingMessage();
-    $('recipeChoices').replaceChildren(...Object.keys(config.recipes).map(name => new Option(name)));
-    $('settingsJson').value = JSON.stringify(config.recipes, null, 2);
+    if (section === 'logging') {
+        $('configFields').replaceChildren();
+        addGroup($('configFields'), 'Regular logging', 'regular', loggingFields, 'Scheduled recording during the test.');
+        addGroup($('configFields'), 'Critical logging', 'critical', loggingFields, 'Buffered recording around critical events.');
+    } else if (section === 'barcode') {
+        $('barcodeFields').replaceChildren();
+        $('mappingFields').replaceChildren();
+        addGroup($('barcodeFields'), 'Scanner connection', 'barcode', scannerFields);
+        addGroup($('barcodeFields'), 'Barcode capture', 'barcode', scanFields, 'Serial-only mode can use a portion of the scan for recipe matching. Set length to 0 to match the full serial number.');
+        for (const [match, recipe] of Object.entries(config.barcode.mapping)) addMapping(match, recipe);
+        updateMappingMessage();
+        $('recipeChoices').replaceChildren(...Object.keys(config.recipes).map(name => new Option(name)));
+    } else {
+        $('settingsJson').value = JSON.stringify(config.recipes, null, 2);
+    }
 }
 
 function setStatus(message, state = '') {
@@ -140,7 +123,6 @@ function setBusy(value) {
     busy = value;
     $('settingsFields').disabled = busy || !config;
     $('saveSettings').disabled = busy || !config;
-    $('backup').disabled = busy;
 }
 
 $('settings').onsubmit = async event => {
@@ -148,63 +130,45 @@ $('settings').onsubmit = async event => {
     if (!config || busy) return;
     const invalid = inputs.find(({input}) => !input.validity.valid);
     if (invalid) {
-        showPanel(invalid.group === 'barcode' ? $('barcodeTab') : $('loggingTab'));
         invalid.input.focus();
         invalid.input.reportValidity();
         return;
     }
-    let recipes;
+    let next;
     try {
-        recipes = JSON.parse($('settingsJson').value);
-        if (!recipes || typeof recipes !== 'object' || Array.isArray(recipes) || !Object.keys(recipes).length) {
-            throw Error('Enter an object containing at least one named recipe.');
+        if (section === 'recipes') {
+            const recipes = JSON.parse($('settingsJson').value);
+            if (!recipes || typeof recipes !== 'object' || Array.isArray(recipes) || !Object.keys(recipes).length)
+                throw Error('Enter at least one named recipe.');
+            next = {recipes};
+        } else {
+            next = section === 'logging' ? structuredClone({regular:config.regular,critical:config.critical}) : {barcode:structuredClone(config.barcode)};
+            for (const {group,key,input,valueType} of inputs)
+                next[group][key] = valueType === 'boolean' ? input.checked : valueType === 'number' ? Number(input.value) : input.value;
+            if (section === 'barcode') {
+                const mappings = [...$('mappingFields').children].map(row => [...row.querySelectorAll('input')].map(input => input.value.trim()));
+                if (mappings.some(([match,recipe]) => !match || !recipe)) throw Error('Enter both barcode match and recipe.');
+                if (new Set(mappings.map(([match])=>match)).size !== mappings.length) throw Error('Duplicate barcode match.');
+                next.barcode.mapping = Object.fromEntries(mappings);
+            }
         }
-    } catch (error) {
-        showPanel($('recipesTab'));
-        $('settingsJson').focus();
-        setStatus('Invalid recipe JSON. ' + error.message, 'error');
+    } catch(error) {
+        setStatus(error.message, 'error');
         return;
     }
-    const next = structuredClone({regular: config.regular, critical: config.critical, barcode: config.barcode, recipes});
-    for (const {group, key, input, valueType} of inputs) {
-        next[group][key] = valueType === 'boolean' ? input.checked : valueType === 'number' ? Number(input.value) : input.value;
-    }
-    next.barcode.mapping = Object.fromEntries([...$('mappingFields').children].map(row =>
-        [...row.querySelectorAll('input')].map(input => input.value)
-    ));
     setBusy(true);
     setStatus('Saving configuration…');
     try {
-        renderSettings(await api('/api/settings', 'PUT', next));
+        renderSettings(await api('/api/settings/'+section,'PUT',next));
         setStatus('Configuration saved.', 'ok');
-    } catch (error) {
-        setStatus(error.message, 'error');
-    } finally {
-        setBusy(false);
-    }
-};
-
-$('backup').onclick = async () => {
-    if (busy) return;
-    setBusy(true);
-    setStatus('Creating backup…');
-    try {
-        const result = await api('/api/backup', 'POST', {});
-        setStatus('Backup created: ' + result.file, 'ok');
-    } catch (error) {
-        setStatus(error.message, 'error');
-    } finally {
-        setBusy(false);
-    }
+    } catch(error) {
+        setStatus(error.message,'error');
+    } finally { setBusy(false); }
 };
 
 try {
-    const [user, value] = await Promise.all([api('/api/me'), api('/api/settings')]);
-    renderSettings(value);
-    $('backup').hidden = !user.permissions.includes('backup');
+    renderSettings(await api('/api/settings'));
     setStatus('');
-} catch (error) {
-    setStatus(error.message, 'error');
-} finally {
-    setBusy(false);
-}
+} catch(error) {
+    setStatus(error.message,'error');
+} finally { setBusy(false); }

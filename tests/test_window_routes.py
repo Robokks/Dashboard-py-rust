@@ -21,12 +21,23 @@ def test_window_permissions_and_navigation(tmp_path, monkeypatch):
         assert selector and re.findall(r'<option value="([^"]+)"', selector[1]) == ['main', 'trend', 'digital']
         assert 'id="loginForm"' not in body
         assert 'id="reports"' not in body
-        for tool in ("download","settings","popups","tags","diag","reports","logs","users","sim","fault"):
+        for tool in ("download","settings","barcode","profiles","popups","tags","diag","reports","logs","users","sim","fault"):
             assert client.get("/tools/"+tool).status_code==200
         assert client.get("/tools/unknown").status_code==404
+        before=client.get("/api/settings").json()
+        changed={**before["barcode"],"baud":19200}
+        assert client.put("/api/settings/barcode",json={"barcode":changed}).status_code==200
+        logs={k:before[k] for k in ("regular","critical")}
+        logs["regular"]["interval_ms"]=125
+        assert client.put("/api/settings/logging",json=logs).status_code==200
+        saved=client.get("/api/settings").json()
+        assert saved["barcode"]["baud"]==19200 and saved["regular"]["interval_ms"]==125
+        assert saved["recipes"]==before["recipes"]
+        assert client.put("/api/settings/logging",json={"barcode":changed}).status_code==400
         assert client.post("/api/users",json={"name":"viewer","password":"viewer-password-123","role":"Operator","permissions":["view"]}).status_code==200
         client.post("/api/logout")
         assert client.post("/api/login",json={"name":"viewer","password":"viewer-password-123"}).status_code==200
-        for tool in ("download","settings","popups","tags","reports","logs","users","sim"):
+        for tool in ("download","settings","barcode","profiles","popups","tags","reports","logs","users","sim"):
             assert client.get("/tools/"+tool).status_code==403
         assert client.get("/tools/diag").status_code==200
+        assert client.put("/api/settings/barcode",json={"barcode":changed}).status_code==403

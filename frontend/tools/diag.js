@@ -1,4 +1,4 @@
-import {$,node,applyTheme,subscribe} from '../common.js';
+import {$,node,api,applyTheme,subscribe} from '../common.js';
 applyTheme();$('closeTool').onclick=()=>window.close();
 let latest=null,paused=false,online=false,view='overview',last=0,rendered=0;
 const history=[];
@@ -27,3 +27,6 @@ $('filter').oninput=render;
 $('pauseDiag').onclick=()=>{paused=!paused;$('pauseDiag').textContent=paused?'Resume display':'Pause display';$('pauseDiag').setAttribute('aria-pressed',String(paused));if(!paused){history.length=0;last=0}connection()};
 window.addEventListener('storage',()=>{applyTheme();chart()});window.addEventListener('resize',chart);
 subscribe(d=>{if(!online){online=true;connection()}if(paused)return;latest=d;const now=performance.now();if(now-last>=1000||!history.length){history.push([d.poll_interval_ms,d.probes?.metrics?.PLC?.last_ms,d.poll_target_ms]);if(history.length>60)history.shift();last=now}if(now-rendered>=500||!rendered){render();rendered=now}},()=>{online=false;connection();history.length=0;last=0});
+
+try { $('backup').hidden=!(await api('/api/me')).permissions.includes('backup'); } catch(e) { $('error').textContent=e.message; }
+$('backup').onclick=async()=>{const b=$('backup');b.disabled=true;$('error').textContent='Creating backup…';try{const result=await api('/api/backup','POST',{});$('error').textContent='Backup created: '+result.file}catch(e){$('error').textContent=e.message}finally{b.disabled=false}};

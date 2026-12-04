@@ -75,7 +75,7 @@ def main():
                                 fits: nav.scrollWidth <= nav.clientWidth + 1,
                                 maxIcon: Math.max(...buttons.map(b => b.querySelector('svg').getBoundingClientRect().width))};
                     }""")
-                    assert result["count"] == 11, result
+                    assert result["count"] == 13, result
                     assert result["sameRow"] and result["fits"], result
                     assert result["height"] <= 50 and result["maxIcon"] == 24, result
 
@@ -92,14 +92,24 @@ def main():
                     child.locator("#closeTool").wait_for()
                     child.wait_for_function("document.body.classList.contains('light')")
                     assert page.locator("#operatorScreen").input_value() == selected
-                    expected_tabs = {"settings": ["loggingTab", "barcodeTab", "recipesTab"],
-                                     "logs": ["graphTab", "tableTab"]}.get(name, [])
+                    expected_tabs = {"logs": ["graphTab", "tableTab"]}.get(name, [])
                     assert child.locator("[role=tab]").evaluate_all("tabs => tabs.map(t => t.id)") == expected_tabs
                     return child
 
-                for name in ("download", "settings", "popups", "tags", "diag", "io", "reports", "logs", "users", "fault"):
+                for name in ("download", "settings", "barcode", "profiles", "popups", "tags", "diag", "io", "reports", "logs", "users", "fault"):
                     child = open_tool(name)
                     child.wait_for_timeout(350)
+                    if name == "settings":
+                        child.locator("#configFields .settings-card").first.wait_for()
+                        assert child.locator("#configFields .settings-card").count() == 2
+                        assert child.locator("#barcodeFields, #settingsJson, #backup").count() == 0
+                    if name == "barcode":
+                        child.locator("#barcodeFields .settings-card").first.wait_for()
+                        assert child.locator("#configFields, #settingsJson").count() == 0
+                        assert child.locator("#mappingFields").is_visible()
+                    if name == "profiles":
+                        child.locator("#settingsJson").wait_for()
+                        assert child.locator("#configFields, #barcodeFields").count() == 0
                     if name == "popups":
                         child.locator("#popupList option").first.wait_for(state="attached")
                         assert child.locator("#definitionTitle").inner_text() == "Component inspection"

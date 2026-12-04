@@ -266,30 +266,20 @@ def check_settings(view, output):
     child = open_tool(view, "settings")
     wait_until(lambda: evaluate(child, "document.getElementById('saveSettings')?.disabled === false"),
                "Settings did not initialize")
-    assert evaluate(child, "document.querySelectorAll('[role=tab]').length === 3")
-    assert evaluate(child, "document.getElementById('loggingTab').getAttribute('aria-selected') === 'true'")
+    assert evaluate(child, "document.querySelectorAll('#configFields .settings-card').length === 2 && !document.getElementById('barcodeFields') && !document.getElementById('settingsJson')")
     assert fits_viewport(child, "closeTool", "saveSettings")
     screenshot(child, output / "native-settings.png")
-    assert evaluate(child, """(() => {
-        const regularInterval = document.querySelector('#configFields input[type=number]');
-        regularInterval.value = '125';
-        document.getElementById('barcodeTab').click();
-        return !document.getElementById('barcodePanel').hidden &&
-               document.getElementById('loggingPanel').hidden;
-    })()""")
-    assert fits_viewport(child, "closeTool", "saveSettings")
-    screenshot(child, output / "native-settings-barcode.png")
-    assert evaluate(child, """(() => {
-        document.getElementById('recipesTab').click();
-        return !document.getElementById('recipesPanel').hidden &&
-               document.getElementById('barcodePanel').hidden;
-    })()""")
-    assert fits_viewport(child, "closeTool", "saveSettings")
-    evaluate(child, "document.getElementById('saveSettings').click();true")
-    wait_until(lambda: evaluate(child, "document.getElementById('error').dataset.state === 'ok'"),
-               "Settings did not save")
+    evaluate(child, "document.querySelector('#configFields input[type=number]').value = '125';document.getElementById('saveSettings').click();true")
+    wait_until(lambda: evaluate(child, "document.getElementById('error').dataset.state === 'ok'"), "Logging settings did not save")
     assert app.state.runtime.settings.value["regular"]["interval_ms"] == 125
     close_tool(view, child)
+    for tool, selector in (("barcode", "#barcodeFields"), ("profiles", "#settingsJson")):
+        child = open_tool(view, tool)
+        wait_until(lambda: evaluate(child, "document.getElementById('saveSettings')?.disabled === false"), "Configuration did not initialize")
+        assert evaluate(child, f"!!document.querySelector('{selector}') && !document.getElementById('configFields')")
+        assert fits_viewport(child, "closeTool", "saveSettings")
+        screenshot(child, output / ("native-" + tool + ".png"))
+        close_tool(view, child)
 
 
 def seed_recording(root):

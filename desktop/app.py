@@ -374,7 +374,7 @@ def index(request:Request):
     if not user or "view" not in user["permissions"]:return RedirectResponse("/login",status_code=303)
     return FileResponse(ROOT/"frontend/index.html",headers={"Cache-Control":"no-store"})
 
-TOOL_PERMISSIONS={"download" : "configure","settings" : "configure","tags" : "configure","popups" : "configure","fault" : "view","diag" : "view","io" : "view","reports" : "reports","logs" : "logs","users" : "users","sim" : "simulate"}
+TOOL_PERMISSIONS={"download" : "configure","settings" : "configure","barcode" : "configure","profiles" : "configure","tags" : "configure","popups" : "configure","fault" : "view","diag" : "view","io" : "view","reports" : "reports","logs" : "logs","users" : "users","sim" : "simulate"}
 @app.get("/tools/{tool}")
 def tool_window(tool:str,request:Request):
     permission=TOOL_PERMISSIONS.get(tool)
@@ -547,6 +547,19 @@ async def put_settings(a:dict,user=Depends(require("configure"))):
         try:result=r.settings.save({**a,"tags":a.get("tags",r.settings.value["tags"]),"popups":r.settings.value["popups"]})
         except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
         r.audit.add(user["name"],"configuration saved");return result
+
+@app.put("/api/settings/{section}")
+async def put_settings_section(section:str,a:dict,user=Depends(require("configure"))):
+    """Merge only the requested section under the runtime lock, preserving other tools' changes."""
+    groups={"logging":{"regular","critical"},"barcode":{"barcode"},"recipes":{"recipes"}}
+    if section not in groups:raise HTTPException(404,"Unknown settings section")
+    if set(a)!=groups[section]:raise HTTPException(400,"Only the selected settings section can be changed")
+    r=app.state.runtime
+    async with r.lock:
+        if r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":raise HTTPException(409,"Finish active logging first")
+        try:result=r.settings.save({**r.settings.value,**a})
+        except (ValueError,KeyError,TypeError,AttributeError) as e:raise HTTPException(400,str(e))
+        r.audit.add(user["name"],"configuration saved",section);return result
 
 @app.get("/api/tags/editor")
 async def tag_editor(user=Depends(require("configure"))):
