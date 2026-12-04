@@ -121,18 +121,18 @@ body.login-page {
 .login-page .login-clock strong { font-size: clamp(30px, 3.1vw, 52px); font-weight: 720; }
 .login-page .login-clock span { font-size: clamp(15px, 1.4vw, 22px); }
 @media (max-height: 720px) {
-  body.login-page { --vertical-pad: 24px; }
-  .login-page .login-layout { row-gap: 12px; }
+  body.login-page { --vertical-pad: 16px; }
+  .login-page .login-layout { row-gap: 8px; }
   .login-page .login-client img { width: clamp(200px, 22vw, 315px); }
   .login-page .login-content h1 { font-size: clamp(34px, 4vw, 60px); }
   .login-page .login-content h1::after { margin-top: 15px; }
-  .login-page .login-form { padding: 24px; }
+  .login-page .login-form { padding: 18px; }
   .login-page .login-form h2 { font-size: 26px; }
-  .login-page .login-subtitle { margin-bottom: 14px; }
-  .login-page .login-form label { margin: 11px 0 5px; }
+  .login-page .login-subtitle { margin-bottom: 8px; }
+  .login-page .login-form label { margin: 8px 0 4px; }
   .login-page .login-form input, .login-page .login-form button.primary { min-height: 44px; }
-  .login-page .login-form button.primary { margin-top: 17px; }
-  .login-page .login-help { margin-top: 12px; padding-top: 9px; }
+  .login-page .login-form button.primary { margin-top: 12px; }
+  .login-page .login-help { margin-top: 8px; padding-top: 7px; }
   .login-page .login-company { padding-top: 10px; }
   .login-page .login-company img { width: 210px; }
   .login-page .login-company p { margin: 4px 0 5px; font-size: 12px; }
