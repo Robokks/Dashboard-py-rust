@@ -77,8 +77,8 @@ function addMapping(match = '', profile = '') {
     const row = node('div');
     row.className = 'settings-mapping-row';
     const matchInput = addField(row, 'Barcode match', match);
-    const profileInput = addField(row, 'Recipe', profile);
-    profileInput.setAttribute('list', 'recipeChoices');
+    const choices = [['', 'Select profile'], ...Object.keys(config.recipes).map(name => [name, name])];
+    addField(row, 'Profile', profile, {choices, required: true});
     const remove = node('button', 'Remove');
     remove.type = 'button';
     remove.onclick = () => {
@@ -105,23 +105,11 @@ function renderSettings(value) {
         addGroup($('barcodeFields'), 'Scanner connection', 'barcode', scannerFields);
         addGroup($('barcodeFields'), 'Barcode capture', 'barcode', scanFields, 'Serial-only mode can use a portion of the scan for recipe matching. Set length to 0 to match the full serial number.');
     } else {
-        $('settingsJson').value = JSON.stringify(config.recipes, null, 2);
         $('mappingFields').replaceChildren();
         for (const [match, recipe] of Object.entries(config.barcode.mapping)) addMapping(match, recipe);
         updateMappingMessage();
-        updateRecipeChoices(config.recipes);
     }
 }
-
-function updateRecipeChoices(recipes) {
-    $('recipeChoices').replaceChildren(...Object.keys(recipes).map(name => new Option(name)));
-}
-if (section === 'recipes') $('settingsJson').addEventListener('input', () => {
-    try {
-        const recipes = JSON.parse($('settingsJson').value);
-        if (recipes && typeof recipes === 'object' && !Array.isArray(recipes)) updateRecipeChoices(recipes);
-    } catch { /* Keep the last valid choices while the definition is being edited. */ }
-});
 
 function setStatus(message, state = '') {
     const element = $('error');
@@ -147,14 +135,13 @@ $('settings').onsubmit = async event => {
     let next;
     try {
         if (section === 'recipes') {
-            const recipes = JSON.parse($('settingsJson').value);
-            if (!recipes || typeof recipes !== 'object' || Array.isArray(recipes) || !Object.keys(recipes).length)
-                throw Error('Enter at least one named recipe.');
-            const mappings = [...$('mappingFields').children].map(row => [...row.querySelectorAll('input')].map(input => input.value.trim()));
+            const mappings = [...$('mappingFields').children].map(row => [
+                row.querySelector('input').value.trim(), row.querySelector('select').value
+            ]);
             if (mappings.some(([match,recipe]) => !match || !recipe)) throw Error('Enter both barcode match and profile.');
             if (new Set(mappings.map(([match])=>match)).size !== mappings.length) throw Error('Duplicate barcode match.');
-            if (mappings.some(([,recipe])=>!Object.hasOwn(recipes,recipe))) throw Error('Every barcode must reference a configured profile.');
-            next = {recipes,mapping:Object.fromEntries(mappings)};
+            if (mappings.some(([,recipe])=>!Object.hasOwn(config.recipes,recipe))) throw Error('Every barcode must reference a configured profile.');
+            next = {mapping:Object.fromEntries(mappings)};
         } else {
             next = section === 'logging' ? structuredClone({regular:config.regular,critical:config.critical}) : {barcode:structuredClone(config.barcode)};
             for (const {group,key,input,valueType} of inputs)

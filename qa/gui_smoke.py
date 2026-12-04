@@ -108,12 +108,12 @@ def main():
                         assert child.locator("#configFields, #settingsJson").count() == 0
                         assert child.locator("#mappingFields").count() == 0
                     if name == "profiles":
-                        child.locator("#settingsJson").wait_for()
-                        assert child.locator("#configFields, #barcodeFields").count() == 0
+                        child.locator("#addMapping").wait_for()
+                        assert child.locator("#configFields, #barcodeFields, #settingsJson, textarea").count() == 0
                         child.locator("#saveSettings").wait_for()
                         child.locator("#addMapping").click()
                         child.locator("#mappingFields input").nth(0).fill("QA-MAP")
-                        child.locator("#mappingFields input").nth(1).fill("DEMO")
+                        child.locator("#mappingFields select").first.select_option("DEMO")
                         child.locator("#saveSettings").click()
                         child.wait_for_function("document.getElementById('error').dataset.state === 'ok'")
                         assert child.locator("#mappingFields input").nth(0).input_value() == "QA-MAP"

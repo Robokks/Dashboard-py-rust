@@ -273,11 +273,12 @@ def check_settings(view, output):
     wait_until(lambda: evaluate(child, "document.getElementById('error').dataset.state === 'ok'"), "Logging settings did not save")
     assert app.state.runtime.settings.value["regular"]["interval_ms"] == 125
     close_tool(view, child)
-    for tool, selector in (("barcode", "#barcodeFields"), ("profiles", "#settingsJson")):
+    for tool, selector in (("barcode", "#barcodeFields"), ("profiles", "#mappingFields")):
         child = open_tool(view, tool)
         wait_until(lambda: evaluate(child, "document.getElementById('saveSettings')?.disabled === false"), "Configuration did not initialize")
         assert evaluate(child, f"!!document.querySelector('{selector}') && !document.getElementById('configFields')")
         assert evaluate(child, "!!document.getElementById('mappingFields')") == (tool == "profiles")
+        assert evaluate(child, "!document.getElementById('settingsJson')")
         assert fits_viewport(child, "closeTool", "saveSettings")
         screenshot(child, output / ("native-" + tool + ".png"))
         close_tool(view, child)
