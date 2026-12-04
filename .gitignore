@@ -9,3 +9,4 @@ build/
 .env
 .graphy/
 qa-graphy/
+qa-results/
