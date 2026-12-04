@@ -16,7 +16,7 @@ def name_for(year,number):
     return f"general_performance_{number}_{year}"
 
 class RemoteRollover:
-    def __init__(self,engine,limit=1024**3,year=None):
+    def __init__(self,engine,limit=1024**3,year=None,*,read_only=False):
         self.engine=engine;self.limit=limit;self.year=year or (lambda:datetime.now().year)
         self.dialect=engine.dialect.name
         if self.dialect not in ("mysql","mssql"):raise ValueError("Unsupported server")
@@ -24,7 +24,7 @@ class RemoteRollover:
         self.refs=Table("dashboard_gp_reference",m,Column("request",Unicode(128),primary_key=True),
                         Column("test_id",Unicode(32),nullable=False,index=True),
                         Column("database_name",Unicode(64),nullable=False),Column("captured",Unicode(40),nullable=False))
-        m.create_all(engine)
+        if not read_only:m.create_all(engine)
         self.tables={}
 
     def size(self,name):

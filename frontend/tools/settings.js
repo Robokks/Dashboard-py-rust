@@ -168,3 +168,5 @@ try {
 } catch(error) {
     setStatus(error.message,'error');
 } finally { setBusy(false); }
+
+if($('databaseConfig')){try{const user=await api('/api/me');$('databaseConfig').hidden=user.role!=='Admin';$('databaseConfig').onclick=()=>window.open('/tools/database','database-config','popup,width=780,height=560')}catch{}}

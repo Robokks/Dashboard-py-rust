@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from desktop.store import now
 
 class RelationalStore:
-    def __init__(self, url):
+    def __init__(self, url, *, read_only=False, rollover_bytes=1024**3):
         self.engine = create_engine(url, pool_pre_ping=True, hide_parameters=True)
         m = MetaData()
         self.master = Table("dashboard_master", m,
@@ -31,11 +31,11 @@ class RelationalStore:
             Column("fault_id",Integer,nullable=False),
             Column("captured",Unicode(40)),Column("payload",UnicodeText,nullable=False))
         try:
-            m.create_all(self.engine)
+            if not read_only:m.create_all(self.engine)
             self.rollover=None
             if self.engine.dialect.name in ('mysql','mssql'):
                 from .rollover import RemoteRollover
-                self.rollover=RemoteRollover(self.engine)
+                self.rollover=RemoteRollover(self.engine,limit=rollover_bytes,read_only=read_only)
         except Exception:
             self.engine.dispose()
             raise

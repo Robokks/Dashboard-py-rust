@@ -8,6 +8,8 @@ from fastapi.responses import FileResponse, RedirectResponse
 from .configuration.profile import load_profile
 from .configuration.data_layout import DataLayout, selected_layout_mode
 from .storage import open_storage
+from .storage import connection as database_connection
+from functools import partial
 from fastapi.staticfiles import StaticFiles
 from .plc.transport import Transport
 from .diagnostics.probes import Probes
@@ -52,7 +54,7 @@ class Runtime:
         self.profile=load_profile(ROOT)
         self.backend=os.getenv("DASHBOARD_DB_BACKEND","sqlite").lower()
     async def db(self,fn,*args):
-        with self.probes.measure("Database","DB."+fn.__name__.upper(),self.key()):
+        with self.probes.measure("Database","DB."+getattr(fn,"__name__","OPEN_STORAGE").upper(),self.key()):
             return await asyncio.get_running_loop().run_in_executor(self.dbpool,fn,*args)
     def key(self):return self.session+":"+str(self.telegram.get("request_id",0))
     async def start(self):
@@ -91,7 +93,12 @@ class Runtime:
         self.auto_commands=os.getenv("DASHBOARD_AUTO_COMMANDS","1")!="0"
         self.sequence_actor=None;self.command_error=None;self.command_retries=0
         self.ack_retries=0;self.restarts=0
-        self.store=await self.db(open_storage,folder("database")/"sim.sqlite",self.backend)
+        config_root=folder("settings")
+        pending=database_connection.load(config_root,pending=True)
+        self.db_config=pending or database_connection.load(config_root)
+        self.backend=self.db_config["backend"]
+        self.store=await self.db(partial(open_storage,rollover_mb=self.db_config["rollover_mb"]),folder("database")/"sim.sqlite",self.backend)
+        if pending:database_connection.activate(config_root,pending)
         if self.backend=="sqlite":
             interrupted=await self.db(self.store.interrupt_open)
             if interrupted:self.audit.add("system","abandoned simulator tests closed",{"count":interrupted,"reason":"startup recovery; no PLC replay"})
@@ -475,6 +482,12 @@ def index(request:Request):
     return FileResponse(ROOT/"frontend/index.html",headers={"Cache-Control":"no-store"})
 
 from .security.auth import TOOL_PERMISSIONS
+@app.get("/tools/database")
+def database_window(request:Request):
+    user=app.state.runtime.accounts.identify(request.cookies.get("dashboard_session"))
+    if not user or user["role"]!="Admin" or "configure" not in user["permissions"]:raise HTTPException(403,"Administrator required")
+    return FileResponse(ROOT/"frontend/tools/database.html",headers={"Cache-Control":"no-store"})
+
 @app.get("/tools/{tool}")
 def tool_window(tool:str,request:Request):
     permission=TOOL_PERMISSIONS.get(tool)
@@ -580,6 +593,35 @@ async def put_display(kind:str,a:dict,user=Depends(require("configure"))):
         except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
         r.audit.add(user["name"],"display configuration saved",kind)
         return result
+
+def require_database_admin(user=Depends(require("configure"))):
+    if user["role"]!="Admin":raise HTTPException(403,"Administrator required")
+    return user
+
+@app.get("/api/database/config")
+async def database_config(user=Depends(require_database_admin)):
+    r=app.state.runtime
+    return {"active":database_connection.describe(r.db_config),"pending":database_connection.load(r.layout.folder("settings"),pending=True)}
+
+@app.post("/api/database/test")
+async def database_test(a:dict,user=Depends(require_database_admin)):
+    try:await asyncio.to_thread(database_connection.probe,a)
+    except (ValueError,RuntimeError) as exc:raise HTTPException(400,str(exc))
+    return {"ok":True}
+
+@app.put("/api/database/config")
+async def database_save(a:dict,user=Depends(require_database_admin)):
+    r=app.state.runtime
+    async with r.lock:
+        if not r.read_healthy() or r.telegram.get("sequence_on") or r.test or r.logger.status()["state"]=="recording" or r.telegram.get("pc_command"):
+            raise HTTPException(409,"Healthy idle PLC, no pending command and no logging required")
+        try:
+            candidate=database_connection.validate(a)
+            await asyncio.to_thread(database_connection.probe,candidate)
+            database_connection.stage(r.layout.folder("settings"),candidate)
+        except (ValueError,RuntimeError,OSError) as exc:raise HTTPException(400,str(exc))
+        r.audit.add(user["name"],"database configuration staged for restart",candidate)
+        return {"pending":candidate}
 
 @app.get("/api/settings")
 async def get_settings(user=Depends(require("configure"))):return app.state.runtime.settings.value

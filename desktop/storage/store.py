@@ -5,10 +5,14 @@ from pathlib import Path
 from datetime import datetime,timezone
 def now():return datetime.now(timezone.utc).isoformat()
 class Store:
-    def __init__(self,path,rollover_bytes=1024**3,year=None):
+    def __init__(self,path,rollover_bytes=1024**3,year=None,*,read_only=False):
         self.root=Path(path).parent;self.rollover_bytes=rollover_bytes;self.year=year or (lambda:datetime.now().year)
-        self.db=sqlite3.connect(path)
+        self.read_only=read_only
+        self.db=sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True) if read_only else sqlite3.connect(path)
         self.db.row_factory=sqlite3.Row
+        if read_only:
+            self.db.execute("PRAGMA query_only=ON")
+            return
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS master(id TEXT PRIMARY KEY, request TEXT UNIQUE, serial TEXT, repeat_no INTEGER, part TEXT, model TEXT, operator TEXT, shift TEXT, started TEXT, ended TEXT, UNIQUE(serial,repeat_no));
         CREATE TABLE IF NOT EXISTS report(request TEXT PRIMARY KEY, test_id TEXT, captured TEXT, payload TEXT);

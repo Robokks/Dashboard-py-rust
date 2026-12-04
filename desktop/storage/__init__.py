@@ -1,35 +1,37 @@
-"""Database backend boundary, independent of PLC transport."""
+"""Common repository factory; dialect-specific SQL stays inside adapters."""
 from typing import Protocol
 from pathlib import Path
-import os
+from .connection import connection_url
 
-class Storage(Protocol):
-    def register(self, key, serial, part, model): ...
-    def report(self, key, test_id, snapshot): ...
-    def fault(self, fid, snapshot): ...
-    def end(self, uid): ...
+class ReportRepository(Protocol):
     def history(self): ...
     def detail(self, uid): ...
     def close(self): ...
 
-def open_storage(path: Path, backend: str) -> Storage:
-    """Select explicitly; never silently fall back on connection failure."""
-    if backend == "sqlite":
+class Storage(ReportRepository,Protocol):
+    def register(self, key, serial, part, model): ...
+    def report(self, key, test_id, snapshot): ...
+    def fault(self, fid, snapshot): ...
+    def end(self, uid): ...
+
+class ReadOnlyRepository:
+    """Expose only historical query operations; server account must also be SELECT-only."""
+    def __init__(self,store):self._store=store
+    def history(self):return self._store.history()
+    def detail(self,uid):return self._store.detail(uid)
+    def close(self):self._store.close()
+
+def open_storage(path: Path, backend: str, *, read_only=False, rollover_mb=1024):
+    if type(rollover_mb) is not int or not 1<=rollover_mb<=102400:
+        raise ValueError("Invalid rollover size")
+    limit=rollover_mb*1024**2
+    if backend=="sqlite":
         from .store import Store
-        return Store(path)
-    if backend not in {"mysql","mssql"}:
-        raise ValueError("Unsupported database backend")
-    from sqlalchemy.engine import make_url
-    from .relational import RelationalStore
-    url = os.getenv("DASHBOARD_DATABASE_URL")
-    if not url:
-        raise ValueError("Remote database URL must be configured securely")
-    parsed = make_url(url)
-    expected = {"mysql":"mysql+pymysql", "mssql":"mssql+pyodbc"}[backend]
-    if parsed.drivername != expected:
-        raise ValueError("Database URL driver does not match selected backend")
-    try:
-        return RelationalStore(parsed)
-    except Exception:
-        # Avoid disclosing credentials or connection details in startup diagnostics.
-        raise RuntimeError("Selected database unavailable; check driver, permissions and connection") from None
+        store=Store(path,rollover_bytes=limit,read_only=read_only)
+    else:
+        from .relational import RelationalStore
+        url=connection_url(backend,read_only=read_only)
+        try:store=RelationalStore(url,read_only=read_only,rollover_bytes=limit)
+        except Exception:
+            raise RuntimeError("Selected database unavailable; check driver, permissions and connection") from None
+    return ReadOnlyRepository(store) if read_only else store

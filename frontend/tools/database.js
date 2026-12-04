@@ -1,0 +1,9 @@
+import {$,api,applyTheme,warn} from '../common.js';
+applyTheme();$('closeTool').onclick=()=>window.close();
+let ready=false,busy=false;
+function update(){const remote=$('backend').value!=='sqlite';$('connectionHelp').textContent=remote?'Configure DASHBOARD_DATABASE_URL securely for the selected server and DASHBOARD_REPORT_DATABASE_URL for a separate SELECT-only account. No passwords are stored in the configuration file.':'Uses this project’s existing local SQLite master and performance files.';for(const id of ['backend','rollover','testConnection','saveConnection'])$(id).disabled=busy||!ready}
+$('backend').onchange=update;
+function config(){if(!$('rollover').reportValidity())throw Error('Enter a valid rollover size');return {backend:$('backend').value,rollover_mb:Number($('rollover').value)}}
+async function load(){const d=await api('/api/database/config');const a=d.active;$('activeConnection').textContent=a.backend.toUpperCase()+(a.server?' · '+a.server+':'+a.port+' / '+a.database:'')+' · '+a.rollover_mb+' MB';$('pendingConnection').textContent=d.pending?'Pending restart: '+d.pending.backend.toUpperCase():'No pending changes';$('backend').value=(d.pending||a).backend;$('rollover').value=(d.pending||a).rollover_mb;ready=true;update()}
+async function action(save){try{const a=config();busy=true;update();$('error').textContent='Checking connection…';await api(save?'/api/database/config':'/api/database/test',save?'PUT':'POST',a);if(save)await load();$('error').textContent=save?'Saved. Restart when the rig is safely idle.':'Connection test passed.'}catch(e){warn(e)}finally{busy=false;update()}}
+$('testConnection').onclick=()=>action(false);$('saveConnection').onclick=()=>{if(confirm('Apply this database selection at the next Dashboard restart?'))action(true)};update();try{await load()}catch(e){warn(e)}
