@@ -106,7 +106,8 @@ def main():
                     if name == "barcode":
                         child.locator("#barcodeFields .settings-card").first.wait_for()
                         assert child.locator("#configFields, #settingsJson").count() == 0
-                        assert child.locator("#mappingFields").is_visible()
+                        assert child.locator(".mapping-card").is_visible()
+                        assert child.locator("#mappingFields").count() == 1
                     if name == "profiles":
                         child.locator("#settingsJson").wait_for()
                         assert child.locator("#configFields, #barcodeFields").count() == 0
