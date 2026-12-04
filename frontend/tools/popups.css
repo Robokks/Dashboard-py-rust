@@ -92,3 +92,12 @@ html.popup-root,html.popup-root body{height:100%;width:100%;margin:0;overflow:hi
 #editorError{margin:0;flex:1;font-size:12px;color:var(--fg);overflow-wrap:anywhere}
 @media(max-width:750px){.popup-command-bar{gap:5px;padding:6px}.popup-command-bar button{padding:5px 7px;font-size:12px}.popup-config .popup-workspace{grid-template-columns:minmax(150px,28%) minmax(0,1fr);padding:6px;gap:6px}}
 @media(max-width:520px){.popup-command-bar{grid-template-columns:1fr auto}.popup-command-bar h1{grid-column:1/-1;grid-row:1;font-size:15px}.popup-config .popup-workspace{grid-template-columns:1fr;grid-template-rows:minmax(100px,30%) minmax(0,1fr)}#editorFields{grid-template-columns:1fr}}
+
+.media-path-row{display:flex;align-items:center;gap:8px;min-width:0}
+.media-path-row input{flex:1;min-width:0}
+.media-path-row button{flex:none;white-space:nowrap;padding:7px 12px}
+.popup-edit-actions #previewPopup{border-color:var(--accent)}
+.popup-config .instruction-dialog{width:min(1000px,calc(100vw - 28px))}
+.popup-config .instruction-heading{padding:12px 20px}
+.popup-config .instruction-body{padding:14px 20px}
+.popup-config .instruction-footer{padding:12px 20px}

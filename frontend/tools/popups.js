@@ -1,4 +1,5 @@
 import {$, api, applyTheme, node} from '../common.js';
+import {createInstructionPopup} from '../instruction-popup.js';
 
 applyTheme();
 window.addEventListener('storage', applyTheme);
@@ -154,7 +155,7 @@ function setControls() {
     $('importFile').disabled = busy || !file || Boolean(fileError(file));
     $('openImport').disabled=busy||!ready;
     $('addPopup').disabled=busy||!ready;
-    $('editPopup').disabled=$('deletePopup').disabled=busy||!ready||!current();
+    $('editPopup').disabled=$('deletePopup').disabled=$('duplicatePopup').disabled=$('previewPopup').disabled=busy||!ready||!current();
     $('savePopups').disabled=busy||!ready||!dirty();
     $('exportPopups').disabled=busy||!ready||dirty()||!saved.length;
     $('dirtyState').textContent=ready?(dirty()?'Unsaved changes':'All changes saved'):'Not loaded';
@@ -250,11 +251,26 @@ $('definitionForm').onsubmit=e=>{
     try{applyEdit(values);$('definitionEditor').close();setStatus('Unsaved changes. Select Save to apply.');filterDefinitions()}
     catch(err){$('editorError').textContent=err.message}
 };
-function openPopup(edit){
-    const original=edit?current():null;
-    const id=Math.min(65535,Math.max(0,...definitions.map(p=>Number(p.id)))+1);
-    const p=original||{id,trigger:'popup_id',value:id,title:'',enabled:true,popup_type:'information',content:[],parameters:[],parameter_options:{},buttons:[]};
-    openEditor(edit?'Edit popup':'Add popup',()=>{
+function freeNumber(used,preferred,min=1){
+    for(let n=Math.max(min,preferred);n<=65535;n++)if(!used.has(n))return n;
+    for(let n=min;n<preferred&&n<=65535;n++)if(!used.has(n))return n;
+    return null;
+}
+function openPopup(edit,duplicate=false){
+    const original=edit?current():null, source=duplicate?current():null;
+    if(duplicate&&!source)return;
+    const ids=new Set(definitions.map(p=>Number(p.id)));
+    const id=freeNumber(ids,Math.max(0,...ids)+1);
+    if(!edit&&id===null){setStatus('No unused popup ID available.','error');return}
+    const copy=source?structuredClone(source):null;
+    if(copy){
+        const used=new Set(definitions.filter(p=>p.trigger===copy.trigger).map(p=>Number(p.value)));
+        const value=freeNumber(used,copy.trigger==='popup_id'?id:Number(copy.value)+1,copy.trigger==='step'?0:1);
+        if(value===null){setStatus('No unused trigger value available.','error');return}
+        Object.assign(copy,{id,value,title:(copy.title.slice(0,249)+' (copy)'),enabled:false});
+    }
+    const p=original||copy||{id,trigger:'popup_id',value:id,title:'',enabled:true,popup_type:'information',content:[],parameters:[],parameter_options:{},buttons:[]};
+    openEditor(duplicate?'Duplicate popup':edit?'Edit popup':'Add popup',()=>{
         field('id','Popup ID',p.id,{type:'number',min:1,max:65535,required:true});
         field('title','Title',p.title,{required:true});
         field('trigger','Trigger source',p.trigger,{choices:[['popup_id','Telegram popup ID'],['step','Running step']]});
@@ -270,7 +286,7 @@ function openPopup(edit){
         selectedId=String(next.id);$('popupSearch').value='';
     });
 }
-$('addPopup').onclick=()=>openPopup(false);$('editPopup').onclick=()=>openPopup(true);
+$('addPopup').onclick=()=>openPopup(false);$('editPopup').onclick=()=>openPopup(true);$('duplicatePopup').onclick=()=>openPopup(false,true);
 $('deletePopup').onclick=()=>{const p=current();if(p)confirmAction('Delete popup?','Remove '+p.id+' — '+p.title+'? Save to apply.',()=>{definitions=definitions.filter(d=>d!==p);filterDefinitions();setStatus('Popup removed locally. Save to apply.')})};
 function openItem(group,index){
     const p=current();if(!p)return;
@@ -280,7 +296,20 @@ function openItem(group,index){
         openEditor(edit?'Edit instruction content':'Add instruction content',()=>{
             const kind=field('type','Content type',item.type,{choices:optionList(['text','image','video'])});
             field('text','Instruction text',item.text,{multiline:true,wide:true});
-            field('path','Local media file path',item.path,{wide:true});
+            const path=field('path','Local media file path',item.path,{wide:true});
+            const row=node('span');row.className='media-path-row';path.before(row);row.append(path);
+            const browse=node('button','Browse…');browse.id='browseMedia';browse.type='button';row.append(browse);
+            const hint=node('small','Select an existing local media file.');row.after(hint);
+            browse.onclick=async()=>{
+                if(!window.dashboardMediaPicker){hint.textContent='Open Dashboard in the desktop application to browse. You can enter a path manually here.';return}
+                browse.disabled=true;
+                try{
+                    const picker=await window.dashboardMediaPicker;
+                    const chosen=await new Promise(resolve=>picker.choose(kind.value,path.value,resolve));
+                    if(chosen){path.value=chosen;hint.textContent='File selected.'}
+                }catch(e){hint.textContent='Unable to open file picker: '+e.message}
+                finally{browse.disabled=false}
+            };
             field('blink','Blink text',item.blink,{type:'checkbox'});
             field('blink_ms','Blink interval (ms)',item.blink_ms,{type:'number',min:100,max:60000});
             field('font_size','Font size (px)',item.font_size,{type:'number',min:8,max:192});
@@ -336,6 +365,19 @@ $('savePopups').onclick=async()=>{
     if(busy||!dirty())return;busy=true;setControls();setStatus('Validating configuration…');
     try{loadDefinitions(await api('/api/popup-config','PUT',{popups:definitions,previous:saved}));setStatus('Configuration saved.','ok')}
     catch(e){setStatus(e.message,'error')}finally{busy=false;setControls()}
+};
+const preview=createInstructionPopup([],true,{preview:true});
+$('closePreview').onclick=()=>preview.close();
+$('previewPopup').onclick=()=>{
+    const p=current();if(!p||busy)return;
+    const draft=structuredClone(p);
+    for(const item of draft.content||[]){
+        if(item.type==='image'||item.type==='video'){
+            item.url='/api/popup-config/preview-media?'+new URLSearchParams({kind:item.type,path:item.path});
+            item.filename=String(item.path||'').split(/[/\\\\]/).pop();
+        }
+    }
+    preview.showPreview(draft);
 };
 try {
     loadDefinitions(await api('/api/popup-config'));

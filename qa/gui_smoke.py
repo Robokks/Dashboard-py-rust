@@ -175,6 +175,31 @@ def main():
                         child.locator("#savePopups").click()
                         child.wait_for_function("document.getElementById('importStatus').dataset.state === 'ok'")
                         assert child.locator("#definitionTitle").inner_text() == "Component inspection"
+                        child.locator("#duplicatePopup").click()
+                        assert child.locator("#edit-id").input_value() != "105"
+                        assert child.locator("#edit-value").input_value() != "105"
+                        assert not child.locator("#edit-enabled").is_checked()
+                        child.locator("#edit-title").fill("QA copy")
+                        child.locator("#applyDefinition").click()
+                        child.locator("#previewPopup").click()
+                        child.locator("#instruction").wait_for(state="visible")
+                        assert child.locator("#popupTitle").inner_text() == "QA copy"
+                        assert child.locator("#popupValues > div").count() == 2
+                        child.locator("#popupButtons button").first.click()
+                        assert "No PLC write" in child.locator("#popupStatus").inner_text()
+                        child.locator("#closePreview").click()
+                        child.locator('[data-definition-view="content"]').click()
+                        child.locator('[data-group="content"]').get_by_role("button",name="Edit",exact=True).first.click()
+                        child.locator("#edit-type").select_option("image")
+                        assert child.locator("#browseMedia").is_visible()
+                        child.evaluate("window.dashboardMediaPicker = Promise.resolve({choose: (kind,path,cb)=>cb('Images/QA.png')})")
+                        child.locator("#browseMedia").click()
+                        assert child.locator("#edit-path").input_value() == "Images/QA.png"
+                        child.locator("#cancelEdit").click()
+                        child.locator("#deletePopup").click()
+                        child.locator("#confirmAction").click()
+                        child.locator('[data-definition-view="all"]').click()
+                        assert child.locator("#popupList option").count() == 1
                         for width,height in ((960,640),(800,500)):
                             child.set_viewport_size({"width":width,"height":height})
                             assert child.evaluate("""() => {

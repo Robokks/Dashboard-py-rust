@@ -554,6 +554,18 @@ async def import_popup_config(request: Request, filename: str, user=Depends(requ
         r.audit.add(user["name"], "popup master imported", len(popups))
     return {"popups": saved["popups"]}
 
+@app.get("/api/popup-config/preview-media")
+def preview_popup_media(kind:str,path:str,user=Depends(require("configure"))):
+    """Engineer-only draft preview, using the same local media validation as runtime."""
+    if kind not in MEDIA_TYPES:raise HTTPException(400,"Choose image or video")
+    try:
+        target=resolve_media(path,kind,app.state.runtime.data,ROOT/"frontend")
+        if target.is_file():
+            return FileResponse(target,headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
+    except (ValueError,OSError,RuntimeError):
+        pass
+    raise HTTPException(404,"Media file unavailable")
+
 @app.get("/api/popup-media/{popup_id}/{index}")
 def popup_media(popup_id: int, index: int, user=Depends(require("view"))):
     r = app.state.runtime

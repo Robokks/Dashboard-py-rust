@@ -218,6 +218,10 @@ def test_popup_master_api(tmp_path, monkeypatch):
         path.parent.mkdir()
         path.write_bytes(b"configured image content")
         assert client.get(media).content == path.read_bytes()
+        preview=client.get("/api/popup-config/preview-media",params={"kind":"image","path":"Images/Inspection.png"})
+        assert preview.status_code==200 and preview.content==path.read_bytes()
+        assert client.get("/api/popup-config/preview-media",params={"kind":"image","path":"../secret.png"}).status_code==404
+        assert client.get("/api/popup-config/preview-media",params={"kind":"video","path":"Images/Inspection.png"}).status_code==404
         video = imported["popups"][0]["content"][2]["url"]
         clip = app.state.runtime.data / "Videos" / "Assembly.mp4"
         clip.parent.mkdir()
@@ -253,6 +257,7 @@ def test_popup_master_api(tmp_path, monkeypatch):
         assert client.get("/tools/popups").status_code == 403
         assert client.get("/api/popup-config/template").status_code == 403
         assert client.get("/api/popup-config").status_code == 403
+        assert client.get("/api/popup-config/preview-media",params={"kind":"image","path":"Images/Inspection.png"}).status_code==403
 
 def test_popup_export_round_trip():
     from desktop.popup_workbook import export_popups

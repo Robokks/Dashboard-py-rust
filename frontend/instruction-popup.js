@@ -13,7 +13,7 @@ function configuredContent(popup) {
     return blocks;
 }
 
-function renderBlock(block, popup, releaseMedia) {
+function renderBlock(block, popup, releaseMedia, preview = false) {
     if (block.type === 'text') {
         const paragraph = node('p');
         paragraph.className = 'instruction-text';
@@ -39,7 +39,7 @@ function renderBlock(block, popup, releaseMedia) {
     };
     const playbackError = async () => {
         if (!figure.isConnected) return;
-        if (video && item.error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED && block.url) {
+        if (!preview && video && item.error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED && block.url) {
             try {
                 const {attachNativeVideo} = await import('./popup-video.js');
                 if (figure.isConnected) {
@@ -64,12 +64,12 @@ function renderBlock(block, popup, releaseMedia) {
     }
     figure.append(item);
     const url = block.url || block.path || '';
-    if (url.startsWith('/api/popup-media/') || url.startsWith('/assets/')) item.src = url;
+    if (url.startsWith('/api/popup-media/') || url.startsWith('/assets/') || (preview && url.startsWith('/api/popup-config/preview-media?'))) item.src = url;
     else onError();
     return figure;
 }
 
-export function createInstructionPopup(tags, canRespond) {
+export function createInstructionPopup(tags, canRespond, {preview = false} = {}) {
     const dialog = $('instruction');
     const title = $('popupTitle');
     const content = $('popupMessage');
@@ -78,7 +78,7 @@ export function createInstructionPopup(tags, canRespond) {
     const tagsById = new Map(tags.map(tag => [tag.id, tag]));
     let current;
 
-    dialog.addEventListener('cancel', event => event.preventDefault());
+    dialog.addEventListener('cancel', event => {event.preventDefault();if(preview)close()});
 
     function close() {
         if (!current) return;
@@ -110,6 +110,7 @@ export function createInstructionPopup(tags, canRespond) {
 
     async function respond(option) {
         const request = current;
+        if (preview) {setStatus('Preview: '+(option.display_label || option.label)+' selected. No PLC write.');return;}
         if (!request || request.busy || request.response) return;
         request.busy = true;
         setControls();
@@ -134,14 +135,15 @@ export function createInstructionPopup(tags, canRespond) {
         current = {popup, triggerLabel, busy: false, response: '', readings: [], releaseMedia: []};
         title.textContent = popup.title;
         $('popupIdentifier').textContent = 'Popup ID ' + popup.id + (popup.trigger === 'step' ? '   ·   Step ' + popup.value : '');
-        content.replaceChildren(...configuredContent(popup).map(block => renderBlock(block, popup, current.releaseMedia)));
+        content.replaceChildren(...configuredContent(popup).map(block => renderBlock(block, popup, current.releaseMedia, preview)));
 
         const values = $('popupValues');
         values.replaceChildren();
         for (const id of popup.parameters || []) {
             const tag = tagsById.get(id);
             const options = popup.parameter_options?.[id] || {};
-            const precision = options.precision;
+            const candidate = options.precision === '' || options.precision == null ? undefined : Number(options.precision);
+            const precision = Number.isInteger(candidate) && candidate >= 0 && candidate <= 12 ? candidate : undefined;
             const format = Number.isInteger(precision) ? new Intl.NumberFormat(undefined, {
                 minimumFractionDigits: precision, maximumFractionDigits: precision
             }) : defaultFormat;
@@ -169,7 +171,8 @@ export function createInstructionPopup(tags, canRespond) {
                 buttons.append(button);
             }
         }
-        setStatus(buttons.childElementCount ? 'Awaiting operator response.' : 'Waiting for ' + triggerLabel + ' to change.');
+        if(preview) setStatus('PREVIEW ONLY · Sample readings · No PLC writes');
+        else setStatus(buttons.childElementCount ? 'Awaiting operator response.' : 'Waiting for ' + triggerLabel + ' to change.');
         dialog.showModal();
         title.focus();
     }
@@ -201,5 +204,11 @@ export function createInstructionPopup(tags, canRespond) {
             advisory.hidden = !outside;
         }
     }
-    return {close, render};
+    function showPreview(popup) {
+        if(!preview)return;
+        close();
+        show(popup,true);
+        for(const {reading,format} of current.readings)reading.textContent=format.format(0);
+    }
+    return {close, render, showPreview};
 }

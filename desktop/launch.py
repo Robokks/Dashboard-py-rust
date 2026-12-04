@@ -8,10 +8,11 @@ import threading
 import time
 from pathlib import Path
 import uvicorn
-from PySide6.QtCore import QEvent, QProcess, Qt, QUrl, QTimer
+from PySide6.QtCore import QEvent, QProcess, Qt, QUrl, QTimer, QObject, Slot, QFile, QIODevice
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QWidget
-from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEnginePage, QWebEngineSettings
+from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEnginePage, QWebEngineSettings, QWebEngineScript
 from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWebChannel import QWebChannel
 from desktop.app import app, ROOT
 from desktop.profile import load_profile
 from desktop.splash import StartupSplash
@@ -62,6 +63,61 @@ class LocalPage(QWebEnginePage):
             QTimer.singleShot(0, self.owner.close)
             return False
         return local
+
+
+class PopupMediaPicker(QObject):
+    """Native, user-initiated file selection for the configuration window."""
+    def __init__(self, view):
+        super().__init__(view)
+        self.view = view
+        self.last_folder = str(Path.home())
+        self.channel = QWebChannel(self)
+        self.channel.registerObject("mediaPicker", self)
+        view.page().setWebChannel(self.channel)
+        library = QFile(":/qtwebchannel/qwebchannel.js")
+        if library.open(QIODevice.OpenModeFlag.ReadOnly):
+            script = QWebEngineScript()
+            script.setName("Popup media picker")
+            script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+            script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+            script.setRunsOnSubFrames(False)
+            script.setSourceCode(bytes(library.readAll()).decode() +
+                "\nif(location.origin === 'http://127.0.0.1:" + str(view.port) +
+                "' && location.pathname === '/tools/popups') "
+                "window.dashboardMediaPicker = new Promise(r => new QWebChannel(qt.webChannelTransport, "
+                "channel => r(channel.objects.mediaPicker)));")
+            view.page().scripts().insert(script)
+
+    @Slot(str, str, result=str)
+    def choose(self, kind, current):
+        from desktop.popup_config import MEDIA_TYPES, media_path
+        url = self.view.url()
+        if ((url.scheme(), url.host(), url.port(), url.path()) !=
+                ("http", "127.0.0.1", self.view.port, "/tools/popups") or kind not in MEDIA_TYPES):
+            return ""
+        initial = self.last_folder
+        try:
+            path = Path(current)
+            if current and path.is_absolute():
+                media_path(current, kind)
+                if path.parent.is_dir():
+                    initial = str(path.parent)
+        except (OSError, ValueError):
+            pass
+        filters = " ".join("*"+ext for ext in sorted(MEDIA_TYPES[kind]))
+        chosen, _ = QFileDialog.getOpenFileName(self.view, "Select "+kind, initial,
+                                               kind.capitalize()+" files ("+filters+")")
+        if not chosen:
+            return ""
+        try:
+            chosen = media_path(chosen, kind)
+            if not Path(chosen).is_file():
+                raise ValueError("Selected file is unavailable")
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self.view, "Invalid media file", str(exc))
+            return ""
+        self.last_folder = str(Path(chosen).parent)
+        return str(Path(chosen))
 
 
 class DesktopWindow(QWebEngineView):
@@ -127,6 +183,8 @@ class DesktopWindow(QWebEngineView):
         child.resize(min(width, max(400, bounds.width()-32)), min(height, max(300, bounds.height()-64)))
         child.move(bounds.center()-child.rect().center())
         self.root.children_windows.append(child)
+        if request.requestedUrl().path() == '/tools/popups':
+            child.media_picker = PopupMediaPicker(child)
         request.openIn(child.page())
         child.show()
 
