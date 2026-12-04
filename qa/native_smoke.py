@@ -218,6 +218,7 @@ def maximize(view, label):
 def check_maximized_login(view, output):
     maximize(view, "Maximized login")
     wait_until(lambda: evaluate(view, """document.getElementById('loginClientLogo')?.naturalWidth > 0 &&
+                                         document.querySelector('.login-company img')?.naturalWidth > 0 &&
                                          Boolean(document.getElementById('loginClock')?.textContent.trim())"""),
                "Login client logo or clock did not load")
     layout = json.loads(evaluate(view, """(() => {
@@ -231,7 +232,7 @@ def check_maximized_login(view, output):
             rect.left >= 0 && rect.top >= 0 &&
             rect.right <= innerWidth + 1 && rect.bottom <= innerHeight + 1;
         return JSON.stringify({
-            logoFits: fits(logo) && logo.width >= 160 && Math.abs(logo.left - rig.left) < 2 &&
+            logoFits: fits(logo) && logo.width >= 200 && Math.abs(logo.left - rig.left) < 2 &&
                 logo.top < innerHeight * .2,
             signInLayout: fits(rig) && fits(form) && rig.right < form.left &&
                 Math.abs((rig.top + rig.bottom - form.top - form.bottom) / 2) <= 2 &&
@@ -243,6 +244,10 @@ def check_maximized_login(view, output):
             largeClock: Math.max(...[clock, ...clock.querySelectorAll('*')]
                 .map(element => parseFloat(getComputedStyle(element).fontSize))) >= 28,
             footerRemoved: !document.querySelector('.login-footer'),
+            correctBrand: document.querySelector('.login-company img').src.endsWith('/dynaspede-login.png'),
+            approvedLayout: getComputedStyle(document.querySelector('.login-layout')).backgroundImage.includes('linear-gradient') &&
+                !document.body.innerText.includes('INDUSTRIAL TEST SYSTEM') &&
+                !document.body.innerText.includes('Machine control and data acquisition'),
             viewportFits: document.documentElement.scrollWidth <= innerWidth + 1 &&
                 document.documentElement.scrollHeight <= innerHeight + 1,
         });

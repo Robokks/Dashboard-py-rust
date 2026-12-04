@@ -1,5 +1,5 @@
-import {$,api,applyTheme} from './common.js';
-applyTheme();
+import {$,api} from './common.js';
+// Login uses the approved light OEM theme; dashboard theme preference is retained.
 const password=$('loginPassword');
 $('showPassword').addEventListener('click',()=>{
     const reveal=password.type==='password';
