@@ -25,7 +25,9 @@ def test_window_permissions_and_navigation(tmp_path, monkeypatch):
             assert client.get("/tools/"+tool).status_code==200
         assert client.get("/tools/unknown").status_code==404
         before=client.get("/api/settings").json()
-        changed={**before["barcode"],"baud":19200}
+        changed={k:v for k,v in before["barcode"].items() if k!="mapping"}
+        changed["baud"]=19200
+        assert client.put("/api/settings/recipes",json={"recipes":before["recipes"],"mapping":{"QA":"DEMO"}}).status_code==200
         assert client.put("/api/settings/barcode",json={"barcode":changed}).status_code==200
         logs={k:before[k] for k in ("regular","critical")}
         logs["regular"]["interval_ms"]=125
@@ -33,6 +35,10 @@ def test_window_permissions_and_navigation(tmp_path, monkeypatch):
         saved=client.get("/api/settings").json()
         assert saved["barcode"]["baud"]==19200 and saved["regular"]["interval_ms"]==125
         assert saved["recipes"]==before["recipes"]
+        assert saved["barcode"]["mapping"]=={"QA":"DEMO"}
+        assert client.put("/api/settings/barcode",json={"barcode":{**changed,"mapping":{}}}).status_code==400
+        assert client.put("/api/settings/recipes",json={"recipes":before["recipes"],"mapping":{"QA":"UNKNOWN"}}).status_code==400
+        assert client.get("/api/settings").json()["barcode"]["mapping"]=={"QA":"DEMO"}
         assert client.put("/api/settings/logging",json={"barcode":changed}).status_code==400
         assert client.post("/api/users",json={"name":"viewer","password":"viewer-password-123","role":"Operator","permissions":["view"]}).status_code==200
         client.post("/api/logout")

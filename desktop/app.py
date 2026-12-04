@@ -551,13 +551,26 @@ async def put_settings(a:dict,user=Depends(require("configure"))):
 @app.put("/api/settings/{section}")
 async def put_settings_section(section:str,a:dict,user=Depends(require("configure"))):
     """Merge only the requested section under the runtime lock, preserving other tools' changes."""
-    groups={"logging":{"regular","critical"},"barcode":{"barcode"},"recipes":{"recipes"}}
+    groups={"logging":{"regular","critical"},"barcode":{"barcode"},"recipes":{"recipes","mapping"}}
     if section not in groups:raise HTTPException(404,"Unknown settings section")
     if set(a)!=groups[section]:raise HTTPException(400,"Only the selected settings section can be changed")
     r=app.state.runtime
     async with r.lock:
         if r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":raise HTTPException(409,"Finish active logging first")
-        try:result=r.settings.save({**r.settings.value,**a})
+        current=r.settings.value
+        if section=="barcode":
+            scanner=a["barcode"]
+            if not isinstance(scanner,dict) or set(scanner)!=set(current["barcode"])-{"mapping"}:
+                raise HTTPException(400,"Only scanner and capture settings may be changed")
+            next_value={**current,"barcode":{**scanner,"mapping":current["barcode"]["mapping"]}}
+        elif section=="recipes":
+            mapping=a["mapping"]
+            if not isinstance(mapping,dict) or any(not isinstance(k,str) or not k.strip() or not isinstance(v,str) or not v.strip() for k,v in mapping.items()):
+                raise HTTPException(400,"Invalid barcode mapping")
+            next_value={**current,"recipes":a["recipes"],"barcode":{**current["barcode"],"mapping":mapping}}
+        else:
+            next_value={**current,**a}
+        try:result=r.settings.save(next_value)
         except (ValueError,KeyError,TypeError,AttributeError) as e:raise HTTPException(400,str(e))
         r.audit.add(user["name"],"configuration saved",section);return result
 

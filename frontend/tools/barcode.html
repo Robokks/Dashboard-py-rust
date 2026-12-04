@@ -4,14 +4,5 @@
 <header class="tool-header"><div><h1>Barcode configuration</h1><p>Changes can be saved when the test and logging are idle.</p></div><button type="button" id="closeTool">Close window</button></header>
 <form id="settings" novalidate><main class="settings-content"><fieldset id="settingsFields" aria-label="Barcode configuration" disabled><section id="barcodePanel">
           <div class="settings-grid" id="barcodeFields"></div>
-          <section class="card settings-card mapping-card">
-            <div class="panel-heading">
-              <h2>Barcode mapping</h2>
-              <button type="button" id="addMapping">Add mapping</button>
-            </div>
-            <p class="muted" id="emptyMappings">No barcode mappings configured.</p>
-            <div id="mappingFields"></div>
-            <datalist id="recipeChoices"></datalist>
-          </section>
         </section></fieldset></main>
 <footer class="settings-footer"><p id="error" role="status">Loading configuration…</p><div class="settings-actions"><button type="submit" class="primary" id="saveSettings" disabled>Save configuration</button></div></footer></form><script type="module" src="/assets/tools/settings.js"></script></body></html>

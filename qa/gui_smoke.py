@@ -106,11 +106,17 @@ def main():
                     if name == "barcode":
                         child.locator("#barcodeFields .settings-card").first.wait_for()
                         assert child.locator("#configFields, #settingsJson").count() == 0
-                        assert child.locator(".mapping-card").is_visible()
-                        assert child.locator("#mappingFields").count() == 1
+                        assert child.locator("#mappingFields").count() == 0
                     if name == "profiles":
                         child.locator("#settingsJson").wait_for()
                         assert child.locator("#configFields, #barcodeFields").count() == 0
+                        child.locator("#saveSettings").wait_for()
+                        child.locator("#addMapping").click()
+                        child.locator("#mappingFields input").nth(0).fill("QA-MAP")
+                        child.locator("#mappingFields input").nth(1).fill("DEMO")
+                        child.locator("#saveSettings").click()
+                        child.wait_for_function("document.getElementById('error').dataset.state === 'ok'")
+                        assert child.locator("#mappingFields input").nth(0).input_value() == "QA-MAP"
                     if name == "popups":
                         child.locator("#popupList option").first.wait_for(state="attached")
                         assert child.locator("#definitionTitle").inner_text() == "Component inspection"

@@ -8,5 +8,15 @@
             <p class="muted" id="settingsJsonHelp">Edit the recipe definitions as JSON.</p>
             <textarea id="settingsJson" rows="14" spellcheck="false" aria-describedby="settingsJsonHelp"></textarea>
           </div>
+          <section class="card settings-card mapping-card">
+            <div class="panel-heading">
+              <h2>Barcode-to-profile mapping</h2>
+              <button type="button" id="addMapping">Add mapping</button>
+            </div>
+            <p class="muted">Assign a part number or extracted serial number to a configured profile. Scanner settings are managed separately.</p>
+            <p class="muted" id="emptyMappings">No barcode mappings configured.</p>
+            <div id="mappingFields"></div>
+            <datalist id="recipeChoices"></datalist>
+          </section>
         </section></fieldset></main>
 <footer class="settings-footer"><p id="error" role="status">Loading configuration…</p><div class="settings-actions"><button type="submit" class="primary" id="saveSettings" disabled>Save configuration</button></div></footer></form><script type="module" src="/assets/tools/settings.js"></script></body></html>
