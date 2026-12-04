@@ -435,6 +435,31 @@ def main():
             wait_until(lambda: evaluate(view, """[...document.querySelectorAll('#overviewIO .overview-io-state, #pressIO .overview-io-state')]
                        .filter(el => el.dataset.state === 'unmapped').length === 20"""),
                        "Unmapped DO and DI channels should be shown separately")
+            # Exercise the native command on a real QWebEnginePage, not a JS bridge mock.
+            child = open_tool(view, "popups")
+            wait_until(lambda: evaluate(child, "document.getElementById('previewPopup')?.disabled === false"), "Popup configuration did not initialize")
+            evaluate(child, "document.getElementById('previewPopup').click();true")
+            wait_until(lambda: evaluate(child, "document.getElementById('instruction').open"), "Popup preview did not open")
+            assert evaluate(child, "document.getElementById('popupStatus').textContent.includes('No PLC writes')")
+            screenshot(child, output / "native-popup-preview.png")
+            evaluate(child, "document.getElementById('closePreview').click();document.querySelector('[data-definition-view=content]').click();document.querySelector('[data-group=content] tbody button').click();document.getElementById('edit-type').value='image';document.getElementById('edit-type').dispatchEvent(new Event('change'));true")
+            image_file = Path(output).resolve() / "media with space & plus+.png"
+            image_file.write_bytes((Path(output)/"native-popup-preview.png").read_bytes())
+            with patch("desktop.launch.QFileDialog.getOpenFileName",return_value=(str(image_file),"")) as picker:
+                evaluate(child, "document.getElementById('browseMedia').click();true")
+                wait_until(lambda: evaluate(child, "document.getElementById('edit-path')?.value") == str(image_file), "Native media browse did not return selected path")
+                assert picker.call_count == 1
+                assert "*.png" in picker.call_args.args[3]
+            assert child.url().path() == "/tools/popups"
+            # Reopen with an existing path containing spaces and URL punctuation.
+            with patch("desktop.launch.QFileDialog.getOpenFileName",return_value=("","")) as picker:
+                evaluate(child, "document.getElementById('browseMedia').click();true")
+                wait_until(lambda: picker.call_count == 1, "Second media browse did not open")
+                assert picker.call_args.args[2] == str(image_file.parent)
+                wait_until(lambda: evaluate(child, "document.querySelector('.media-path-row').nextElementSibling.textContent") == "Selection cancelled.", "Cancel did not return")
+            assert evaluate(child, "document.getElementById('edit-path').value") == str(image_file)
+            evaluate(child, "document.getElementById('cancelEdit').click();true")
+            close_tool(view, child)
             for width, height in ((1920, 1080), (1280, 720), (1024, 600)):
                 view.setFixedSize(width, height)
                 try:
@@ -457,23 +482,7 @@ def main():
             check_overview_io_bindings(view, output)
             check_main_controls(view)
             check_settings(view, output)
-            # Exercise the native command on a real QWebEnginePage, not a JS bridge mock.
-            child = open_tool(view, "popups")
-            wait_until(lambda: evaluate(child, "document.getElementById('previewPopup')?.disabled === false"), "Popup configuration did not initialize")
-            evaluate(child, "document.getElementById('previewPopup').click();true")
-            wait_until(lambda: evaluate(child, "document.getElementById('instruction').open"), "Popup preview did not open")
-            assert evaluate(child, "document.getElementById('popupStatus').textContent.includes('No PLC writes')")
-            screenshot(child, output / "native-popup-preview.png")
-            evaluate(child, "document.getElementById('closePreview').click();document.querySelector('[data-definition-view=content]').click();document.querySelector('[data-group=content] tbody button').click();document.getElementById('edit-type').value='image';document.getElementById('edit-type').dispatchEvent(new Event('change'));true")
-            image_file = Path(output).resolve() / "native-popup-preview.png"
-            with patch("desktop.launch.QFileDialog.getOpenFileName",return_value=(str(image_file),"")) as picker:
-                evaluate(child, "document.getElementById('browseMedia').click();true")
-                wait_until(lambda: evaluate(child, "document.getElementById('edit-path')?.value") == str(image_file), "Native media browse did not return selected path")
-                assert picker.call_count == 1
-                assert "*.png" in picker.call_args.args[3]
-            assert child.url().path() == "/tools/popups"
-            evaluate(child, "document.getElementById('cancelEdit').click();true")
-            close_tool(view, child)
+
 
             child = open_tool(view, "download")
             wait_until(lambda: evaluate(child, "document.getElementById('downloadRecipe')?.disabled === false"),

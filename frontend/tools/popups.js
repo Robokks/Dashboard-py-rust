@@ -1,5 +1,5 @@
 import {$, api, applyTheme, node} from '../common.js';
-import {createInstructionPopup} from '../instruction-popup.js?v=7';
+import {createInstructionPopup} from '../instruction-popup.js?v=8';
 
 applyTheme();
 window.addEventListener('storage', applyTheme);
@@ -312,6 +312,7 @@ function openItem(group,index){
             $('definitionEditor').addEventListener('close',()=>window.removeEventListener('dashboard-media-selected',selected),{once:true});
             browse.onclick=()=>{
                 if(pending)return;
+                if(!navigator.userAgent.includes('QtWebEngine')){hint.textContent='Browse requires the Windows Dashboard host. Enter the local file path manually in a browser.';return}
                 pending=true;hint.textContent='Select a '+kind.value+' file.';
                 // Qt intercepts this local navigation before any HTTP request or page change.
                 window.location.assign('/desktop/popup-browse?'+new URLSearchParams({kind:kind.value,path:path.value}));

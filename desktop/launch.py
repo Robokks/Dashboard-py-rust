@@ -3,13 +3,14 @@ import sys
 import os
 import ctypes
 import json
+from urllib.parse import parse_qs
 import re
 import socket
 import threading
 import time
 from pathlib import Path
 import uvicorn
-from PySide6.QtCore import QEvent, QProcess, Qt, QUrl, QTimer, QUrlQuery
+from PySide6.QtCore import QEvent, QProcess, Qt, QUrl, QTimer
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QWidget
 from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEnginePage, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -65,9 +66,9 @@ class LocalPage(QWebEnginePage):
         if local and is_main_frame and url.path() in ("/desktop/popup-browse", "/desktop/popup-video-preview"):
             # The native command is not an HTTP endpoint and must never navigate the page.
             if self.url().path() == "/tools/popups":
-                query = QUrlQuery(url)
-                kind = query.queryItemValue("kind", QUrl.ComponentFormattingOption.FullyDecoded)
-                path = query.queryItemValue("path", QUrl.ComponentFormattingOption.FullyDecoded)
+                query = parse_qs(url.query(QUrl.ComponentFormattingOption.FullyEncoded), keep_blank_values=True)
+                kind = query.get("kind", [""])[0]
+                path = query.get("path", [""])[0]
                 if url.path() == "/desktop/popup-browse":
                     QTimer.singleShot(0, lambda: self.owner.browse_popup_media(kind, path))
                 else:

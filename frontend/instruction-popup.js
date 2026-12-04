@@ -65,7 +65,7 @@ function renderBlock(block, popup, releaseMedia, preview = false) {
         item.alt = filename || popup.title;
     }
     figure.append(item);
-    if(preview && video){
+    if(preview && video && navigator.userAgent.includes('QtWebEngine')){
         const native=node('button','Play in native video preview');
         native.type='button';
         native.className='native-preview-video';
