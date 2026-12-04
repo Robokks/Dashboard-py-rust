@@ -1,5 +1,5 @@
 import {$, api, applyTheme, node} from '../common.js';
-import {createInstructionPopup} from '../instruction-popup.js?v=8';
+import {createInstructionPopup} from '../instruction-popup.js?v=9';
 
 applyTheme();
 window.addEventListener('storage', applyTheme);
@@ -318,7 +318,7 @@ function openItem(group,index){
                 window.location.assign('/desktop/popup-browse?'+new URLSearchParams({kind:kind.value,path:path.value}));
             };
             field('blink','Blink text',item.blink,{type:'checkbox'});
-            field('blink_ms','Blink interval (ms)',item.blink_ms,{type:'number',min:100,max:60000});
+            field('blink_ms','Blink ON / OFF interval (ms, minimum 500)',Math.max(500,Number(item.blink_ms)||750),{type:'number',min:500,max:60000});
             field('font_size','Font size (px)',item.font_size,{type:'number',min:8,max:192});
             field('color','Text colour (name or hex)',item.color);
             field('background','Background colour (name or hex)',item.background);
@@ -371,8 +371,14 @@ function removeItem(group,index){
 $('savePopups').onclick=async()=>{
     if(busy||!dirty())return;busy=true;setControls();setStatus('Validating configuration…');
     try{loadDefinitions(await api('/api/popup-config','PUT',{popups:definitions,previous:saved}));setStatus('Configuration saved.','ok')}
-    catch(e){setStatus(e.message,'error')}finally{busy=false;setControls()}
+    catch(e){
+        const message=e.message||'Configuration could not be saved.';
+        setStatus('Save failed: '+message,'error');
+        $('saveErrorMessage').textContent=message;
+        $('saveErrorDialog').showModal();
+    }finally{busy=false;setControls()}
 };
+$('closeSaveError').onclick=()=>$('saveErrorDialog').close();
 const preview=createInstructionPopup([],true,{preview:true});
 $('closePreview').onclick=()=>preview.close();
 $('previewPopup').onclick=()=>{

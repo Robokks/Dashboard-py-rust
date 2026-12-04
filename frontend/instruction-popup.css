@@ -45,8 +45,8 @@
   white-space: pre-wrap;
 }
 .instruction-text.attention { border-color: #c18410; }
-.instruction-text.attention > span { animation: instruction-pulse var(--blink-period, 1.5s) ease-in-out infinite; }
-@keyframes instruction-pulse { 50% { opacity: .72; } }
+.instruction-text.attention > span { animation: instruction-blink var(--blink-period, 1.5s) steps(1, end) infinite; }
+@keyframes instruction-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .instruction-text.attention > span { animation: none; } }
 .instruction-media { margin: 0; }
 .instruction-media img, .instruction-media video {

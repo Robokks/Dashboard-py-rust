@@ -23,7 +23,10 @@ function renderBlock(block, popup, releaseMedia, preview = false) {
         if (block.font_size) paragraph.style.fontSize = block.font_size + 'px';
         if (block.blink) {
             paragraph.classList.add('attention');
-            if (block.blink_ms) paragraph.style.setProperty('--blink-period', Math.max(750, block.blink_ms) + 'ms');
+            // The configured interval is the duration of each visible/hidden phase.
+            // Bound legacy fast settings to avoid rapid flashing.
+            const interval = Math.max(500, Math.min(60000, Number(block.blink_ms) || 750));
+            paragraph.style.setProperty('--blink-period', (2 * interval) + 'ms');
         }
         return paragraph;
     }

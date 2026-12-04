@@ -212,6 +212,23 @@ def test_popup_master_api(tmp_path, monkeypatch):
         assert edited.json()["popups"][0]["title"]=="Edited instruction"
         assert client.put("/api/popup-config",json={"popups":imported["popups"],"previous":imported["popups"]}).status_code==409
         assert client.put("/api/popup-config",json={"popups":imported["popups"],"previous":edited.json()["popups"]}).status_code==200
+        # Round-trip a newly created instruction through the exact editor payload.
+        import json
+        new_popup={"id":900,"trigger":"popup_id","value":900,"title":"New instruction",
+                   "enabled":True,"popup_type":"information","content":[{"type":"text",
+                   "text":"Verify mounting","blink":True,"blink_ms":750,"font_size":32,
+                   "color":"red","background":"#ffffff"}],"parameters":[],"parameter_options":{},"buttons":[]}
+        created=client.put("/api/popup-config",json={"popups":imported["popups"]+[new_popup],"previous":imported["popups"]})
+        assert created.status_code==200,created.text
+        persisted=json.loads(app.state.runtime.settings.path.read_text(encoding="utf8"))
+        assert persisted["popups"]==created.json()["popups"]
+        assert persisted["popups"][-1]["content"][0]["blink"] is True
+        assert persisted["popups"][-1]["content"][0]["blink_ms"]==750
+        invalid={**new_popup,"parameters":["not_a_mapped_tag"]}
+        rejected=client.put("/api/popup-config",json={"popups":imported["popups"]+[invalid],"previous":created.json()["popups"]})
+        assert rejected.status_code==400 and "not_a_mapped_tag" in rejected.text
+        assert client.get("/api/popup-config").json()==created.json()
+        assert client.put("/api/popup-config",json={"popups":imported["popups"],"previous":created.json()["popups"]}).status_code==200
         media = imported["popups"][0]["content"][1]["url"]
         assert client.get(media).status_code == 404
         path = app.state.runtime.data / "Images" / "Inspection.png"

@@ -509,7 +509,10 @@ async def edit_popup_config(request: Request, user=Depends(require("configure"))
             live_fields=[k for k,v in r.telegram.items() if type(v) in (int,float,str,bool)]
             popups=validate_popup_bindings(popups,r.settings.value["tags"],r.sim_plc.mapping["rows"],live_fields)
             saved=await asyncio.to_thread(r.settings.save,{**r.settings.value,"popups":popups})
-        except (ValueError,TypeError,KeyError) as exc:raise HTTPException(400,str(exc)) from exc
+        except (ValueError,TypeError,KeyError,AttributeError,OverflowError) as exc:
+            raise HTTPException(400,str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(503,"Cannot write popup settings. Check disk space and write permissions in the Dashboard data folder.") from exc
         r.audit.add(user["name"],"popup configuration edited",len(popups))
     return {"popups":saved["popups"]}
 

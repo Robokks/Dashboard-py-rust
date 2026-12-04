@@ -184,6 +184,10 @@ def main():
                         child.locator("#previewPopup").click()
                         child.locator("#instruction").wait_for(state="visible")
                         assert child.locator("#popupTitle").inner_text() == "QA copy"
+                        # Confirm the configured text actually switches fully off and back on.
+                        child.emulate_media(reduced_motion="no-preference")
+                        child.wait_for_function("getComputedStyle(document.querySelector('#popupMessage .attention > span')).opacity === '0'")
+                        child.wait_for_function("getComputedStyle(document.querySelector('#popupMessage .attention > span')).opacity === '1'")
                         assert child.locator("#popupValues > div").count() == 2
                         child.locator("#popupButtons button").first.click()
                         assert "No PLC write" in child.locator("#popupStatus").inner_text()
@@ -196,8 +200,25 @@ def main():
                         child.locator("#edit-path").fill("Images/QA.png")
                         assert child.locator("#edit-path").input_value() == "Images/QA.png"
                         child.locator("#cancelEdit").click()
+                        # Persist a new popup with a modified instruction, not only an existing title.
+                        child.locator('[data-group="content"]').get_by_role("button",name="Edit",exact=True).first.click()
+                        child.locator("#edit-text").fill("QA saved blinking instruction")
+                        child.locator("#edit-blink").check()
+                        child.locator("#edit-blink_ms").fill("750")
+                        child.locator("#applyDefinition").click()
+                        child.locator("#savePopups").click()
+                        child.wait_for_function("document.getElementById('importStatus').dataset.state === 'ok'")
+                        child.reload()
+                        child.locator("#popupList option").nth(1).wait_for(state="attached")
+                        child.locator("#popupList").select_option("106")
+                        child.locator("#previewPopup").click()
+                        child.locator("#instruction").wait_for(state="visible")
+                        assert "QA saved blinking instruction" in child.locator("#popupMessage").inner_text()
+                        child.locator("#closePreview").click()
                         child.locator("#deletePopup").click()
                         child.locator("#confirmAction").click()
+                        child.locator("#savePopups").click()
+                        child.wait_for_function("document.getElementById('importStatus').dataset.state === 'ok'")
                         child.locator('[data-definition-view="all"]').click()
                         assert child.locator("#popupList option").count() == 1
                         for width,height in ((960,640),(800,500)):
