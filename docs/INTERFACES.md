@@ -24,5 +24,14 @@ Fault_Master.xls/CSV: FaultID, FaultName, Cause, Remedies.
 Step_Master.xls/CSV: StepNumber, Description.
 Interlock_Master.xls/CSV: InterlockID, Description; no-interlock sentinel site defined.
 Popup_Master.xls: Popups (ID, TriggerType, TriggerValue, Title, Enabled); Content (ID, Order, Type, TextOrPath, Blink, interval, font/color, autoplay/loop/audio); Parameters (ID, tag key, alias, unit, limits, order); Buttons (ID, label, write enabled, approved destination tag/address, type, value, order). No close-on-response field. Local media only; validate file locations and allowed actions.
+
+Use **Popup config → Import file** while the sequence and logging are idle. The desktop
+accepts XLS, XLSX or a CSV file from **Download CSV template**. The import replaces the
+active project's popup catalog. Edit and reimport the file to apply later changes.
+An absolute media path points to a file on this PC. A relative media path starts in
+the active project's data folder. The simulator validates button writes against its
+permitted destinations and keeps each instruction open until its trigger changes,
+a fault occurs or the sequence ends.
+
 Barcode map: scanning order, required field, framing/validation pattern, digit extraction start/length, exact part/serial key, profile ID/revision; ambiguous matches rejected; test sample option. Serial-only and part-then-serial confirmed, other orders optional.
 Test config: independent regular/critical intervals, max file bytes, post-trigger seconds, enabled, output folder; critical retention 3600s; COM options, PLC/network, external paths, shift times, GUI/diagnostics and database settings. Save/load atomically. Configuration examples are non-production.

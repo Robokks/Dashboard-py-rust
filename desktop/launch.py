@@ -2,18 +2,34 @@
 import sys
 import os
 import ctypes
+import re
 import socket
 import threading
 import time
 from pathlib import Path
 import uvicorn
-from PySide6.QtCore import Qt, QUrl, QTimer
-from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox
-from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
+from PySide6.QtCore import QEvent, QProcess, Qt, QUrl, QTimer
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QWidget
+from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEnginePage, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from desktop.app import app, ROOT
 from desktop.profile import load_profile
 from desktop.splash import StartupSplash
+
+
+TOOL_WINDOW_SIZES = {
+    "/tools/download": (720, 440),
+    "/tools/settings": (960, 600),
+    "/tools/popups": (960, 640),
+}
+
+
+PAGE_ZOOM_KEYS = {Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus,
+                  Qt.Key.Key_Underscore, Qt.Key.Key_0}
+PAGE_ZOOM_EVENTS = frozenset({
+    QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress, QEvent.Type.Wheel,
+    QEvent.Type.NativeGesture, QEvent.Type.TouchBegin, QEvent.Type.TouchUpdate,
+})
 
 
 class LocalPage(QWebEnginePage):
@@ -60,22 +76,57 @@ class DesktopWindow(QWebEngineView):
         self.setWindowTitle("Dashboard")
         profile = root.page().profile() if root else self.page().profile()
         self.setPage(LocalPage(profile, self))
+        self.page().zoomFactorChanged.connect(self.restore_desktop_scale)
+        self.loadFinished.connect(self.restore_desktop_scale)
+        self.setZoomFactor(1.0)
+        # The web engine delivers input to a child widget inside this window.
+        QApplication.instance().installEventFilter(self)
         self.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
         self.page().windowCloseRequested.connect(self.close)
+        self.page().newWindowRequested.connect(self.open_tool_window)
         self.titleChanged.connect(self.setWindowTitle)
         if root is None:
             profile.downloadRequested.connect(self.save_download)
+            from desktop.popup_video import PopupVideoBridge
+            self.popup_video = PopupVideoBridge(self, app, ROOT / "frontend")
 
-    def createWindow(self, window_type):
-        # Tool navigation runs in a real top-level desktop window, not an operator tab.
+    def restore_desktop_scale(self):
+        if self.zoomFactor() != 1.0:
+            self.setZoomFactor(1.0)
+
+    def eventFilter(self, watched, event):
+        kind = event.type()
+        if kind not in PAGE_ZOOM_EVENTS or not isinstance(watched, QWidget):
+            return super().eventFilter(watched, event)
+        if watched is not self and not self.isAncestorOf(watched):
+            return super().eventFilter(watched, event)
+
+        if kind in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
+            is_zoom = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier
+                           and event.key() in PAGE_ZOOM_KEYS)
+        elif kind == QEvent.Type.Wheel:
+            is_zoom = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        elif kind == QEvent.Type.NativeGesture:
+            is_zoom = event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture
+        else:
+            is_zoom = len(event.points()) > 1
+
+        if is_zoom:
+            event.accept()
+            return True
+        return super().eventFilter(watched, event)
+
+    def open_tool_window(self, request):
+        # The request identifies the tool before the native window is shown.
         child = DesktopWindow(self.port, self.root)
         screen = self.screen() or QApplication.primaryScreen()
         bounds = screen.availableGeometry()
-        child.resize(min(1180, max(400, bounds.width()-32)), min(780, max(300, bounds.height()-64)))
+        width, height = TOOL_WINDOW_SIZES.get(request.requestedUrl().path(), (1180, 780))
+        child.resize(min(width, max(400, bounds.width()-32)), min(height, max(300, bounds.height()-64)))
         child.move(bounds.center()-child.rect().center())
         self.root.children_windows.append(child)
+        request.openIn(child.page())
         child.show()
-        return child
 
     def closeEvent(self, event):
         if self is self.root:
@@ -83,6 +134,7 @@ class DesktopWindow(QWebEngineView):
             if runtime and (runtime.telegram.get("sequence_on") or runtime.logger.status()["state"]=="recording"):
                 QMessageBox.warning(self,"Test active","Finish the active test and logging before exiting.")
                 event.ignore();return
+            self.popup_video.clear()
             for child in list(self.children_windows):
                 child.close()
         elif self in self.root.children_windows:
@@ -103,9 +155,18 @@ class DesktopWindow(QWebEngineView):
             menu.exec(event.globalPos())
 
     def save_download(self, request):
-        if request.page() is None:
+        page = request.page()
+        if page is None:
             request.cancel()
             return
+        url = request.url()
+        open_in_notepad = (
+            os.name == "nt"
+            and page.url().path() == "/tools/logs"
+            and (url.scheme(), url.host(), url.port()) == ("http", "127.0.0.1", self.port)
+            and re.fullmatch(r"/api/logs/[^/]+/export/txt", url.path()) is not None
+            and request.mimeType().split(";", 1)[0] == "text/plain"
+        )
         path, _ = QFileDialog.getSaveFileName(self, "Save export", request.suggestedFileName())
         if not path:
             request.cancel()
@@ -113,7 +174,17 @@ class DesktopWindow(QWebEngineView):
         destination = Path(path)
         request.setDownloadDirectory(str(destination.parent))
         request.setDownloadFileName(destination.name)
+        if open_in_notepad:
+            request.stateChanged.connect(lambda state: self.open_notepad_export(state, destination))
         request.accept()
+
+    def open_notepad_export(self, state, destination):
+        if state != QWebEngineDownloadRequest.DownloadState.DownloadCompleted:
+            return
+        executable = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "notepad.exe"
+        started, _ = QProcess.startDetached(str(executable), [str(destination)])
+        if not started:
+            QMessageBox.warning(self, "Open in Notepad", "Windows could not open the saved text file in Notepad.")
 
 
 def main():

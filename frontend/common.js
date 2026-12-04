@@ -1,8 +1,8 @@
 // Shared same-origin API and basic DOM helpers.
 export const $=id=>document.getElementById(id);
 export const node=(tag,text)=>{const el=document.createElement(tag);el.textContent=text??'';return el};
-export async function api(path,method="GET",body){
-    const r=await fetch(path,{method,headers:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});
+export async function api(path,method="GET",body,signal){
+    const r=await fetch(path,{method,signal,headers:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});
     if(!r.ok){let msg='Request failed ('+r.status+')';try{msg=(await r.json()).detail||msg}catch{}throw Error(msg)}
     return r.json();
 }

@@ -7,36 +7,42 @@
   <link rel="stylesheet" href="/assets/style.css">
 </head>
 <body class="login-page light">
-  <main class="login-shell">
-    <div class="login-brand">
-      <strong>DYNASPEDE</strong>
-      <small>Integrated Systems Pvt. Ltd.</small>
-    </div>
-    <div class="login-form">
-      <h1>Operator login</h1>
-      <p id="loginRig" class="muted">Test rig dashboard</p>
-      <form id="loginForm">
-        <label for="loginName">Username</label>
-        <input id="loginName" name="username" autocomplete="username" value="admin" required>
-        <label for="loginPassword">Password</label>
-        <div class="password-field">
-          <input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
-          <button id="showPassword" type="button" aria-label="Show password" aria-pressed="false" title="Show password">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
-          </button>
+  <div class="login-layout">
+    <div class="login-client"><img id="loginClientLogo" alt="" hidden></div>
+    <main class="login-content">
+      <h1 id="loginRig">Test rig dashboard</h1>
+      <div class="login-shell">
+        <div class="login-form">
+          <h2 id="loginHeading">Operator login</h2>
+          <form id="loginForm" method="post" aria-labelledby="loginHeading">
+            <label for="loginName">Username</label>
+            <input id="loginName" name="username" autocomplete="username" value="admin" required>
+            <label for="loginPassword">Password</label>
+            <div class="password-field">
+              <input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
+              <button id="showPassword" type="button" aria-label="Show password" aria-pressed="false" title="Show password">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
+            <p id="loginError" role="alert"></p>
+            <button id="loginSubmit" class="primary" type="submit">Sign in</button>
+          </form>
+          <details class="login-help">
+            <summary>First-time login help</summary>
+            <p>Use the generated administrator password in:</p>
+            <code id="passwordLocation">Loading project…</code>
+            <p>If a custom password or data directory was configured, use that instead.</p>
+          </details>
         </div>
-        <p id="loginError" role="alert"></p>
-        <button id="loginSubmit" class="primary" type="submit">Sign in</button>
-      </form>
-      <details class="login-help">
-        <summary>First-time login help</summary>
-        <p>Use the generated administrator password in:</p>
-        <code id="passwordLocation">Loading project…</code>
-        <p>If a custom password or data directory was configured, use that instead.</p>
-      </details>
+      </div>
+    </main>
+    <div class="login-bottom">
+      <aside class="login-company" aria-label="Dynaspede company information">
+        <img src="/assets/dynaspede-brand-2026.png" alt="Dynaspede Integrated Systems company information, copyright 2026">
+      </aside>
+      <time id="loginClock" class="login-clock"><strong id="loginTime"></strong><span id="loginDate"></span></time>
     </div>
-    <footer class="login-footer"><span>Test facility dashboard</span><span class="sim-label">SIMULATION</span></footer>
-  </main>
+  </div>
   <script type="module" src="/assets/login.js"></script>
 </body>
 </html>

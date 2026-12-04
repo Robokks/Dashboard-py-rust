@@ -1,3 +1,80 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TDMS viewer | Dynaspede</title><link rel="stylesheet" href="/assets/style.css"></head><body class="tool-window"><header class="tool-header"><div><span class="eyebrow">DYNASPEDE / ENGINEERING</span><h1>TDMS viewer</h1></div><button class="quiet" id="closeTool">Close window</button></header><main><section id="logs"><div class="split"><div class="card"><h2>TDMS data</h2><canvas id="logChart"></canvas><div style="overflow:auto;max-height:400px"><table id="logTable"></table></div></div><div class="card"><h3>Recorded tests</h3><button id="refreshLogs">Refresh</button><label>Year<select id="logYear"></select></label><label>Date<select id="logDate"></select></label><label>Serial / repeat<select id="logList"></select></label><label>Channels<select id="logChannels" multiple size="6"></select></label><small>All channels when no selection is made.</small><label>Start sample<input id="logStart" type="number" min="0" value="0"></label><label>Samples<input id="logCount" type="number" min="1" max="100000" value="1000"></label><button id="showLog">Display</button><button id="logExcel">Excel</button><button id="logText">TXT</button></div></div></section><p id="error" role="status"></p></main>
-<script type="module" src="/assets/tools/logs.js"></script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TDMS Viewer | Dashboard</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <link rel="stylesheet" href="/assets/tools/logs.css">
+</head>
+<body class="tool-window log-window">
+  <header class="tool-header log-header">
+    <h1>TDMS Viewer</h1>
+    <div class="log-actions" role="group" aria-label="TDMS commands">
+      <button type="button" class="log-export" id="logExcel" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="5" y="3" width="15" height="18" rx="2"/>
+          <path d="M10 3v18M10 8h10M10 13h10M10 17h10M14 3v18"/>
+        </svg>
+        Export to Excel
+      </button>
+      <button type="button" class="log-export" id="logText" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="5" y="4" width="15" height="17" rx="2"/>
+          <path d="M8 2v4M12.5 2v4M17 2v4M8 10h9M8 14h9M8 18h5"/>
+        </svg>
+        Export to Notepad
+      </button>
+      <button type="button" class="quiet" id="closeTool">Close window</button>
+    </div>
+  </header>
+  <main class="log-layout" id="logs">
+    <aside class="card log-sidebar" id="logSelection" aria-labelledby="logSelectionTitle">
+      <div class="log-sidebar-heading">
+        <h2 id="logSelectionTitle">Recorded tests</h2>
+        <button type="button" id="refreshLogs" class="quiet">Refresh</button>
+      </div>
+      <form id="logForm">
+        <div class="log-field-pair">
+          <label for="logYear">Year<select id="logYear" disabled></select></label>
+          <label for="logDate">Date<select id="logDate" disabled></select></label>
+        </div>
+        <label for="logList">Serial / repeat<select id="logList" disabled></select></label>
+        <label for="logChannels">Channels<select id="logChannels" multiple size="6" aria-describedby="logChannelHint" disabled></select></label>
+        <p class="muted log-hint" id="logChannelHint">All channels when none are selected. Use Ctrl to select multiple channels.</p>
+        <div class="log-field-pair">
+          <label for="logStart">Start sample<input id="logStart" type="number" min="0" value="0" required></label>
+          <label for="logCount">Samples<input id="logCount" type="number" min="1" max="100000" value="1000" required></label>
+        </div>
+        <button type="submit" class="primary" id="showLog" disabled>Display data</button>
+      </form>
+    </aside>
+    <section class="card log-workspace" id="logWorkspace" aria-label="TDMS data">
+      <div class="log-views" role="tablist" aria-label="Data view">
+        <button type="button" role="tab" id="graphTab" aria-controls="graphPanel" aria-selected="true">Graph</button>
+        <button type="button" role="tab" id="tableTab" aria-controls="tablePanel" aria-selected="false" tabindex="-1">Table</button>
+      </div>
+      <p id="logStatus" class="log-workspace-status" role="status">Loading recorded tests…</p>
+      <p id="error" role="alert" hidden></p>
+      <section class="log-view" id="graphPanel" role="tabpanel" aria-labelledby="graphTab" tabindex="0">
+        <p class="log-empty" id="graphEmpty">Select a recorded test to view its graph.</p>
+        <div class="log-figure" id="logFigure" hidden>
+          <div class="log-chart-frame">
+            <canvas id="logChart" role="img" aria-label="Recorded samples plotted by channel" aria-describedby="logChartHint"></canvas>
+          </div>
+          <p id="logChartHint" class="muted">Each trace is scaled to its own minimum and maximum.</p>
+          <ul id="logLegend" class="log-legend" aria-label="Graph channels and value ranges"></ul>
+        </div>
+      </section>
+      <section class="log-view" id="tablePanel" role="tabpanel" aria-labelledby="tableTab" tabindex="0" hidden>
+        <p class="log-empty" id="tableEmpty">Select a recorded test to view its samples.</p>
+        <div class="log-table-region" id="logTableRegion" role="region" aria-label="Recorded sample table" tabindex="0" hidden>
+          <table id="logTable" class="engineering-table" aria-label="Recorded samples"></table>
+        </div>
+        <p class="muted" id="logTableNote" hidden></p>
+      </section>
+    </section>
+  </main>
+  <script type="module" src="/assets/tools/logs.js"></script>
+</body>
+</html>

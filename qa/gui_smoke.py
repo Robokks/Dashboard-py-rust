@@ -56,11 +56,13 @@ def main():
                 page.locator("#loginSubmit").click()
                 page.wait_for_url("http://127.0.0.1:18765/")
                 page.wait_for_function("document.getElementById('health')?.textContent.includes('online')")
-                assert page.locator("[role=tab]").count() == 3
+                assert page.locator("#operatorScreen option").count() == 3
+                assert page.locator("[role=tab]").count() == 0
+                assert page.locator("#resultParameters").is_hidden()
                 assert page.locator("#rigTitle").inner_text() == "Seal Press Test Rig"
                 assert page.locator("#pressMimic").is_visible()
                 assert not page.locator("#legacyMimic").is_visible()
-                assert page.locator("#metrics .card").count() == 4
+                assert page.locator("#metrics .card").count() == 5
                 assert page.locator("body").evaluate("(el)=>el.classList.contains('light')")
                 assert page.locator(".sim").count() == 0
 
@@ -73,7 +75,7 @@ def main():
                                 fits: nav.scrollWidth <= nav.clientWidth + 1,
                                 maxIcon: Math.max(...buttons.map(b => b.querySelector('svg').getBoundingClientRect().width))};
                     }""")
-                    assert result["count"] == 10, result
+                    assert result["count"] == 11, result
                     assert result["sameRow"] and result["fits"], result
                     assert result["height"] <= 50 and result["maxIcon"] == 24, result
 
@@ -81,7 +83,7 @@ def main():
                 page.screenshot(path=str(output / "02-main-idle.png"))
 
                 def open_tool(name):
-                    selected = page.locator('[role=tab][aria-selected=true]').get_attribute("data-page")
+                    selected = page.locator("#operatorScreen").input_value()
                     with page.expect_popup() as pop:
                         page.locator(f'[data-tool="{name}"]').click()
                     child = pop.value
@@ -89,13 +91,17 @@ def main():
                     assert child.url.endswith("/tools/" + name)
                     child.locator("#closeTool").wait_for()
                     child.wait_for_function("document.body.classList.contains('light')")
-                    assert page.locator('[role=tab][aria-selected=true]').get_attribute("data-page") == selected
-                    assert child.locator("[role=tab]").count() == 0
+                    assert page.locator("#operatorScreen").input_value() == selected
+                    assert child.locator("[role=tab]").count() == (3 if name == "settings" else 0)
                     return child
 
-                for name in ("download", "settings", "tags", "diag", "io", "reports", "logs", "users", "fault"):
+                for name in ("download", "settings", "popups", "tags", "diag", "io", "reports", "logs", "users", "fault"):
                     child = open_tool(name)
                     child.wait_for_timeout(350)
+                    if name == "popups":
+                        child.locator("#popupList option").first.wait_for(state="attached")
+                        assert child.locator("#definitionTitle").inner_text() == "Component inspection"
+                        assert child.locator("#importFile").is_disabled()
                     if name == "tags":
                         child.locator('[data-group="Calibration"]').wait_for()
                         child.locator("#addTag").click()
@@ -227,7 +233,7 @@ def main():
                 }""")
                 page.screenshot(path=str(output / "04-main-running.png"))
                 for screen in ("trend", "digital"):
-                    page.locator(f'[data-page="{screen}"]').click()
+                    page.locator("#operatorScreen").select_option(screen)
                     page.locator("#" + screen).wait_for(state="visible")
                     page.wait_for_timeout(400)
                     page.screenshot(path=str(output / (screen + ".png")))
@@ -244,7 +250,7 @@ def main():
                 page.locator("#displayConfig").wait_for(state="hidden")
                 page.locator("#digitalPage").select_option("1")
                 assert page.locator(".digital-name").first.inner_text() == "Input speed"
-                page.locator('[data-page="trend"]').click()
+                page.locator("#operatorScreen").select_option("trend")
                 page.locator("#trendConfigure").click()
                 page.locator("#displayConfig").wait_for(state="visible")
                 page.locator("#addTrendPlot").click()
@@ -253,7 +259,7 @@ def main():
                 page.locator("#saveDisplayConfig").click()
                 page.locator("#displayConfig").wait_for(state="hidden")
                 assert "Additional plot" in page.locator("#trendLegend").inner_text()
-                page.locator('[data-page="main"]').click()
+                page.locator("#operatorScreen").select_option("main")
                 click_action("#popupTest")
                 page.locator("#instruction").wait_for(state="visible")
                 page.screenshot(path=str(output / "instruction.png"))
@@ -280,8 +286,16 @@ def main():
                     page.screenshot(path=str(output / f"fault-active-{width}x{height}.png"))
                 page.set_viewport_size({"width":1440,"height":900})
                 page.screenshot(path=str(output / "fault-active.png"))
-                click_action("#clear")
+                page.locator("#exit").click()
                 page.locator("#fault").wait_for(state="hidden")
+                with page.expect_response(lambda response: response.url.endswith("/api/sim")
+                                          and response.request.post_data_json == {"action": "fault_ack"}) as reset:
+                    page.locator("#faultReset").click()
+                assert reset.value.ok
+                page.wait_for_function("document.getElementById('faultResetStatus').textContent.includes('pulse sent')")
+                assert page.locator("#status").inner_text() == "MACHINE FAULT"
+                click_action("#clear")
+                page.wait_for_function("document.getElementById('faultReset').disabled")
                 click_action('[data-act="stop"]')
                 sim.close()
 
@@ -295,10 +309,10 @@ def main():
                 for width,height in ((1024,600),(1280,720),(1366,768)):
                     page.set_viewport_size({"width":width,"height":height})
                     for screen in ("main","digital","trend"):
-                        page.locator(f'[data-page="{screen}"]').click()
+                        page.locator("#operatorScreen").select_option(screen)
                         assert page.locator(".operator-main").evaluate("el => el.clientWidth >= el.scrollWidth - 1")
                         assert page.locator("#closeApp").is_visible()
-                    page.locator('[data-page="main"]').click()
+                    page.locator("#operatorScreen").select_option("main")
                     page.screenshot(path=str(output / f"responsive-{width}x{height}.png"))
                 page.set_viewport_size({"width": 1280, "height": 720})
                 assert_compact_toolbar()

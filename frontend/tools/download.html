@@ -1,3 +1,40 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Download window | Dynaspede</title><link rel="stylesheet" href="/assets/style.css"></head><body class="tool-window engineering-window"><header class="tool-header"><div><span class="eyebrow">DYNASPEDE / ENGINEERING</span><h1>Download window</h1></div><button class="quiet" id="closeTool">Close window</button></header><main><div class="engineering-split download-layout"><article class="card"><h3>Download selection</h3><div class="download-groups">
-<label class="download-group"><input type="checkbox" id="dlCalibration" ><strong>Calibration</strong><span class="diag-status" id="dlCalibrationStatus">Not sent</span></label><label class="download-group"><input type="checkbox" id="dlSetup" ><strong>System setup</strong><span class="diag-status" id="dlSetupStatus">Not sent</span></label><label class="download-group"><input type="checkbox" id="dlProfile" checked><strong>Profile</strong><span class="diag-status" id="dlProfileStatus">Not sent</span></label>
-<label id="tripOption" class="download-group" hidden><input type="checkbox" id="dlTrip"><strong>Trip limits</strong><span class="diag-status" id="dlTripStatus">Not sent</span></label></div><p class="muted">Master data is not a separate downloadable recipe group in this simulator.</p></article><article class="card"><label for="recipeName">Profile / recipe</label><select id="recipeName"></select><h3>Download status</h3><div id="downloadLog" class="download-log" role="log" aria-live="polite">Select a profile and groups to download.</div></article></div><div class="engineering-toolbar"><button id="downloadRecipe" class="primary" disabled>↓ Download selected</button><span class="muted" id="downloadHealth">Waiting for simulator connection</span></div><p id="error" role="status"></p></main><script type="module" src="/assets/tools/download.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Download window | Dashboard</title>
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body class="tool-window engineering-window download-window">
+  <header class="tool-header">
+    <h1>Download window</h1>
+    <button type="button" id="closeTool">Close window</button>
+  </header>
+  <main>
+    <div class="download-layout">
+      <section class="card" aria-labelledby="downloadGroupsTitle">
+        <h2 id="downloadGroupsTitle">Download selection</h2>
+        <div class="download-groups">
+          <label class="download-group"><input type="checkbox" id="dlCalibration"><strong>Calibration</strong><span class="diag-status" id="dlCalibrationStatus">Not sent</span></label>
+          <label class="download-group"><input type="checkbox" id="dlSetup"><strong>System setup</strong><span class="diag-status" id="dlSetupStatus">Not sent</span></label>
+          <label class="download-group"><input type="checkbox" id="dlProfile" checked><strong>Profile</strong><span class="diag-status" id="dlProfileStatus">Not sent</span></label>
+          <label class="download-group" id="tripOption" hidden><input type="checkbox" id="dlTrip"><strong>Trip limits</strong><span class="diag-status" id="dlTripStatus">Not sent</span></label>
+        </div>
+      </section>
+      <section class="card" aria-labelledby="downloadLogTitle">
+        <label for="recipeName">Profile / recipe</label>
+        <select id="recipeName"></select>
+        <h2 id="downloadLogTitle">Download status</h2>
+        <div id="downloadLog" class="download-log" role="log" aria-live="polite" aria-labelledby="downloadLogTitle" tabindex="0">Select a profile and groups to download.</div>
+      </section>
+    </div>
+    <footer class="engineering-toolbar">
+      <button type="button" id="downloadRecipe" class="primary" disabled>Download selected</button>
+      <span class="muted" id="downloadHealth">Waiting for simulator connection</span>
+    </footer>
+    <p id="error" role="status"></p>
+  </main>
+  <script type="module" src="/assets/tools/download.js"></script>
+</body>
+</html>

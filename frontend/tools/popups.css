@@ -1,0 +1,55 @@
+.popup-config .tool-header { padding: 12px 18px; }
+.popup-config .tool-header h1, .popup-config h2, .popup-config h3 { margin: 0; }
+.popup-config main { display: grid; gap: 12px; max-width: 1440px; padding: 14px 18px 20px; }
+.popup-config .card { padding: 16px; }
+.popup-config h2 { font-size: 16px; }
+.popup-config h3 { margin: 0 0 6px; font-size: 14px; }
+.popup-config label { margin: 0 0 4px; font-weight: 600; }
+.import-card .panel-heading { flex-wrap: wrap; gap: 6px 12px; margin: 0; }
+.import-card a { color: var(--accent); font-weight: 600; }
+.import-card p { margin: 8px 0 12px; }
+.file-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
+.file-actions input { flex: 1 1 280px; min-width: 0; padding: 5px; background: var(--bg); }
+.file-actions input::file-selector-button {
+  margin-right: 8px; padding: 4px 10px; font: inherit; color: var(--fg); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 3px; cursor: pointer;
+}
+.file-actions button:disabled { cursor: default; }
+.popup-config #importStatus { margin: 6px 0 0; overflow-wrap: anywhere; color: var(--muted); }
+.popup-config #importStatus[data-state="error"] { color: #ffa8a8; }
+.popup-config.light #importStatus[data-state="error"] { color: #a52118; }
+.popup-config #importStatus[data-state="ok"] { color: #8edab2; }
+.popup-config.light #importStatus[data-state="ok"] { color: #19643e; }
+.import-card details { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+.import-card summary { color: var(--accent); cursor: pointer; width: fit-content; font-weight: 600; }
+.format-guide { display: grid; grid-template-columns: minmax(135px,1fr) 2fr; gap: 5px 14px; margin: 12px 0; }
+.format-guide dt { font-weight: 600; }
+.format-guide dd { margin: 0; }
+.popup-config .definitions {
+  display: grid; grid-template-columns: minmax(155px,26%) minmax(0,1fr);
+  gap: 16px; align-content: start;
+}
+.definitions aside { min-width: 0; padding-right: 14px; border-right: 1px solid var(--line); }
+.definitions h2 label { margin: 0; }
+.definitions aside p { margin: 3px 0 8px; }
+.definitions select { display: block; width: 100%; padding: 3px; }
+.definitions option { padding: 5px; }
+.definition-detail { min-width: 0; }
+.definition-detail p { margin: 3px 0 12px; }
+#definitionTitle, #definitionTrigger { overflow-wrap: anywhere; }
+#definitionTrigger { color: var(--muted); }
+.definition-group { margin-top: 14px; }
+.definition-group .table-wrap { overflow-x: auto; }
+.definition-group th { position: static; }
+.definition-group td { vertical-align: top; }
+.definition-group td:first-child { font-weight: 550; }
+.definition-group .engineering-table td { min-width: 0; }
+.definition-group .engineering-table th { white-space: normal; }
+@media (max-width: 640px) {
+  .popup-config main { padding: 10px; }
+  .popup-config .card { padding: 12px; }
+  .popup-config .definitions, .format-guide { grid-template-columns: minmax(0,1fr); }
+  .definitions aside { border: 0; border-bottom: 1px solid var(--line); padding: 0 0 10px; }
+  .definitions select { max-height: 6rem; }
+  .format-guide dt:not(:first-child) { margin-top: 5px; }
+}

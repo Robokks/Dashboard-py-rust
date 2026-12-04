@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 from copy import deepcopy
+from .popup_config import normalize_popups
 
 DEFAULTS = {
     "regular": {"enabled": True, "interval_ms": 100, "max_mb": 100, "post_sec": 2, "folder": "regular"},
@@ -10,7 +11,7 @@ DEFAULTS = {
     "recipes": {"DEMO": {"profile": [1000, 200], "setup": [1, 2], "calibration": [1.0, 0.0], "trip_limits": {"minimum": [0.0,0.0], "maximum": [100.0,100.0], "enabled": [True,True]}}},
     "popups": [{"id": 105, "trigger": "popup_id", "value": 105, "title": "Component inspection",
                 "message": "Verify the component mounting", "blink": True, "media": "", "parameters": ["speed","pressure"],
-                "buttons": [{"label": "OK", "address": "SIM.OK", "value": True},{"label": "Reject", "address": "SIM.REJECT", "value": True}]}],
+                "buttons": [{"label": "OK", "display_label": "Confirm mounting", "address": "SIM.OK", "value": True},{"label": "Reject", "address": "SIM.REJECT", "value": True}]}],
     "tags": [],
 }
 def validate(config):
@@ -48,16 +49,7 @@ def validate(config):
             raise ValueError("Recipe groups required")
         if not all(isinstance(x,(int,float,bool,str,list,dict)) for x in recipe.values()):
             raise ValueError("Invalid recipe data")
-    seen=set()
-    for p in config["popups"]:
-        key=(p["trigger"],p["value"])
-        if p["trigger"] not in ("popup_id","step") or type(p["value"]) is not int or key in seen:
-            raise ValueError("Invalid or duplicate popup trigger")
-        seen.add(key)
-        if any(not str(b["address"]).startswith("SIM.") for b in p["buttons"]):
-            raise ValueError("Only simulator write addresses are allowed")
-        if p.get("media") and not str(p["media"]).startswith("/assets/"):
-            raise ValueError("Only bundled local media supported")
+    config["popups"] = normalize_popups(config["popups"])
     from .tag_workbook import validate_tags
     validate_tags(config["tags"])
     json.dumps(config,allow_nan=False)

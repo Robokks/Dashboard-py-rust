@@ -31,8 +31,21 @@ def test_auth_and_integration(tmp_path,monkeypatch):
             return res.json()
         send("start");send("request",command=1);send("barcode",serial="123",part="P",model="M")
         send("request",command=2);uid=send("timestamp")["test"]["id"]
-        send("popup",id=105);assert send("popup_response",id=105,button="OK")["popup"]["id"]==105
-        send("popup",id=0);send("request",command=6);assert send("datalog")["telegram"]["pc_ack"]==6
+        occurrence=send("popup",id=105)["popup"]["occurrence"]
+        before_clear=send("popup_response",id=105,occurrence=occurrence,button="OK")
+        assert before_clear["popup"]["id"]==105
+
+        mismatch=c.post("/api/sim",json={"action":"clear_popup","id":105,"trigger":"popup_id","value":106})
+        assert mismatch.status_code==409,mismatch.text
+        assert c.get("/api/state").json()["popup"]==before_clear["popup"]
+
+        cleared=send("clear_popup",id=105,trigger="popup_id",value=105)
+        assert cleared["popup"] is None
+        assert cleared["telegram"]["sequence_on"] is True
+        assert cleared["telegram"]["pc_ack"]==before_clear["telegram"]["pc_ack"]
+        assert cleared["sim_writes"]==before_clear["sim_writes"]
+
+        send("request",command=6);assert send("datalog")["telegram"]["pc_ack"]==6
         send("stop")
         detail=c.get("/api/reports/"+uid).json()
         assert detail["general"]["operator"]=="admin"

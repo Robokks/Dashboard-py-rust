@@ -9,14 +9,49 @@ export function createPressMimic(doc,config){
     const el=id=>doc.getElementById(id);
     let lastFresh=0,lastRevision=null;
     const axes=[['lh',1,config?.lh],['rh',-1,config?.rh]];
-    function stale(){el('pressFeedbackStatus').textContent='STALE FEEDBACK · last valid geometry held';for(const [side] of axes)el(side+'Feedback').textContent='STALE';}
+    const lamps=[...el('pressTower').querySelectorAll('[data-lamp]')];
+    const towerFeedback=el('towerFeedback');
+    const workpiece=el('pressWorkpiece');
+    const presence=el('pressPresence');
+    const presenceLabels={
+        waiting:'Awaiting presence input',
+        unmapped:'Presence input unmapped',
+        unavailable:'Presence unavailable',
+        stale:'Presence feedback stale',
+        invalid:'Presence feedback invalid',
+        on:'Part present',
+        off:'Fixture empty'
+    };
+    let towerState;
+    function renderTower(state){
+        if(state===towerState)return;
+        towerState=state;
+        for(const lamp of lamps)lamp.setAttribute('aria-current',String(lamp.dataset.lamp===state));
+        const active=lamps.find(lamp=>lamp.dataset.lamp===state);
+        towerFeedback.textContent=active?active.textContent.trim():state==='stale'?'Feedback stale':'Status unavailable';
+        towerFeedback.classList.toggle('tower-feedback-announcement',!!active);
+    }
+    function stale(){
+        el('pressFeedbackStatus').textContent='STALE FEEDBACK · last valid geometry held';
+        for(const [side] of axes)el(side+'Feedback').textContent='STALE';
+        renderTower('stale');
+    }
     return {
         stale,
+        updatePresence(state){
+            if(presence.dataset.state===state)return;
+            workpiece.toggleAttribute('hidden',state!=='on');
+            presence.dataset.state=state;
+            presence.textContent=presenceLabels[state];
+        },
         watchdog(){if(lastFresh&&Date.now()-lastFresh>1000)stale();},
         update(sample,valid){
             if(!valid){lastRevision=null;stale();return;}
             if(sample.revision===lastRevision){this.watchdog();return;}
             lastRevision=sample.revision;lastFresh=Date.now();
+            // Canonical telegram bench_status: 0 idle, 1 running, 2 fault.
+            const state=Number.isInteger(sample.bench_status)?['idle','run','fault'][sample.bench_status]:undefined;
+            renderTower(state??'unavailable');
             let good=0;
             for(const [side,dir,axis] of axes){
                 const value=axis?sample[axis.tag]:undefined;

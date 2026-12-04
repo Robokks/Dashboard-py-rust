@@ -182,14 +182,14 @@ class SimPLC:
             operations.append((name,plan_writes([row],{row["name"]:value},event=True)))
         return operations
 
-    async def download(self,recipe,groups,events=None):
+    async def download(self,recipe,groups,events=None,*,before_commit=None):
         operations=self.prepare(recipe,groups)+self.prepare_events(events or {})
-        return await self.execute(operations)
+        return await self.execute(operations, before_commit=before_commit)
 
-    async def events(self,values):
-        return await self.execute(self.prepare_events(values))
+    async def events(self,values,*,before_commit=None):
+        return await self.execute(self.prepare_events(values), before_commit=before_commit)
 
-    async def execute(self,operations):
+    async def execute(self,operations,*,before_commit=None):
         # All operations are prevalidated before any simulated write.
         stage=dict(self.memory)
         receipts=[]
@@ -202,6 +202,8 @@ class SimPLC:
         for group,transfers in operations:
             await write_verified(transfers,write,read)
             receipts.extend({"group":group,"address":t.address,"count":len(t.payload),"verified":True} for t in transfers)
+        if before_commit:
+            before_commit()
         self.memory=stage
         self.last_transfers=receipts
         return receipts

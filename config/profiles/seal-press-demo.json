@@ -2,6 +2,10 @@
   "schema_version": 1,
   "company": "DYNASPEDE",
   "client": "CLIENT / DEMO LAB",
+  "client_logo": {
+    "asset": "sml-isuzu.png",
+    "alt": "SML ISUZU"
+  },
   "poll_ms": 50,
   "screen_ms": 100,
   "tags": [
@@ -106,6 +110,16 @@
       "unit": "sim"
     },
     {
+      "id": "lh_servo_press_load",
+      "label": "LH Servo Press Load",
+      "unit": "N"
+    },
+    {
+      "id": "rh_servo_press_load",
+      "label": "RH Servo Press Load",
+      "unit": "N"
+    },
+    {
       "id": "lh_servo_velocity",
       "label": "LH servo velocity",
       "unit": "sim/s"
@@ -192,10 +206,48 @@
   ],
   "overview": [
     "lh_servo_position",
+    "lh_servo_press_load",
     "rh_servo_position",
-    "elapsed_ms",
+    "rh_servo_press_load",
     "cycle_time_ms"
   ],
+  "overview_io": {
+    "DO": [
+      "FIXTURE CYL.-1 UP",
+      "FIXTURE CYL.-1 DOWN",
+      "SPARE 1",
+      "SPARE 2",
+      "POSITION LOCK",
+      "POSITION UNLOCK",
+      "START INDICATION",
+      "STOP INDICATION",
+      "FAULT RESET INDICATION",
+      "AUTO INDICATION",
+      "E-STOP INDICATION",
+      "ACKNOWLEDGE-1 INDICATION",
+      "ACKNOWLEDGE-2 INDICATION",
+      "MACHINE START INDICATION",
+      "MACHINE FAULT RESET INDICATION",
+      "MACHINE HOME INDICATION"
+    ],
+    "DI": [
+      "LH SERVO HOME",
+      "RH SERVO HOME",
+      "MAIN AIR LINE PRESSURE",
+      "FIXTURE CYL.-1 UP",
+      "FIXTURE CYL.-1 DOWN",
+      "SD-CSC&4WD MAIN SHAFT PARKING",
+      "SLT-MAIN SHAFT PARKING",
+      "POSITION LOCK",
+      "POSITION UNLOCK",
+      "STD-CSC GEAR MAIN DRIVE PARKING",
+      "STD-4WD GEAR MAIN DRIVE PARKING",
+      "STD-GEAR MAIN DRIVE PARKING",
+      "TEST UNIT PRESENCE",
+      "LIGHT CURTAIN FB-1",
+      "LIGHT CURTAIN FB-2"
+    ]
+  },
   "results": [
     "pressure",
     "temperature",

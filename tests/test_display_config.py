@@ -10,11 +10,19 @@ def test_display_persistence(tmp_path):
     digital["pages"][0]["slots"][0].update(alias="Input speed",minimum=0,maximum=2500,decimals=1)
     config.save("digital",digital)
     trend=config.values["trend"]
+    trend["x_axis"]="elapsed"
     trend["plots"][0].update(minimum=-500,enabled=False)
     config.save("trend",trend)
     loaded=DisplayConfig(tmp_path,PROFILE)
     assert loaded.values["digital"]==digital
     assert loaded.values["trend"]==trend
+
+def test_legacy_display_files_are_upgraded(tmp_path):
+    (tmp_path/"digital-display.json").write_text('{"pages":[{"name":"Page 1","slots":['+','.join(['{"tag":"","alias":"","minimum":null,"maximum":null,"decimals":2}']*25)+']}] }')
+    (tmp_path/"trend-display.json").write_text('{"plots":[]}')
+    values=DisplayConfig(tmp_path,PROFILE).values
+    assert values["digital"]["pages"][0]["slots"][0]["background"].startswith("#")
+    assert values["trend"]["x_axis"]=="time"
 
 @pytest.mark.parametrize("field,value",[("tag","unknown"),("minimum",float("nan")),("decimals",7),("maximum",-1)])
 def test_invalid_digital(field,value):

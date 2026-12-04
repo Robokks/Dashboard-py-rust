@@ -16,6 +16,13 @@ def load_profile(root: Path, name: str | None = None) -> dict:
     for field in ("title", "client", "company"):
         if not isinstance(profile.get(field), str) or not profile[field].strip():
             raise ValueError("Missing profile " + field)
+    if "client_logo" in profile:
+        logo = profile["client_logo"]
+        if (not isinstance(logo, dict) or set(logo) != {"asset", "alt"}
+                or not isinstance(logo["asset"], str)
+                or not re.fullmatch(r"[a-z0-9][a-z0-9-]*\.png", logo["asset"])
+                or not isinstance(logo["alt"], str) or not logo["alt"].strip()):
+            raise ValueError("Invalid client logo")
     tags = profile["tags"]
     ids = {t["id"] for t in tags}
     if len(ids) != len(tags) or not all(isinstance(t["id"],str) and isinstance(t["label"],str) and isinstance(t["unit"],str) for t in tags):
@@ -25,6 +32,17 @@ def load_profile(root: Path, name: str | None = None) -> dict:
             raise ValueError("Unknown tag in " + field)
     if len(profile["digital"]) > 25 or len(profile["overview"]) > 12:
         raise ValueError("Too many display slots")
+    if "overview_io" in profile:
+        overview_io = profile["overview_io"]
+        if not isinstance(overview_io, dict) or set(overview_io) != {"DO", "DI"}:
+            raise ValueError("Overview I/O requires DO and DI channel lists")
+        for names in overview_io.values():
+            if not isinstance(names, list) or len(names) > 64 or any(
+                not isinstance(name, str) or not name.strip() or len(name) > 128 for name in names
+            ):
+                raise ValueError("Invalid overview I/O channel list")
+            if len({" ".join(name.lower().split()) for name in names}) != len(names):
+                raise ValueError("Duplicate overview I/O channel")
     for plot in profile["trend"]:
         if plot["tag"] not in ids or not isinstance(plot["max"],(int,float)) or not 0 < plot["max"] < float("inf") or not re.fullmatch(r"#[0-9a-fA-F]{6}",plot["color"]):
             raise ValueError("Invalid trend configuration")

@@ -10,7 +10,8 @@ MAX_PAGES = 10
 MAX_PLOTS = 12
 
 def empty_slot():
-    return {"tag":"","alias":"","minimum":None,"maximum":None,"decimals":2}
+    return {"tag":"","alias":"","minimum":None,"maximum":None,"decimals":2,
+            "background":"#163c35","text_color":"#8ee3b3"}
 
 def defaults(profile):
     slots = [{**empty_slot(),"tag":tag} for tag in profile["digital"]]
@@ -18,7 +19,19 @@ def defaults(profile):
     plots = [{"tag":p["tag"],"alias":"","minimum":0,"maximum":p["max"],
               "color":p["color"],"enabled":True} for p in profile["trend"]]
     return {"digital":{"pages":[{"name":"Page 1","slots":slots}]},
-            "trend":{"plots":plots}}
+            "trend":{"x_axis":"time","plots":plots}}
+
+def normalize(kind,value):
+    """Upgrade persisted display files from earlier UI schemas."""
+    value=deepcopy(value)
+    if kind=="digital" and isinstance(value,dict):
+        for page in value.get("pages",[]):
+            for slot in page.get("slots",[]):
+                slot.setdefault("background","#163c35")
+                slot.setdefault("text_color","#8ee3b3")
+    elif kind=="trend" and isinstance(value,dict):
+        value.setdefault("x_axis","time")
+    return value
 
 def finite(value):
     return type(value) in (int,float) and abs(value)<=1e30 and math.isfinite(value)
@@ -51,11 +64,13 @@ def validate(kind,value,profile):
             if not isinstance(p["slots"],list) or len(p["slots"])!=SLOTS:
                 raise ValueError("Exactly 25 indicators per page")
             for slot in p["slots"]:
-                common(slot,{"tag","alias","minimum","maximum","decimals"},True)
+                common(slot,{"tag","alias","minimum","maximum","decimals","background","text_color"},True)
                 if type(slot["decimals"]) is not int or not 0<=slot["decimals"]<=6:
                     raise ValueError("Decimals must be 0–6")
+                if any(not isinstance(slot[key],str) or not re.fullmatch(r"#[0-9a-fA-F]{6}",slot[key]) for key in ("background","text_color")):
+                    raise ValueError("Invalid digital display colour")
     elif kind=="trend":
-        if not isinstance(value,dict) or set(value)!={"plots"} or not isinstance(value["plots"],list) or len(value["plots"])>MAX_PLOTS:
+        if not isinstance(value,dict) or set(value)!={"x_axis","plots"} or value["x_axis"] not in ("time","elapsed") or not isinstance(value["plots"],list) or len(value["plots"])>MAX_PLOTS:
             raise ValueError("Configure up to 12 trend plots")
         for p in value["plots"]:
             common(p,{"tag","alias","minimum","maximum","color","enabled"})
@@ -74,7 +89,8 @@ class DisplayConfig:
         self.values=defaults(profile)
         for kind in self.values:
             path=self.path(kind)
-            self.values[kind]=validate(kind,json.loads(path.read_text(encoding="utf8")) if path.exists() else self.values[kind],profile)
+            value=json.loads(path.read_text(encoding="utf8")) if path.exists() else self.values[kind]
+            self.values[kind]=validate(kind,normalize(kind,value),profile)
 
     def path(self,kind):
         if kind not in ("digital","trend"):

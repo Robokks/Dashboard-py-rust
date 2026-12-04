@@ -1,10 +1,10 @@
 import {$,api,node} from './common.js';
-const empty=()=>({tag:'',alias:'',minimum:null,maximum:null,decimals:2});
+const empty=()=>({tag:'',alias:'',minimum:null,maximum:null,decimals:2,background:'#163c35',text_color:'#8ee3b3'});
 const duration=ms=>{const s=Math.max(0,Math.floor(ms/1000));return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,'0')).join(':')};
 const colors=['#2686c8','#198754','#d97706','#9b59b6','#dc5264','#178d94'];
 export async function createDisplayConfig(profile,user,onTrend){
     const tags=new Map(profile.tags.map(t=>[t.id,t]));
-    const state={digital:{pages:[{name:'Page 1',slots:Array.from({length:25},(_,i)=>({...empty(),tag:profile.digital[i]??''}))}]},trend:{plots:profile.trend.map(p=>({tag:p.tag,alias:'',minimum:0,maximum:p.max,color:p.color,enabled:true}))}};
+    const state={digital:{pages:[{name:'Page 1',slots:Array.from({length:25},(_,i)=>({...empty(),tag:profile.digital[i]??''}))}]},trend:{x_axis:'time',plots:profile.trend.map(p=>({tag:p.tag,alias:'',minimum:0,maximum:p.max,color:p.color,enabled:true}))}};
     let page=0,draft=null,kind='digital',editPage=0,latest={},good=false,saving=false,ready=false;
     const grid=$('digitalgrid'),dlg=$('displayConfig');
     function options(el,items,index){el.replaceChildren(...items.map((p,i)=>new Option(p.name,String(i))));el.value=String(index)}
@@ -14,6 +14,8 @@ export async function createDisplayConfig(profile,user,onTrend){
             const c=grid.children[i],t=tags.get(slot.tag),v=latest[slot.tag];let status='unassigned',text='—';
             c.querySelector('.digital-name').textContent=slot.alias||t?.label||'Unassigned';
             c.querySelector('.digital-unit').textContent=slot.tag.endsWith('_ms')?'hh:mm:ss':t?.unit??'';
+            c.style.setProperty('--indicator-bg',slot.background);
+            c.style.setProperty('--indicator-fg',slot.text_color);
             if(slot.tag){
                 if(!good){status='stale';text='STALE'}
                 else if(v==null||(typeof v==='number'&&!Number.isFinite(v))||typeof v==='object'){status='missing'}
@@ -27,7 +29,7 @@ export async function createDisplayConfig(profile,user,onTrend){
         const h=$('digitalHealth');h.textContent=!good?'COMMUNICATION LOST · VALUES STALE':latest.bench_status===2?'MACHINE FAULT':latest.bench_status===1?'TEST RUNNING':'SYSTEM ONLINE · IDLE';
         h.dataset.state=!good?'stale':latest.bench_status===2?'fault':latest.bench_status===1?'running':'idle';
     }
-    function refresh(){page=Math.min(page,state.digital.pages.length-1);options($('digitalPage'),state.digital.pages,page);render();onTrend(state.trend.plots)}
+    function refresh(){page=Math.min(page,state.digital.pages.length-1);options($('digitalPage'),state.digital.pages,page);render();onTrend(state.trend.plots,state.trend.x_axis)}
     $('digitalPage').onchange=()=>{page=Number($('digitalPage').value);render()};
     function input(row,key,type='text'){
         const el=node(type==='select'?'select':'input');el.setAttribute('aria-label',key);
@@ -42,14 +44,20 @@ export async function createDisplayConfig(profile,user,onTrend){
         $('displayConfigTitle').textContent=isDigital?'Digital parameter configuration':'Trend parameter configuration';
         $('displayConfigNote').textContent=isDigital?'25 slots per page. Limits change indicator colour only, never PLC faults.':'Choose signals, individual scales and colours. The shared chart shows each plot as a percentage of its configured range.';
         if(isDigital){options($('editDisplayPage'),draft.pages,editPage);$('editPageName').value=draft.pages[editPage].name;$('addDisplayPage').disabled=draft.pages.length>=10;$('removeDisplayPage').disabled=draft.pages.length<=1}
-        else $('addTrendPlot').disabled=draft.plots.length>=12;
-        const keys=isDigital?[['tag','select'],['alias','text'],['minimum','number'],['maximum','number'],['decimals','number']]:[['tag','select'],['alias','text'],['minimum','number'],['maximum','number'],['color','color'],['enabled','checkbox']];
-        const labels=isDigital?['Slot','Parameter','Alias','Min','Max','Decimals']:['Plot','Parameter','Alias','Y min','Y max','Colour','Show','Action'];
+        else {
+            $('trendXAxis').value=draft.x_axis;
+            const selected=new Set(draft.plots.map(p=>p.tag));
+            $('trendAvailable').replaceChildren(...[...tags.values()].filter(t=>!selected.has(t.id)).map(t=>new Option(t.label+' ['+t.id+']',t.id)));
+            $('trendSelected').replaceChildren(...draft.plots.map(p=>new Option((p.alias||tags.get(p.tag)?.label||p.tag)+' ['+p.tag+']',p.tag)));
+            $('addTrendPlot').disabled=draft.plots.length>=12||!$('trendAvailable').options.length;
+            $('removeTrendPlot').disabled=!draft.plots.length;
+        }
+        const keys=isDigital?[['tag','select'],['alias','text'],['minimum','number'],['maximum','number'],['decimals','number'],['background','color'],['text_color','color']]:[['alias','text'],['minimum','number'],['maximum','number'],['color','color'],['enabled','checkbox']];
+        const labels=isDigital?['Slot','Parameter','Alias','Min','Max','Precision','Background','Text']:['Plot','Parameter','Alias','Y min','Y max','Colour','Show'];
         const head=node('tr');for(const label of labels)head.append(node('th',label));$('displayEditHead').replaceChildren(head);
         $('displayEditRows').replaceChildren();
         const list=isDigital?draft.pages[editPage].slots:draft.plots;
-        list.forEach((row,i)=>{const tr=node('tr');tr.append(node('td',i+1));for(const [key,type] of keys){const td=node('td');td.append(input(row,key,type));tr.append(td)}
-            if(!isDigital){const td=node('td'),b=node('button','Remove');b.onclick=()=>{draft.plots.splice(i,1);editor()};td.append(b);tr.append(td)}
+        list.forEach((row,i)=>{const tr=node('tr');tr.append(node('td',i+1));if(!isDigital)tr.append(node('td',tags.get(row.tag)?.label||row.tag));for(const [key,type] of keys){const td=node('td');td.append(input(row,key,type));tr.append(td)}
             $('displayEditRows').append(tr);
         });
     }
@@ -59,7 +67,10 @@ export async function createDisplayConfig(profile,user,onTrend){
     $('editPageName').oninput=()=>{draft.pages[editPage].name=$('editPageName').value;$('editDisplayPage').selectedOptions[0].textContent=$('editPageName').value};
     $('addDisplayPage').onclick=()=>{if(draft.pages.length>=10)return;let i=1;while(draft.pages.some(p=>p.name.trim().toLowerCase()==='page '+i))i++;draft.pages.push({name:'Page '+i,slots:Array.from({length:25},empty)});editPage=draft.pages.length-1;editor()};
     $('removeDisplayPage').onclick=()=>{if(draft.pages.length<=1)return;draft.pages.splice(editPage,1);editPage=Math.min(editPage,draft.pages.length-1);editor()};
-    $('addTrendPlot').onclick=()=>{if(draft.plots.length>=12)return;draft.plots.push({tag:profile.tags[0].id,alias:'',minimum:0,maximum:100,color:colors[draft.plots.length%colors.length],enabled:true});editor()};
+    $('trendXAxis').onchange=()=>{draft.x_axis=$('trendXAxis').value};
+    $('addTrendPlot').onclick=()=>{if(draft.plots.length>=12)return;const chosen=[...$('trendAvailable').selectedOptions];const add=(chosen.length?chosen:[$('trendAvailable').options[0]]).filter(Boolean).slice(0,12-draft.plots.length);for(const option of add){const tag=tags.get(option.value);draft.plots.push({tag:option.value,alias:'',minimum:0,maximum:100,color:colors[draft.plots.length%colors.length],enabled:true})}editor()};
+    $('removeTrendPlot').onclick=()=>{const chosen=new Set([...$('trendSelected').selectedOptions].map(o=>o.value));if(!chosen.size&&draft.plots.length)chosen.add(draft.plots.at(-1).tag);draft.plots=draft.plots.filter(p=>!chosen.has(p.tag));editor()};
+    $('trendAvailable').ondblclick=()=>$('addTrendPlot').click();$('trendSelected').ondblclick=()=>$('removeTrendPlot').click();
     $('cancelDisplayConfig').onclick=()=>{if(!saving)dlg.close()};
     dlg.addEventListener('cancel',e=>{if(saving)e.preventDefault()});
     $('saveDisplayConfig').onclick=async()=>{if(saving)return;saving=true;const controls=[...dlg.querySelectorAll('button,input,select')];const previous=controls.map(c=>c.disabled);controls.forEach(c=>c.disabled=true);try{state[kind]=await api('/api/display/'+kind,'PUT',draft);refresh();dlg.close()}catch(e){$('displayConfigError').textContent=e.message}finally{saving=false;controls.forEach((c,i)=>c.disabled=previous[i])}};

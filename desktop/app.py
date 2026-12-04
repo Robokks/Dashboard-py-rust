@@ -13,7 +13,8 @@ from .probes import Probes
 from .settings import Settings
 from .auth import Accounts
 from .logging_engine import LoggingEngine
-from .workflow import choose_recipe, active_popup, popup_write
+from .workflow import choose_recipe, PopupManager, sequence_available
+from .popup_config import MEDIA_TYPES, operator_popup, resolve_media, validate_button_binding, validate_popup_bindings
 from .audit import Audit
 from . import viewers
 from fastapi import Request, Response, Depends
@@ -28,6 +29,7 @@ from .tag_workbook import import_tags, export_tags, validate_tags
 from .tag_editor import MappingDraft
 from .sim_plc import SimPLC, demo_map
 from .fault_catalog import FaultCatalog, import_catalog
+from .popup_workbook import MAX_BYTES as POPUP_MAX_BYTES, import_popups, template_csv
 from .project_lock import ProjectLock
 from datetime import datetime
 from time import monotonic
@@ -37,6 +39,8 @@ class Runtime:
         self.transport=Transport();self.probes=Probes();self.lock=asyncio.Lock()
         self.dbpool=ThreadPoolExecutor(max_workers=1);self.session=uuid.uuid4().hex
         self.telegram={};self.test=None;self.barcode=None;self.faults=set();self.error=None
+        self.popup_manager = PopupManager()
+        self.barcode_occurrence = None
         self.profile=load_profile(ROOT)
         self.backend=os.getenv("DASHBOARD_DB_BACKEND","sqlite").lower()
     async def db(self,fn,*args):
@@ -77,11 +81,27 @@ class Runtime:
         with self.probes.measure("PLC","PLC."+action["action"].upper(),self.key()):
             snapshot=await self.transport.exchange(action)
             self.telegram=self.sim_plc.decode(snapshot)
+            self.observe_prompts(self.telegram)
         return self.telegram
+    def observe_prompts(self, telegram):
+        self.popup_manager.observe(self.settings.value, telegram)
+        key = self.key() if self.popup_manager.barcode_active else None
+        if key != self.scan_key:
+            if self.pending_ack == (self.scan_key, 1) and not sequence_available(telegram):
+                self.pending_ack = None
+                self.barcode = None
+            self.barcode_occurrence = uuid.uuid4().hex if key else None
+            self.scan_key = key
+            self.scan_fields = {}
+            self.scanner.generation = self.barcode_occurrence
+    def require_barcode_occurrence(self, occurrence):
+        if self.error or self.transport.broken or not occurrence or occurrence != self.barcode_occurrence:
+            raise ValueError("Barcode request changed or is unavailable")
     async def recover_simulator(self):
         """A process restart invalidates old request IDs. Never replay obsolete writes."""
         async with self.lock:
             if not self.transport.broken:return
+            self.observe_prompts({})
             await self.transport.close()
             old=self.test
             self.test=None;self.barcode=None;self.recipe=None;self.sequence_actor=None
@@ -105,12 +125,12 @@ class Runtime:
             s=self.telegram
             if not s.get("connected") or not s.get("sequence_on") or s.get("bench_status")==2:continue
             cmd=s.get("pc_command",0)
-            key=(self.key(),cmd)
+            key=(self.key(),cmd,self.barcode_occurrence if cmd==1 else None)
             if key!=prior:prior=key;attempts=0;self.command_error=None;self.command_retries=0
             if attempts>=5:continue
             if cmd==1 and self.scan_fields.get("serial"):
                 if self.settings.value["barcode"]["scan_order"]=="part_serial" and not self.scan_fields.get("part"):continue
-                action={"action":"barcode",**self.scan_fields}
+                action={"action":"barcode","occurrence":self.barcode_occurrence,**self.scan_fields}
             elif cmd==2 and self.barcode:action={"action":"timestamp"}
             elif cmd==6 and self.test:action={"action":"datalog"}
             else:continue
@@ -119,7 +139,8 @@ class Runtime:
                 self.command_error=None
             except Exception as exc:
                 # A manual action may have completed this request during lock acquisition.
-                if self.telegram.get("pc_command")!=cmd or self.key()!=key[0]:continue
+                if (self.telegram.get("pc_command")!=cmd or self.key()!=key[0]
+                        or cmd==1 and self.barcode_occurrence!=key[2]):continue
                 attempts+=1;self.command_retries=attempts;self.command_error=type(exc).__name__
                 await asyncio.sleep(min(2,.2*attempts))
     async def monitor(self):
@@ -146,12 +167,10 @@ class Runtime:
                         if len(self.fault_tasks)>=64:break
                         self.fault_pending.add(fid)
                         task=asyncio.create_task(self.save_fault(fid,s.copy()));self.fault_tasks.add(task);task.add_done_callback(self.fault_tasks.discard)
-                key=self.key() if s["connected"] and s["sequence_on"] and s["pc_command"]==1 and s["bench_status"]!=2 else None
-                if key!=self.scan_key:self.scan_key=key;self.scan_fields={};self.scanner.generation=key
                 event=self.scanner.take()
                 while event:
                     generation,value=event
-                    if generation==key and value:
+                    if generation is not None and generation==self.barcode_occurrence and value:
                         field="part" if self.settings.value["barcode"]["scan_order"]=="part_serial" and "part" not in self.scan_fields else "serial"
                         if field not in self.scan_fields:self.scan_fields[field]=value
                     event=self.scanner.take()
@@ -160,6 +179,7 @@ class Runtime:
             except asyncio.CancelledError:raise
             except Exception as e:
                 self.error=str(e)
+                self.observe_prompts({})
                 if self.transport.broken:
                     await asyncio.sleep(.5)
                     try:await self.recover_simulator()
@@ -174,7 +194,10 @@ class Runtime:
             s=self.telegram
             if name in {"barcode","timestamp","datalog"}:
                 expected={"barcode":1,"timestamp":2,"datalog":6}[name]
-                if not s.get("connected") or not s.get("sequence_on") or s.get("bench_status")==2 or s.get("pc_command")!=expected:raise ValueError("No matching active request")
+                if self.error or not sequence_available(s) or s.get("pc_command")!=expected:raise ValueError("No matching active request")
+                scan_occurrence = self.barcode_occurrence if name == "barcode" else None
+                if name == "barcode":
+                    self.require_barcode_occurrence(a.get("occurrence", scan_occurrence))
                 request=(self.key(),expected)
                 if self.pending_ack==request and name=="barcode" and self.barcode!=(str(a.get("serial","")).strip(),str(a.get("part","")),str(a.get("model",""))):
                     raise ValueError("Request already prepared with different barcode data")
@@ -186,7 +209,9 @@ class Runtime:
                         if any(len(x)>100 for x in component):raise ValueError("Component identifier too long")
                         recipe_name=choose_recipe(self.settings.value,serial,component[1])
                         recipe=self.settings.value["recipes"][recipe_name]
-                        self.transfer_receipts=await self.sim_plc.download(recipe,["profile"],{"serial":component[0],"part":component[1],"model":component[2]})
+                        self.transfer_receipts=await self.sim_plc.download(
+                            recipe,["profile"],{"serial":component[0],"part":component[1],"model":component[2]},
+                            before_commit=lambda: self.require_barcode_occurrence(scan_occurrence))
                         self.recipe=recipe_name;self.barcode=component
                         self.sim_writes["recipe"]=recipe["profile"]
                         self.sim_writes.update(serial=component[0],part=component[1],model=component[2])
@@ -208,13 +233,20 @@ class Runtime:
                     self.pending_ack=request
                 if not self.telegram.get("connected") or self.key()!=request[0] or self.telegram.get("pc_command")!=expected or not self.telegram.get("sequence_on") or self.telegram.get("bench_status")==2:
                     raise ValueError("Request changed before acknowledgement")
-                await self.ack(expected,s["request_id"])
+                await self.ack(expected,s["request_id"],scan_occurrence)
                 self.pending_ack=None
                 self.audit.add(actor,name,self.key())
+            elif name=="clear_popup":
+                popup = self.popup_manager.state()
+                request = (a.get("id"), a.get("trigger"), a.get("value"))
+                if (self.error or not popup or popup["trigger"] != "popup_id"
+                        or a.get("occurrence", popup["occurrence"]) != popup["occurrence"]
+                        or request != (popup["id"], popup["trigger"], popup["value"])):
+                    raise ValueError("The simulator instruction changed or is unavailable")
+                await self.exchange({"action": "popup", "id": 0})
+                self.audit.add(actor, name, popup["id"])
             elif name=="popup_response":
-                result=popup_write(self.settings.value,s,a.get("id"),a.get("button"))
-                self.sim_writes[result["address"]]=result["value"]
-                self.audit.add(actor,name,result)
+                await self.respond_to_popup(a, actor)
             elif name=="download":
                 if s.get("sequence_on") or not s.get("connected"):raise ValueError("Download requires connected idle simulator")
                 recipe=self.settings.value["recipes"].get(a.get("recipe"));groups=a.get("groups",[])
@@ -235,13 +267,43 @@ class Runtime:
                     self.test=None;self.barcode=None;self.pending_ack=None
                 if name=="fault":self.barcode=None;self.pending_ack=None
             else:raise ValueError("Unsupported simulator action")
-    async def ack(self,command,request_id):
+    async def respond_to_popup(self, action, actor):
+        manager = self.popup_manager
+
+        def active_button():
+            if self.error or self.transport.broken:
+                raise ValueError("Simulator feedback is unavailable")
+            return manager.button(action.get("id"), action.get("occurrence"), action.get("button"))
+
+        button = active_button()
+        if button is None:
+            return
+        binding = validate_button_binding(button, self.settings.value["tags"], self.sim_plc.mapping["rows"])
+        write = button["write_enabled"]
+        response = {"button": button["label"], "actor": actor, "write_enabled": write,
+                    "simulated": True, "address": button.get("address"), "value": button.get("value"),
+                    "type": button.get("type")}
+        if write:
+            if not button["address"].startswith("SIM."):
+                source = binding["source"] or binding["name"]
+                operations = self.sim_plc.prepare_events({source: button["value"]})
+                if not operations:
+                    raise ValueError("Popup destination is absent from the active simulator mapping")
+                self.transfer_receipts = await self.sim_plc.execute(operations, before_commit=active_button)
+            self.sim_writes[response["address"]] = response["value"]
+        manager.response = response
+        self.audit.add(actor, "popup_response", {**response, "id": action["id"],
+                       "occurrence": manager.occurrence, "serial": self.barcode[0] if self.barcode else ""})
+
+    async def ack(self,command,request_id,scan_occurrence=None):
         """Retry only ACK, never the committed database operation."""
         # The isolated event is staged once per ACK invocation; Rust owns consumption.
-        self.transfer_receipts+=await self.sim_plc.events({"pc_ack":command})
+        before_commit = (lambda: self.require_barcode_occurrence(scan_occurrence)) if scan_occurrence else None
+        self.transfer_receipts+=await self.sim_plc.events({"pc_ack":command}, before_commit=before_commit)
         for attempt in range(5):
             if not self.telegram.get("connected") or self.telegram.get("request_id")!=request_id or not self.telegram.get("sequence_on") or self.telegram.get("bench_status")==2:raise ValueError("Obsolete acknowledgement")
             if self.telegram.get("pc_command")==0 and self.telegram.get("pc_ack")==command:return
+            if scan_occurrence:self.require_barcode_occurrence(scan_occurrence)
             try:
                 s=await self.exchange({"action":"ack","command":command,"request_id":request_id})
                 if s["pc_ack"]==command and s["pc_command"]==0:return
@@ -251,7 +313,7 @@ class Runtime:
                 await asyncio.sleep(.1)
         raise RuntimeError("Acknowledgement verification failed")
     def state(self):
-        return {"mode":"SIMULATION ONLY","ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":self.telegram,"active_fault_details":self.fault_catalog.active(self.telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":active_popup(self.settings.value,self.telegram),"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
+        return {"mode":"SIMULATION ONLY","ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":self.telegram,"active_fault_details":self.fault_catalog.active(self.telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
         """Release every started resource, including after partial startup failure."""
         errors=[]
@@ -312,7 +374,7 @@ def index(request:Request):
     if not user or "view" not in user["permissions"]:return RedirectResponse("/login",status_code=303)
     return FileResponse(ROOT/"frontend/index.html",headers={"Cache-Control":"no-store"})
 
-TOOL_PERMISSIONS={"download" : "configure","settings" : "configure","tags" : "configure","fault" : "view","diag" : "view","io" : "view","reports" : "reports","logs" : "logs","users" : "users","sim" : "simulate"}
+TOOL_PERMISSIONS={"download" : "configure","settings" : "configure","tags" : "configure","popups" : "configure","fault" : "view","diag" : "view","io" : "view","reports" : "reports","logs" : "logs","users" : "users","sim" : "simulate"}
 @app.get("/tools/{tool}")
 def tool_window(tool:str,request:Request):
     permission=TOOL_PERMISSIONS.get(tool)
@@ -420,12 +482,69 @@ async def put_display(kind:str,a:dict,user=Depends(require("configure"))):
 @app.get("/api/settings")
 async def get_settings(user=Depends(require("configure"))):return app.state.runtime.settings.value
 
+@app.get("/api/popup-config")
+async def popup_config(user=Depends(require("configure"))):
+    return {"popups": app.state.runtime.settings.value["popups"]}
+
+@app.get("/api/popup-config/template")
+async def popup_template(user=Depends(require("configure"))):
+    return Response(template_csv(), media_type="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=Popup_Master.csv"})
+
+@app.post("/api/popup-config/import")
+async def import_popup_config(request: Request, filename: str, user=Depends(require("configure"))):
+    r = app.state.runtime
+    def require_idle():
+        if r.telegram.get("sequence_on") or r.logger.status()["state"] != "idle":
+            raise HTTPException(409, "Finish the sequence and logging before importing a popup master")
+    require_idle()
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > POPUP_MAX_BYTES:
+            raise HTTPException(413, "Popup workbook exceeds 4 MB")
+        data.extend(chunk)
+    try:
+        popups = await asyncio.to_thread(import_popups, bytes(data), filename)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(400, "Cannot read popup master. Check the file format and encoding.") from exc
+    async with r.lock:
+        require_idle()
+        try:
+            # Validate against the active mapping at commit time, after parsing the entire upload.
+            live_fields = [k for k, v in r.telegram.items() if type(v) in (int, float, str, bool)]
+            popups = validate_popup_bindings(popups, r.settings.value["tags"], r.sim_plc.mapping["rows"], live_fields)
+            saved = await asyncio.to_thread(r.settings.save, {**r.settings.value, "popups": popups})
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        r.audit.add(user["name"], "popup master imported", len(popups))
+    return {"popups": saved["popups"]}
+
+@app.get("/api/popup-media/{popup_id}/{index}")
+def popup_media(popup_id: int, index: int, user=Depends(require("view"))):
+    r = app.state.runtime
+    popup = next((p for p in r.settings.value["popups"] if p["id"] == popup_id and p["enabled"]), None)
+    if not popup or not 0 <= index < len(popup["content"]):
+        raise HTTPException(404, "Unknown popup media")
+    item = popup["content"][index]
+    if item["type"] not in MEDIA_TYPES:
+        raise HTTPException(404, "Unknown popup media")
+    try:
+        path = resolve_media(item["path"], item["type"], r.data, ROOT / "frontend")
+        if path.is_file():
+            return FileResponse(path)
+    except (ValueError, OSError, RuntimeError):
+        pass
+    raise HTTPException(404, "Configured media file is unavailable")
+
 @app.put("/api/settings")
 async def put_settings(a:dict,user=Depends(require("configure"))):
     r=app.state.runtime
     async with r.lock:
         if r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":raise HTTPException(409,"Finish active logging first")
-        try:result=r.settings.save(a)
+        # Dedicated popup imports own the catalog, including when an older settings window saves.
+        try:result=r.settings.save({**a,"tags":a.get("tags",r.settings.value["tags"]),"popups":r.settings.value["popups"]})
         except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
         r.audit.add(user["name"],"configuration saved");return result
 

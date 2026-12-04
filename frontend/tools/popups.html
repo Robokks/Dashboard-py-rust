@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Popup configuration | Dashboard</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <link rel="stylesheet" href="/assets/tools/popups.css">
+</head>
+<body class="tool-window popup-config">
+  <header class="tool-header">
+    <h1>Popup configuration</h1>
+    <button type="button" id="closeTool">Close window</button>
+  </header>
+  <main>
+    <section class="card import-card" aria-labelledby="masterHeading">
+      <div class="panel-heading">
+        <h2 id="masterHeading">Popup master file</h2>
+        <a href="/api/popup-config/template" download="Popup_Master.csv">Download CSV template</a>
+      </div>
+      <p id="importHelp">Import an Excel workbook (.xls, .xlsx) or CSV to replace the configured popups while the test and logging are idle.</p>
+      <form id="popupImport">
+        <label for="masterFile">Configuration file</label>
+        <div class="file-actions">
+          <input type="file" id="masterFile" accept=".xls,.xlsx,.csv" aria-describedby="importHelp importStatus" disabled>
+          <button id="importFile" class="primary" type="submit" disabled>Import file</button>
+        </div>
+        <p id="importStatus" role="status" tabindex="-1">Loading configuration…</p>
+      </form>
+      <details>
+        <summary>File format and columns</summary>
+        <p>Use the following worksheet names in Excel. In CSV, use the template headers and set <strong>Record type</strong> on each row. Link related rows using the same <strong>Popup ID</strong>.</p>
+        <dl class="format-guide">
+          <dt>Popup configuration · Popup</dt><dd>Popup ID, trigger type (Popup ID or Step), trigger value and title. Optionally set the popup type and enable flag.</dd>
+          <dt>Text and media configuration · Content</dt><dd>Text, image or video and its text or file location. Text supports blinking, colours and font size. Video supports autoplay, loop and audio.</dd>
+          <dt>Live parameter configuration · Parameter</dt><dd>Telegram tag with optional alias, unit, precision and minimum or maximum limits.</dd>
+          <dt>Button configuration · Button</dt><dd>Button name and PLC write flag. Each write needs its permitted address, data type and value.</dd>
+        </dl>
+        <p>Media paths can be absolute paths on the dashboard PC or relative to the active project's data folder.</p>
+      </details>
+    </section>
+    <section class="card definitions" aria-labelledby="definitionsHeading">
+      <aside>
+        <h2 id="definitionsHeading"><label for="popupList">Configured popups</label></h2>
+        <p id="definitionCount" class="muted"></p>
+        <select id="popupList" size="7" disabled></select>
+      </aside>
+      <div class="definition-detail">
+        <p id="emptyPreview" class="muted">Loading definitions…</p>
+        <article id="popupPreview" aria-labelledby="definitionTitle" hidden>
+          <h2 id="definitionTitle"></h2>
+          <p id="definitionTrigger"></p>
+          <div id="definitionSections"></div>
+        </article>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/assets/tools/popups.js"></script>
+</body>
+</html>

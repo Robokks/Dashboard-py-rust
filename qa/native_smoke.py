@@ -1,17 +1,25 @@
 """Exercise the actual PySide6 desktop shell against the compiled Rust simulator."""
+import json
 import os
-import subprocess
-import sys
+import socket
 import tempfile
+import threading
 import time
-import urllib.request
+from datetime import date
 from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+import uvicorn
 
 os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu")
 from PySide6.QtCore import QUrl
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
+from desktop.app import app
 from desktop.launch import DesktopWindow
+from desktop.log_recovery import write_manifest
+from desktop.logging_engine import CHANNELS, write_samples
 from desktop.splash import StartupSplash
 from desktop.profile import load_profile
 
@@ -35,40 +43,359 @@ def evaluate(view, script):
 def screenshot(view, path):
     view.raise_()
     view.activateWindow()
-    QTest.qWait(600)
-    pixmap = view.grab()
-    image = pixmap.toImage()
-    colors = {image.pixel(x, y) for x in range(0, image.width(), 30)
-              for y in range(0, image.height(), 30)}
-    if image.width() < 500 or image.height() < 300 or len(colors) < 5:
-        raise RuntimeError("Desktop screenshot appears blank or too small")
-    if not pixmap.save(str(path)):
-        raise RuntimeError("Could not save native screenshot")
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline:
+        QTest.qWait(200)
+        pixmap = view.grab()
+        image = pixmap.toImage()
+        colors = {image.pixel(x, y) for x in range(0, image.width(), 30)
+                  for y in range(0, image.height(), 30)}
+        if image.width() >= 500 and image.height() >= 300 and len(colors) >= 5:
+            if not pixmap.save(str(path)):
+                raise RuntimeError(f"Could not save native screenshot: {path.name}")
+            return
+    raise RuntimeError(f"Native screenshot appears blank or too small: {path.name}")
+
+
+def open_tool(view, tool):
+    evaluate(view, f"document.querySelector('[data-tool={tool}]').click();true")
+    wait_until(lambda: len(view.children_windows) == 1,
+               f"Qt did not open the {tool} window")
+    child = view.children_windows[0]
+    assert child.isWindow()
+    assert evaluate(view, "document.getElementById('operatorScreen').value") == "main"
+    return child
+
+
+def close_tool(view, child):
+    evaluate(child, "document.getElementById('closeTool').click();true")
+    wait_until(lambda: not view.children_windows, "Native tool window did not close")
+
+
+def fits_viewport(view, *ids):
+    return evaluate(view, """%s.every(id => {
+        const rect = document.getElementById(id).getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 && rect.left >= 0 &&
+               rect.top >= 0 && rect.right <= innerWidth + 1 && rect.bottom <= innerHeight + 1;
+    })""" % json.dumps(ids))
+
+
+def main_fit(view):
+    return json.loads(evaluate(view, """(() => {
+        const main = document.querySelector('.operator-main');
+        const status = main.querySelector('.machine-status').getBoundingClientRect();
+        const details = main.querySelector('#details').getBoundingClientRect();
+        return JSON.stringify({
+            statusGap: details.top - status.bottom,
+            roomBelow: main.getBoundingClientRect().bottom - details.bottom,
+            verticalOverflow: main.scrollHeight - main.clientHeight,
+            horizontalOverflow: main.scrollWidth - main.clientWidth,
+        });
+    })()"""))
+
+
+def assert_main_fit(fit, label):
+    assert (fit["statusGap"] >= 0 and 0 <= fit["roomBelow"] <= 18 and
+            fit["verticalOverflow"] <= 1 and fit["horizontalOverflow"] <= 1), (
+        f"Status or test details do not fit at {label}: {fit}"
+    )
+
+def check_overview_io_bindings(view, output):
+    runtime = app.state.runtime
+    runtime.sim_plc.memory[("M", 250)] = 0
+    runtime.sim_plc.memory[("M", 251)] = 1
+    shared = [
+        ("DO", "M250", "FIXTURE CYL.-1 UP"),
+        ("DI", "D1639", "FIXTURE CYL.-1 UP"),
+        ("DO", "M251", "MACHINE HOME INDICATION"),
+    ]
+
+    def map_presence(address):
+        runtime.io_diagnostics.save([
+            {"group": group, "address": device, "name": signal, "type": "boolean",
+             "scale": 1, "offset": 0, "unit": "", "word_order": "low_first"}
+            for group, device, signal in [*shared, ("DI", address, "TEST UNIT PRESENCE")]
+        ])
+
+    def geometry_state(expected):
+        return evaluate(view, """(() => {
+            const state = document.getElementById('pressPresence').dataset.state;
+            const hidden = getComputedStyle(document.getElementById('pressWorkpiece')).display === 'none';
+            return state === %s && hidden === (state !== 'on');
+        })()""" % json.dumps(expected))
+
+    wait_until(lambda: geometry_state("unmapped"), "Unmapped presence must not appear as an empty-confirmed fixture")
+    map_presence("D1630")  # Simulator sequence flag is false while idle.
+    wait_until(lambda: geometry_state("off"), "Fixture must be empty with valid false DI feedback")
+    wait_until(lambda: evaluate(view, """(() => {
+        const indicator = group => [...document.querySelectorAll('#pressIO [data-group="' + group + '"]')]
+            .find(item => item.dataset.channel === 'FIXTURE CYL.-1 UP');
+        const home = document.querySelector('#pressIO [data-channel="MACHINE HOME INDICATION"]');
+        return indicator('DO').dataset.state === 'off' && indicator('DI').dataset.state === 'on' &&
+            home.dataset.state === 'on';
+    })()"""), "The same-named DO and DI must display their own cached values")
+    screenshot(view, output / "native-main-fixture-empty.png")
+    map_presence("D1639")  # Simulator connection flag is true while online.
+    wait_until(lambda: geometry_state("on"), "Workpiece must appear with valid true DI feedback")
+    screenshot(view, output / "native-main-fixture-present.png")
+
+    def connection(enabled):
+        evaluate(view, "fetch('/api/sim', {method:'POST',headers:{'Content-Type':'application/json'},"
+                       "body: JSON.stringify({action:'connect', enabled:%s})}); true" % json.dumps(enabled))
+
+    connection(False)
+    wait_until(lambda: geometry_state("stale"), "Stale presence must hide the workpiece and mark feedback stale")
+    connection(True)
+    wait_until(lambda: geometry_state("on"), "Workpiece should return after feedback reconnects")
+
+
+def check_main_controls(view):
+    assert evaluate(view, """(() => {
+        const screen = document.getElementById('operatorScreen');
+        const status = document.getElementById('status').getBoundingClientRect();
+        const interlock = document.getElementById('interlock').getBoundingClientRect();
+        const reset = document.getElementById('faultReset').getBoundingClientRect();
+        const feedback = [...document.querySelectorAll('#pressIO table')];
+        const readouts = [...document.querySelectorAll('#metrics .card')];
+        const aligned = feedback.length === 5 && feedback.every((table, index) => {
+            const upper = table.getBoundingClientRect();
+            const lower = readouts[index].getBoundingClientRect();
+            return Math.abs(upper.left - lower.left) <= 1 && Math.abs(upper.width - lower.width) <= 1;
+        });
+        return aligned && document.getElementById('resultParameters').hidden &&
+            reset.top <= status.top && reset.bottom >= interlock.bottom &&
+            reset.left >= Math.max(status.right, interlock.right) &&
+            Math.abs(status.right - interlock.right) <= 1 &&
+            !document.querySelector('.workspace-bar [role=tab]') &&
+            interlock.top >= status.bottom && interlock.width >= status.width &&
+            ['trend', 'digital', 'main'].every(id => {
+                screen.value = id;
+                screen.dispatchEvent(new Event('change'));
+                return !document.getElementById(id).classList.contains('hidden') &&
+                    document.querySelectorAll('.operator-main > section:not(.hidden)').length === 1;
+            });
+    })()""")
+
+    def simulate(action, **fields):
+        payload = json.dumps({"action": action, **fields})
+        evaluate(view, "fetch('/api/sim', {method:'POST',headers:{'Content-Type':'application/json'},"
+                       "body:" + json.dumps(payload) + "}); true")
+
+    simulate("interlock", id=7)
+    wait_until(lambda: evaluate(view, """document.getElementById('interlock').dataset.state === 'active'
+               && document.getElementById('interlock').textContent.startsWith('ID 7')"""),
+               "Interlock strip must show the active ID")
+    simulate("interlock", id=0)
+    wait_until(lambda: evaluate(view, "document.getElementById('interlock').dataset.state === 'clear'"),
+               "The interlock strip must clear when the ID is zero")
+    simulate("fault", index=0, id=205)
+    wait_until(lambda: evaluate(view, "document.getElementById('fault').open"), "Fault window did not open")
+    evaluate(view, "document.getElementById('exit').click();document.getElementById('faultReset').click();true")
+    wait_until(lambda: evaluate(view, "document.getElementById('faultResetStatus').textContent.includes('pulse sent')"),
+               "Fault Reset pulse was not confirmed")
+    assert evaluate(view, "document.getElementById('status').textContent") == "MACHINE FAULT"
+    simulate("clear_fault", index=0)
+    wait_until(lambda: evaluate(view, "document.getElementById('faultReset').disabled"),
+               "Fault Reset must disable after fault feedback clears")
+
+
+def maximize(view, label):
+    view.showMaximized()
+    screen = view.screen()
+    desktop, available = screen.geometry(), screen.availableGeometry()
+    wait_until(lambda: view.isMaximized() and view.width() >= available.width() - 20 and
+               evaluate(view, f"Math.abs(innerWidth - {view.width()}) <= 1 && "
+                              f"Math.abs(innerHeight - {view.height()}) <= 1"),
+               f"{label} did not settle in the maximized Windows work area")
+    viewport = evaluate(view, "innerWidth + 'x' + innerHeight + ' DPR ' + devicePixelRatio")
+    frame = view.frameGeometry()
+    print(f"{label}: display {desktop.width()}x{desktop.height()}, "
+          f"work area {available.width()}x{available.height()}, screen DPR {screen.devicePixelRatio()}, "
+          f"frame {frame.width()}x{frame.height()}, Qt view {view.width()}x{view.height()}, "
+          f"web view {viewport}", flush=True)
+
+
+def check_maximized_login(view, output):
+    maximize(view, "Maximized login")
+    wait_until(lambda: evaluate(view, """document.getElementById('loginClientLogo')?.naturalWidth > 0 &&
+                                         Boolean(document.getElementById('loginClock')?.textContent.trim())"""),
+               "Login client logo or clock did not load")
+    layout = json.loads(evaluate(view, """(() => {
+        const logo = document.getElementById('loginClientLogo').getBoundingClientRect();
+        const rig = document.getElementById('loginRig').getBoundingClientRect();
+        const form = document.querySelector('.login-shell').getBoundingClientRect();
+        const company = document.querySelector('.login-company').getBoundingClientRect();
+        const clock = document.getElementById('loginClock');
+        const clockRect = clock.getBoundingClientRect();
+        const fits = rect => rect.width > 0 && rect.height > 0 &&
+            rect.left >= 0 && rect.top >= 0 &&
+            rect.right <= innerWidth + 1 && rect.bottom <= innerHeight + 1;
+        return JSON.stringify({
+            logoFits: fits(logo) && logo.width >= 96 && Math.abs(logo.left - rig.left) < 2 &&
+                logo.top < innerHeight * .2,
+            signInLayout: fits(rig) && fits(form) && rig.right < form.left &&
+                Math.abs((rig.top + rig.bottom - form.top - form.bottom) / 2) <= 2 &&
+                Math.abs((form.top + form.bottom - innerHeight) / 2) <= innerHeight * .1,
+            companyFits: fits(company) && Math.abs(company.left - rig.left) < 2 &&
+                company.bottom > innerHeight * .8,
+            clockFits: fits(clockRect) && Math.abs(clockRect.right - form.right) < 2 &&
+                clockRect.bottom > innerHeight * .8,
+            largeClock: Math.max(...[clock, ...clock.querySelectorAll('*')]
+                .map(element => parseFloat(getComputedStyle(element).fontSize))) >= 28,
+            footerRemoved: !document.querySelector('.login-footer'),
+            viewportFits: document.documentElement.scrollWidth <= innerWidth + 1 &&
+                document.documentElement.scrollHeight <= innerHeight + 1,
+        });
+    })()"""))
+    assert all(layout.values()), f"Maximized login elements are misplaced: {layout}"
+    clock_before = evaluate(view, "document.getElementById('loginClock').textContent")
+    wait_until(lambda: evaluate(view, "document.getElementById('loginClock').textContent") != clock_before,
+               "Login clock did not update", timeout=3)
+    screenshot(view, output / "native-login-maximized.png")
+    view.showNormal()
+
+    view.resize(1024, 600)
+    wait_until(lambda: evaluate(view, "innerWidth === 1024 && innerHeight === 600"),
+               "Login did not settle at 1024 × 600")
+    assert fits_viewport(view, "loginClientLogo", "loginRig", "loginForm", "loginClock")
+    assert evaluate(view, "document.documentElement.scrollHeight <= innerHeight + 1 && "
+                         "document.documentElement.scrollWidth <= innerWidth + 1")
+
+
+def check_settings(view, output):
+    child = open_tool(view, "settings")
+    wait_until(lambda: evaluate(child, "document.getElementById('saveSettings')?.disabled === false"),
+               "Settings did not initialize")
+    assert evaluate(child, "document.querySelectorAll('[role=tab]').length === 3")
+    assert evaluate(child, "document.getElementById('loggingTab').getAttribute('aria-selected') === 'true'")
+    assert fits_viewport(child, "closeTool", "saveSettings")
+    screenshot(child, output / "native-settings.png")
+    assert evaluate(child, """(() => {
+        const regularInterval = document.querySelector('#configFields input[type=number]');
+        regularInterval.value = '125';
+        document.getElementById('barcodeTab').click();
+        return !document.getElementById('barcodePanel').hidden &&
+               document.getElementById('loggingPanel').hidden;
+    })()""")
+    assert fits_viewport(child, "closeTool", "saveSettings")
+    screenshot(child, output / "native-settings-barcode.png")
+    assert evaluate(child, """(() => {
+        document.getElementById('recipesTab').click();
+        return !document.getElementById('recipesPanel').hidden &&
+               document.getElementById('barcodePanel').hidden;
+    })()""")
+    assert fits_viewport(child, "closeTool", "saveSettings")
+    evaluate(child, "document.getElementById('saveSettings').click();true")
+    wait_until(lambda: evaluate(child, "document.getElementById('error').dataset.state === 'ok'"),
+               "Settings did not save")
+    assert app.state.runtime.settings.value["regular"]["interval_ms"] == 125
+    close_tool(view, child)
+
+
+def seed_recording(root):
+    today = date.today()
+    ident = uuid4().hex
+    folder = root / "regular" / str(today.year) / today.isoformat() / ident
+    folder.mkdir(parents=True)
+    samples = {
+        "speed": (0, 1, 2, 3),
+        "torque": (5, 2, 8, 6),
+        "pressure": (1, 8, 2, 10),
+        "temperature": (30, 31, 36, 34),
+        "power": (0, .07, .16, .12),
+        "step": (0, 1, 1, 2),
+        "bench_status": (1, 1, 1, 1),
+        "pc_command": (0, 1, 0, 6),
+    }
+    rows = [(1_700_000_000.0 + index, *(samples[channel][index] for channel in CHANNELS))
+            for index in range(4)]
+    write_samples(folder / "QA-001.tdms", rows)
+    write_manifest(folder / "manifest.json",
+                   {"id": ident, "kind": "regular", "serial": "QA-001", "repeat": 0,
+                    "files": ["QA-001.tdms"]})
+    return ident
+
+
+def check_tdms(view, output):
+    child = open_tool(view, "logs")
+    wait_until(lambda: evaluate(child, "document.getElementById('logStatus')?.textContent === 'No recordings found.'"),
+               "The TDMS viewer did not load")
+    assert evaluate(child, """(() => {
+        const selection = document.getElementById('logSelection').getBoundingClientRect();
+        const workspace = document.getElementById('logWorkspace').getBoundingClientRect();
+        return selection.right <= workspace.left && selection.width > 0;
+    })()"""), "Recorded test selection must be on the left"
+    assert evaluate(child, """document.getElementById('showLog').disabled &&
+                              document.getElementById('graphEmpty').getBoundingClientRect().height > 0""")
+    assert fits_viewport(child, "logExcel", "logText", "closeTool")
+    screenshot(child, output / "native-tdms-empty.png")
+    ident = seed_recording(app.state.runtime.data)
+    evaluate(child, "document.getElementById('refreshLogs').click();true")
+    wait_until(lambda: evaluate(child, f"document.getElementById('logList').value === '{ident}' && "
+                                     "!document.getElementById('showLog').disabled"),
+               "The TDMS recording or its channels did not load")
+    assert evaluate(child, "['logExcel', 'logText'].every(id => !document.getElementById(id).disabled)")
+    evaluate(child, """(() => {
+        const select = document.getElementById('logChannels');
+        const channels = new Set(['timestamp', 'speed', 'torque', 'pressure', 'temperature']);
+        for (const option of select.options) option.selected = channels.has(option.value);
+        select.dispatchEvent(new Event('change'));
+        document.getElementById('showLog').click();
+        return true;
+    })()""")
+    wait_until(lambda: fits_viewport(child, "logChart"), "TDMS graph did not display the recording")
+    assert evaluate(child, "document.getElementById('graphTab').getAttribute('aria-selected') === 'true'")
+    screenshot(child, output / "native-tdms-graph.png")
+    maximize(child, "Maximized TDMS")
+    assert fits_viewport(child, "logSelection", "showLog", "graphTab", "tableTab",
+                         "logChart", "logExcel", "logText", "closeTool")
+    screenshot(child, output / "native-tdms-maximized.png")
+    child.showNormal()
+    evaluate(child, "document.getElementById('tableTab').click();true")
+    assert evaluate(child, """document.getElementById('graphPanel').hidden &&
+                              !document.getElementById('tablePanel').hidden &&
+                              document.querySelectorAll('#logTable tbody tr').length === 4""")
+    screenshot(child, output / "native-tdms-table.png")
+    evaluate(child, rf"""(() => {{
+        const endpoint = '/api/logs/{ident}/export/';
+        window.exportCheck = null;
+        Promise.all([
+            fetch(endpoint + 'xlsx?channels=speed&count=4').then(response => response.arrayBuffer()),
+            fetch(endpoint + 'txt?channels=speed&count=4').then(response => response.text())
+        ]).then(([xlsx, txt]) => {{
+            const signature = new Uint8Array(xlsx, 0, 2);
+            window.exportCheck = signature[0] === 80 && signature[1] === 75 &&
+                                 txt.trim().split(/\s+/).join(',') === 'speed,0.0,1.0,2.0,3.0';
+        }}).catch(() => {{ window.exportCheck = false; }});
+        return true;
+    }})()""")
+    wait_until(lambda: evaluate(child, "window.exportCheck !== null"), "TDMS export requests timed out")
+    assert evaluate(child, "window.exportCheck === true"), "TDMS exports did not include the recorded values"
+    close_tool(view, child)
 
 
 def main():
     output = Path("qa-results")
     output.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory() as temp:
-        env = {**os.environ, "DASHBOARD_DATA": temp,
-               "DASHBOARD_BOOTSTRAP_PASSWORD": "native-test-password",
-               "DASHBOARD_AUTO_COMMANDS": "0"}
-        port = 18766
-        server = subprocess.Popen([sys.executable, "-m", "uvicorn",
-                                   "desktop.app:app", "--host", "127.0.0.1",
-                                   "--port", str(port)], env=env)
+    with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {
+        "DASHBOARD_DATA": temp,
+        "DASHBOARD_BOOTSTRAP_PASSWORD": "native-test-password",
+        "DASHBOARD_AUTO_COMMANDS": "0",
+        "DASHBOARD_DB_BACKEND": "sqlite",
+        "DASHBOARD_PROFILE": "seal-press-demo",
+    }), socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(128)
+        port = listener.getsockname()[1]
+        server = uvicorn.Server(uvicorn.Config(app, timeout_graceful_shutdown=5))
+        worker = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        worker.start()
         view = None
         try:
             deadline = time.monotonic() + 30
-            while time.monotonic() < deadline:
-                try:
-                    urllib.request.urlopen(f"http://127.0.0.1:{port}/login", timeout=1).close()
-                    break
-                except OSError:
-                    if server.poll() is not None:
-                        raise RuntimeError("Backend exited")
-                    time.sleep(.2)
-            else:
+            while not server.started and worker.is_alive() and time.monotonic() < deadline:
+                time.sleep(.05)
+            if not server.started:
                 raise RuntimeError("Backend unavailable")
             qt = QApplication([])
             splash = StartupSplash(load_profile(Path.cwd())["title"])
@@ -87,35 +414,78 @@ def main():
             view.show()
             view.load(QUrl(f"http://127.0.0.1:{port}/"))
             wait_until(lambda: evaluate(view, "Boolean(document.getElementById('loginForm'))"), "Login page missing")
-            wait_until(lambda: evaluate(view, "document.body.classList.contains(\'light\') && Boolean(document.getElementById(\'showPassword\'))"), "Clean light login did not load")
+            wait_until(lambda: evaluate(view, """document.readyState === 'complete' &&
+                       document.body.classList.contains('light') &&
+                       Boolean(document.getElementById('showPassword')) &&
+                       Boolean(document.querySelector('.login-company img')?.naturalWidth)"""),
+                       "Clean light login did not finish loading")
             splash.close()
             assert not splash.progress.timer.isActive()
             screenshot(view, output / "native-login.png")
+            check_maximized_login(view, output)
             evaluate(view, "document.getElementById('loginPassword').value='native-test-password';document.getElementById('loginSubmit').click();true")
             wait_until(lambda: evaluate(view, "Boolean(document.getElementById('health')?.textContent.includes('online'))"), "Native main window not connected")
-            assert evaluate(view, "document.querySelectorAll('[role=tab]').length") == 3
+            assert evaluate(view, "document.getElementById('operatorScreen').options.length") == 3
             assert evaluate(view, "document.getElementById('rigTitle').textContent") == "Seal Press Test Rig"
+            wait_until(lambda: evaluate(view, """document.getElementById('clientLogo').naturalWidth > 0 &&
+                       !document.getElementById('clientLogo').hidden &&
+                       document.getElementById('clientBrandText').hidden"""),
+                       "SML ISUZU logo must replace the top-left text")
+            assert evaluate(view, """['lh', 'rh'].every(side => {
+                const card = document.querySelector('[data-key="' + side + '_servo_press_load"]');
+                return card?.lastElementChild.textContent === 'N' &&
+                       card.querySelector('.number').textContent === '—';
+            })"""), "Unmapped servo loads must retain their N unit and show no fabricated value"
+            assert evaluate(view, """document.querySelector('#pressTower [data-lamp="idle"]')
+                       .getAttribute('aria-current') === 'true'"""), "Idle telegram must light Machine Idle"
+            assert evaluate(view, "document.querySelector('#metrics [data-key=elapsed_ms]') === null")
+            wait_until(lambda: evaluate(view, """[...document.querySelectorAll('#overviewIO .overview-io-state, #pressIO .overview-io-state')]
+                       .filter(el => el.dataset.state === 'unmapped').length === 20"""),
+                       "Unmapped DO and DI channels should be shown separately")
+            for width, height in ((1920, 1080), (1280, 720), (1024, 600)):
+                view.setFixedSize(width, height)
+                try:
+                    wait_until(lambda: evaluate(view, f"Math.abs(innerWidth - {width}) <= 1 && "
+                                                       f"Math.abs(innerHeight - {height}) <= 1"),
+                               f"Main viewport did not resize to {width}x{height}", timeout=8)
+                except RuntimeError as error:
+                    actual = evaluate(view, "innerWidth + 'x' + innerHeight")
+                    raise RuntimeError(f"{error}. Actual viewport: {actual}") from error
+                fit = main_fit(view)
+                screenshot(view, output / f"native-main-fit-{width}x{height}.png")
+                assert_main_fit(fit, f"{width}x{height}")
+            view.setFixedSize(1280, 720)
             screenshot(view, output / "native-main.png")
-            evaluate(view, "document.querySelector('[data-tool=settings]').click();true")
-            wait_until(lambda: len(view.children_windows) == 1, "Qt did not create an independent tool window")
-            child = view.children_windows[0]
-            wait_until(lambda: evaluate(child, "Boolean(document.getElementById('configFields')?.children.length)"), "Tool page did not load authenticated configuration")
-            assert child.isWindow()
-            assert evaluate(view, "document.querySelector('[role=tab][aria-selected=true]').dataset.page") == "main"
-            screenshot(child, output / "native-settings.png")
-            evaluate(child, "document.getElementById('closeTool').click();true")
-            wait_until(lambda: not view.children_windows, "Native tool window did not close")
+            view.setMinimumSize(0, 0)
+            view.setMaximumSize(16777215, 16777215)
+            maximize(view, "Maximized main")
+            assert_main_fit(main_fit(view), "maximized Windows viewport")
+            screenshot(view, output / "native-main-maximized.png")
+            check_overview_io_bindings(view, output)
+            check_main_controls(view)
+            check_settings(view, output)
+
+            child = open_tool(view, "download")
+            wait_until(lambda: evaluate(child, "document.getElementById('downloadRecipe')?.disabled === false"),
+                       "Download controls did not initialize")
+            assert child.isWindow() and child.width() <= 720 and child.height() <= 440
+            assert fits_viewport(child, "closeTool", "recipeName", "downloadLog", "downloadRecipe")
+            assert evaluate(child, "document.getElementById('tripOption').hidden === false")
+            screenshot(child, output / "native-download.png")
+            close_tool(view, child)
+            check_tdms(view, output)
+            evaluate(view, "document.getElementById('logout').click();true")
+            wait_until(lambda: evaluate(view, "Boolean(document.getElementById('loginForm'))"),
+                       "Logout did not return to the login screen")
             view.close()
             qt.processEvents()
         finally:
             if view is not None:
                 view.close()
-            server.terminate()
-            try:
-                server.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                server.kill()
-                server.wait()
+            server.should_exit = True
+            worker.join(timeout=45)
+            if worker.is_alive():
+                raise RuntimeError("Simulator shutdown did not finish")
 
 
 if __name__ == "__main__":
