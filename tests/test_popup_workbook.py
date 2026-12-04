@@ -203,6 +203,15 @@ def test_popup_master_api(tmp_path, monkeypatch):
         response = upload(master)
         assert response.status_code == 200, response.text
         imported = response.json()
+        exported=client.get("/api/popup-config/export")
+        assert exported.status_code==200
+        assert import_popups(exported.content,"master.csv")==import_popups(master,"master.xlsx")
+        changed={**imported["popups"][0],"title":"Edited instruction"}
+        edited=client.put("/api/popup-config",json={"popups":[changed],"previous":imported["popups"]})
+        assert edited.status_code==200,edited.text
+        assert edited.json()["popups"][0]["title"]=="Edited instruction"
+        assert client.put("/api/popup-config",json={"popups":imported["popups"],"previous":imported["popups"]}).status_code==409
+        assert client.put("/api/popup-config",json={"popups":imported["popups"],"previous":edited.json()["popups"]}).status_code==200
         media = imported["popups"][0]["content"][1]["url"]
         assert client.get(media).status_code == 404
         path = app.state.runtime.data / "Images" / "Inspection.png"
@@ -229,6 +238,7 @@ def test_popup_master_api(tmp_path, monkeypatch):
         assert settings.json()["popups"] == imported["popups"]
         assert client.post("/api/sim", json={"action": "start"}).status_code == 200
         assert upload(master).status_code == 409
+        assert client.put("/api/popup-config",json={"popups":[],"previous":imported["popups"]}).status_code==409
         assert client.get("/api/popup-config").json() == imported
         assert client.post("/api/sim", json={"action": "stop"}).status_code == 200
         assert client.post("/api/users", json={"name": "viewer", "password": "viewer-popup-test",
@@ -238,6 +248,14 @@ def test_popup_master_api(tmp_path, monkeypatch):
         login("viewer", "viewer-popup-test")
         assert client.get(media).status_code == 200
         assert upload(master).status_code == 403
+        assert client.put("/api/popup-config",json={"popups":[],"previous":[]}).status_code==403
+        assert client.get("/api/popup-config/export").status_code==403
         assert client.get("/tools/popups").status_code == 403
         assert client.get("/api/popup-config/template").status_code == 403
         assert client.get("/api/popup-config").status_code == 403
+
+def test_popup_export_round_trip():
+    from desktop.popup_workbook import export_popups
+    popups=import_popups(template_csv(),"master.csv")
+    popups[0]["buttons"][0]["display_label"]="Confirm"
+    assert import_popups(export_popups(popups),"master.csv")==popups

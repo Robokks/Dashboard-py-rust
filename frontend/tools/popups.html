@@ -1,30 +1,12 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Popup configuration | Dashboard</title><link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/tools/popups.css"></head>
+<html lang="en" class="popup-root"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Popup configuration | Dashboard</title><link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/tools/popups.css?v=3"></head>
 <body class="tool-window popup-config">
-<header class="tool-header"><div><h1>Popup configuration</h1><p>Manage operator instructions and popup master definitions.</p></div><button type="button" id="closeTool">Close window</button></header>
+<header class="popup-command-bar"><div class="popup-commands"><button id="savePopups" class="primary" disabled>Save</button><button id="openImport" disabled>Import</button><button id="exportPopups" disabled>Export</button></div><h1>POPUP CONFIGURATION</h1><div class="popup-exit"><button id="closeTool">Exit</button></div></header>
 <main class="popup-workspace">
-  <section class="card import-card" aria-labelledby="masterHeading">
-    <div class="panel-heading"><h2 id="masterHeading">Popup master file</h2><div class="popup-import-tools"><a class="template-link" href="/api/popup-config/template" download="Popup_Master.csv">Download CSV template</a><button id="formatHelp" type="button">File format</button></div></div>
-    <form id="popupImport"><div class="file-actions"><label for="masterFile" class="file-picker"><span>Configuration file</span><input type="file" id="masterFile" accept=".xls,.xlsx,.csv" aria-describedby="importHelp importStatus" disabled></label><button id="importFile" class="primary" type="submit" disabled>Import file</button></div><p id="importHelp">Excel (.xls / .xlsx) or CSV · Maximum 4 MB · Import while idle.</p></form>
-  </section>
-  <section class="card definitions" aria-labelledby="definitionsHeading">
-    <aside class="definition-sidebar">
-      <div class="definition-sidebar-head"><h2 id="definitionsHeading"><label for="popupList">Configured popups</label></h2><span id="definitionCount" class="muted">Loading…</span></div>
-      <input id="popupSearch" type="search" placeholder="Search ID or title" aria-label="Search configured popups" disabled>
-      <select id="popupList" size="7" aria-label="Configured popups" disabled></select>
-      <p id="popupListEmpty" class="muted" hidden>No matching definitions.</p>
-    </aside>
-    <div class="definition-detail">
-      <p id="emptyPreview" class="muted">Loading definitions…</p>
-      <article id="popupPreview" aria-labelledby="definitionTitle" hidden>
-        <div class="definition-header"><div><h2 id="definitionTitle"></h2><p id="definitionTrigger"></p></div><span id="definitionState"></span></div>
-        <div class="definition-views" role="group" aria-label="Definition details"><button type="button" data-definition-view="all" aria-pressed="true">Overview</button><button type="button" data-definition-view="content" aria-pressed="false">Content <span id="contentCount"></span></button><button type="button" data-definition-view="parameters" aria-pressed="false">Live parameters <span id="parameterCount"></span></button><button type="button" data-definition-view="buttons" aria-pressed="false">Response buttons <span id="buttonCount"></span></button></div>
-        <div id="definitionSections"></div>
-      </article>
-    </div>
-  </section>
-</main>
-<footer class="popup-footer"><p id="importStatus" role="status" tabindex="-1">Loading configuration…</p><span class="muted">Read-only definition preview · No PLC writes</span></footer>
+<aside class="popup-sidebar card"><div class="sidebar-title"><h2>Configured popups</h2><span id="definitionCount" class="muted"></span></div><div class="popup-edit-actions"><button id="addPopup" disabled>+ Add</button><button id="editPopup" disabled>Edit</button><button id="deletePopup" disabled>Delete</button></div><input id="popupSearch" type="search" placeholder="Search ID or title" aria-label="Search popups" disabled><select id="popupList" size="7" aria-label="Configured popups" disabled></select><p id="popupListEmpty" hidden></p></aside>
+<section class="popup-details card"><p id="emptyPreview" class="muted">Loading definitions…</p><article id="popupPreview" hidden><div class="definition-header"><div><h2 id="definitionTitle"></h2><p id="definitionTrigger"></p></div><span id="definitionState"></span></div><div class="definition-views" role="group" aria-label="Definition details"><button data-definition-view="all" aria-pressed="true">Overview</button><button data-definition-view="content" aria-pressed="false">Content <span id="contentCount"></span></button><button data-definition-view="parameters" aria-pressed="false">Live parameters <span id="parameterCount"></span></button><button data-definition-view="buttons" aria-pressed="false">Response buttons <span id="buttonCount"></span></button></div><div id="definitionSections"></div></article></section>
+</main><footer class="popup-footer"><p id="importStatus" role="status" tabindex="-1">Loading…</p><span id="dirtyState">Not loaded</span></footer>
+<dialog id="importDialog" class="popup-config-dialog" aria-labelledby="importTitle"><div class="popup-dialog-header"><h2 id="importTitle">Import popup master</h2><button id="closeImport" aria-label="Close import">×</button></div><form id="popupImport"><div class="popup-dialog-content"><label for="masterFile">Excel or CSV file</label><input type="file" id="masterFile" accept=".xls,.xlsx,.csv" disabled><p class="muted">Maximum 4 MB. Replaces saved definitions after validation. Import while idle.</p><div class="popup-import-tools"><a href="/api/popup-config/template" download="Popup_Master.csv">Download template</a><button type="button" id="formatHelp">File format</button></div></div><div class="popup-dialog-footer"><button id="cancelImportFile" type="button">Cancel</button><button id="importFile" class="primary" type="submit" disabled>Import file</button></div></form></dialog>
 <dialog id="formatDialog" class="popup-config-dialog" aria-labelledby="formatTitle"><div class="popup-dialog-header"><h2 id="formatTitle">Popup master file format</h2><button id="closeFormat" type="button" aria-label="Close file format">×</button></div><div class="popup-dialog-content">
         
         <p>Use the following worksheet names in Excel. In CSV, use the template headers and set <strong>Record type</strong> on each row. Link related rows using the same <strong>Popup ID</strong>.</p>
@@ -35,6 +17,7 @@
           <dt>Button configuration · Button</dt><dd>Button name and PLC write flag. Each write needs its permitted address, data type and value.</dd>
         </dl>
         <p>Media paths can be absolute paths on the dashboard PC or relative to the active project's data folder.</p>
-      </div></dialog>
-<dialog id="importConfirm" class="popup-config-dialog" aria-labelledby="importConfirmTitle"><div class="popup-dialog-header"><h2 id="importConfirmTitle">Replace popup definitions?</h2></div><div class="popup-dialog-content"><p id="importConfirmText"></p><p class="muted">The file must pass validation before replacing the current definitions. Import is permitted only when the test and logging are idle.</p></div><div class="popup-dialog-footer"><button id="cancelImport" autofocus>Cancel</button><button id="confirmImport" class="primary">Validate and import</button></div></dialog>
-<script type="module" src="/assets/tools/popups.js"></script></body></html>
+      </div></dialog><dialog id="importConfirm" class="popup-config-dialog" aria-labelledby="importConfirmTitle"><div class="popup-dialog-header"><h2 id="importConfirmTitle">Replace popup definitions?</h2></div><div class="popup-dialog-content"><p id="importConfirmText"></p><p class="muted">The file must pass validation before replacing the current definitions. Import is permitted only when the test and logging are idle.</p></div><div class="popup-dialog-footer"><button id="cancelImport" autofocus>Cancel</button><button id="confirmImport" class="primary">Validate and import</button></div></dialog>
+<dialog id="definitionEditor" class="popup-config-dialog popup-editor" aria-labelledby="editorTitle"><form id="definitionForm"><div class="popup-dialog-header"><h2 id="editorTitle"></h2><button id="cancelDefinition" type="button" aria-label="Close editor">×</button></div><div class="popup-dialog-content" id="editorFields"></div><div class="popup-dialog-footer"><p id="editorError" role="alert"></p><button type="button" id="cancelEdit">Cancel</button><button type="submit" id="applyDefinition" class="primary">Apply changes</button></div></form></dialog>
+<dialog id="popupActionDialog" class="popup-config-dialog" aria-labelledby="actionTitle"><div class="popup-dialog-header"><h2 id="actionTitle"></h2></div><div class="popup-dialog-content"><p id="actionText"></p></div><div class="popup-dialog-footer"><button id="cancelAction" autofocus>Cancel</button><button id="confirmAction" class="primary">Confirm</button></div></dialog>
+<script type="module" src="/assets/tools/popups.js?v=3"></script></body></html>

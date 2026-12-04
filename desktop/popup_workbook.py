@@ -49,6 +49,7 @@ COLUMNS = {
     "max": ("Max", "Maximum", "Maximum value"),
     "limits": ("Limits",),
     "label": ("Button", "Button name", "Button label", "Label"),
+    "display_label": ("Display label", "Button display label"),
     "write": ("PLC write", "Write enabled", "PLC write enable"),
     "address": ("Address", "PLC address", "Write address"),
     "destination": ("Approved destination tag/address", "Approved destination", "Destination",
@@ -286,6 +287,7 @@ def _assemble(records):
                     raise ValueError("A PLC write needs a data type and write value")
                 popup["buttons"].append({"label": row["label"], "write_enabled": write,
                                          "value": row.get("write_value"), "type": row.get("data_type"),
+                                         "display_label": row.get("display_label"),
                                          **_button_destination(row)})
         except ValueError as exc:
             raise ValueError(f"{at}: {exc}") from None
@@ -326,3 +328,38 @@ def template_csv():
     writer.writerow({key: COLUMNS[key][0] for key in columns})
     writer.writerows({"id": 105, **row} for row in rows)
     return out.getvalue().encode("utf-8-sig")
+
+def export_popups(popups):
+    """Export the saved master with stable order and all editable fields."""
+    columns=["record","id","order","trigger","value","title","enabled","popup_type",
+             "content_type","payload","blink","blink_ms","font_size","color","background",
+             "autoplay","loop","audio","tag","alias","unit","precision","min","max",
+             "label","display_label","write","address","destination_tag","data_type","write_value"]
+    rows=[]
+    for i,p in enumerate(popups):
+        rows.append(dict(record="Popup",id=p["id"],order=i,trigger=p["trigger"],value=p["value"],
+                         title=p["title"],enabled=p["enabled"],popup_type=p["popup_type"]))
+        for j,c in enumerate(p["content"]):
+            rows.append(dict(record="Content",id=p["id"],order=j,content_type=c["type"],
+                             payload=c["text"] if c["type"]=="text" else c["path"],
+                             **{k:c[k] for k in ("blink","blink_ms","font_size","color","background","autoplay","loop","audio")}))
+        for j,t in enumerate(p["parameters"]):
+            rows.append(dict(record="Parameter",id=p["id"],order=j,tag=t,**p["parameter_options"].get(t,{})))
+        for j,b in enumerate(p["buttons"]):
+            rows.append(dict(record="Button",id=p["id"],order=j,label=b["label"],display_label=b.get("display_label",""),
+                             write=b["write_enabled"],address=b["address"],destination_tag=b.get("destination_tag",""),
+                             data_type=b["type"],write_value=b["value"]))
+    if not rows:raise ValueError("No popup definitions to export")
+    if len(rows)>MAX_ROWS:raise ValueError("Popup master exceeds the export row limit")
+    # Refuse spreadsheet formula-like text rather than silently alter round-trip values.
+    for row in rows:
+        for v in row.values():
+            if isinstance(v,str) and v.lstrip().startswith(("=","+","-","@")):
+                raise ValueError("Export contains spreadsheet formula-like text; change that value before exporting CSV")
+    out=StringIO(newline="")
+    writer=csv.DictWriter(out,fieldnames=columns)
+    writer.writerow({key:COLUMNS[key][0] for key in columns})
+    writer.writerows(rows)
+    data=out.getvalue().encode("utf-8-sig")
+    if len(data)>MAX_BYTES:raise ValueError("Popup master exceeds the export size limit")
+    return data

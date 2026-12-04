@@ -154,6 +154,7 @@ def main():
                         assert child.locator('[data-group="parameters"]').is_visible()
                         assert not child.locator('[data-group="buttons"]').is_visible()
                         child.locator('[data-definition-view="all"]').click()
+                        child.locator("#openImport").click()
                         child.locator("#formatHelp").click()
                         child.locator("#formatDialog").wait_for(state="visible")
                         child.locator("#closeFormat").click()
@@ -161,15 +162,27 @@ def main():
                         child.locator("#importFile").click()
                         child.locator("#importConfirm").wait_for(state="visible")
                         child.locator("#cancelImport").click()
+                        child.locator("#closeImport").click()
+                        child.locator("#editPopup").click()
+                        child.locator("#edit-title").fill("Inspection updated")
+                        child.locator("#applyDefinition").click()
+                        child.locator("#savePopups").click()
+                        child.wait_for_function("document.getElementById('importStatus').dataset.state === 'ok'")
+                        assert child.locator("#definitionTitle").inner_text() == "Inspection updated"
+                        child.locator("#editPopup").click()
+                        child.locator("#edit-title").fill("Component inspection")
+                        child.locator("#applyDefinition").click()
+                        child.locator("#savePopups").click()
+                        child.wait_for_function("document.getElementById('importStatus').dataset.state === 'ok'")
                         assert child.locator("#definitionTitle").inner_text() == "Component inspection"
                         for width,height in ((960,640),(800,500)):
                             child.set_viewport_size({"width":width,"height":height})
                             assert child.evaluate("""() => {
-                                const h=document.querySelector('.tool-header').getBoundingClientRect(),
+                                const h=document.querySelector('.popup-command-bar').getBoundingClientRect(),
                                       f=document.querySelector('.popup-footer').getBoundingClientRect(),
-                                      b=document.getElementById('importFile').getBoundingClientRect();
+                                      b=document.getElementById('openImport').getBoundingClientRect();
                                 return h.top>=0 && h.bottom<=innerHeight && f.bottom<=innerHeight+1 &&
-                                       b.bottom<=f.top && document.documentElement.scrollWidth<=innerWidth+1;
+                                       b.bottom<=f.top && document.documentElement.scrollWidth<=innerWidth+1 && document.documentElement.scrollHeight<=innerHeight+1;
                             }""")
                             child.screenshot(path=str(output / f"popup-config-{width}x{height}.png"))
                         child.set_viewport_size({"width":960,"height":640})

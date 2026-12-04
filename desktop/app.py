@@ -14,7 +14,7 @@ from .settings import Settings
 from .auth import Accounts
 from .logging_engine import LoggingEngine
 from .workflow import choose_recipe, PopupManager, sequence_available
-from .popup_config import MEDIA_TYPES, operator_popup, resolve_media, validate_button_binding, validate_popup_bindings
+from .popup_config import normalize_popups, MEDIA_TYPES, operator_popup, resolve_media, validate_button_binding, validate_popup_bindings
 from .audit import Audit
 from . import viewers
 from fastapi import Request, Response, Depends
@@ -29,7 +29,7 @@ from .tag_workbook import import_tags, export_tags, validate_tags
 from .tag_editor import MappingDraft
 from .sim_plc import SimPLC, demo_map
 from .fault_catalog import FaultCatalog, import_catalog
-from .popup_workbook import MAX_BYTES as POPUP_MAX_BYTES, import_popups, template_csv
+from .popup_workbook import MAX_BYTES as POPUP_MAX_BYTES, import_popups, template_csv, export_popups
 from .project_lock import ProjectLock
 from datetime import datetime
 from time import monotonic
@@ -485,6 +485,39 @@ async def get_settings(user=Depends(require("configure"))):return app.state.runt
 @app.get("/api/popup-config")
 async def popup_config(user=Depends(require("configure"))):
     return {"popups": app.state.runtime.settings.value["popups"]}
+
+@app.put("/api/popup-config")
+async def edit_popup_config(request: Request, user=Depends(require("configure"))):
+    r=app.state.runtime
+    data=bytearray()
+    async for chunk in request.stream():
+        if len(data)+len(chunk)>POPUP_MAX_BYTES:raise HTTPException(413,"Popup catalog exceeds 4 MB")
+        data.extend(chunk)
+    import json
+    try:
+        payload=json.loads(data)
+        if not isinstance(payload,dict) or set(payload)!={"popups","previous"}:raise ValueError("Invalid popup catalog")
+        popups=normalize_popups(payload["popups"])
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError) as exc:
+        raise HTTPException(400,str(exc)) from exc
+    async with r.lock:
+        if r.telegram.get("sequence_on") or r.logger.status()["state"]!="idle":
+            raise HTTPException(409,"Finish the sequence and logging before saving popup configuration")
+        if payload["previous"]!=r.settings.value["popups"]:
+            raise HTTPException(409,"Popup master changed in another window. Reopen configuration before editing.")
+        try:
+            live_fields=[k for k,v in r.telegram.items() if type(v) in (int,float,str,bool)]
+            popups=validate_popup_bindings(popups,r.settings.value["tags"],r.sim_plc.mapping["rows"],live_fields)
+            saved=await asyncio.to_thread(r.settings.save,{**r.settings.value,"popups":popups})
+        except (ValueError,TypeError,KeyError) as exc:raise HTTPException(400,str(exc)) from exc
+        r.audit.add(user["name"],"popup configuration edited",len(popups))
+    return {"popups":saved["popups"]}
+
+@app.get("/api/popup-config/export")
+async def popup_export(user=Depends(require("configure"))):
+    try:content=export_popups(app.state.runtime.settings.value["popups"])
+    except ValueError as exc:raise HTTPException(400,str(exc)) from exc
+    return Response(content,media_type="text/csv",headers={"Content-Disposition":"attachment; filename=Popup_Master.csv"})
 
 @app.get("/api/popup-config/template")
 async def popup_template(user=Depends(require("configure"))):
