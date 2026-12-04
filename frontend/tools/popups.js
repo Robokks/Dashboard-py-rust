@@ -6,16 +6,31 @@ $('closeTool').onclick = () => window.close();
 
 let definitions = [];
 let busy = true;
+let view = 'all';
+let selectedId = '';
+const views = [...document.querySelectorAll('[data-definition-view]')];
+function updateView() {
+    for (const button of views) button.setAttribute('aria-pressed', String(button.dataset.definitionView === view));
+    for (const group of $('definitionSections').children) group.hidden = view !== 'all' && group.dataset.group !== view;
+    $('definitionSections').scrollTop = 0;
+}
+for (const button of views) button.onclick = () => { view = button.dataset.definitionView; updateView(); };
+$('formatHelp').onclick = () => $('formatDialog').showModal();
+$('closeFormat').onclick = () => $('formatDialog').close();
 
 function setStatus(message, state = '') {
     $('importStatus').textContent = message;
     $('importStatus').dataset.state = state;
 }
 
-function addTable(title, headings, rows) {
-    if (!rows.length) return;
+function addTable(group, title, headings, rows) {
     const section = node('section');
     section.className = 'definition-group';
+    section.dataset.group = group;
+    if (!rows.length) {
+        const empty = node('p', 'None configured.'); empty.className = 'muted';
+        section.append(node('h3', title), empty); $('definitionSections').append(section); return;
+    }
     const scroll = node('div');
     scroll.className = 'table-wrap';
     const table = node('table');
@@ -61,43 +76,59 @@ function contentRows(popup) {
 }
 
 function showDefinition() {
-    const popup = definitions[$('popupList').selectedIndex];
+    const popup = definitions.find(p => String(p.id) === $('popupList').value);
     $('popupPreview').hidden = !popup;
     $('emptyPreview').hidden = Boolean(popup);
     $('definitionSections').replaceChildren();
     if (!popup) return;
+    selectedId = String(popup.id);
     $('definitionTitle').textContent = popup.title;
     const trigger = popup.trigger === 'step' ? 'Step' : 'Telegram popup ID';
     const state = popup.enabled === false ? 'Disabled' : 'Enabled';
     $('definitionTrigger').textContent = [`Popup ${popup.id}`, `${trigger} ${popup.value}`,
-        popup.popup_type, state].filter(Boolean).join(' · ');
-    addTable('Instruction content', ['Type', 'Text or file location', 'Display options'], contentRows(popup));
-    addTable('Live parameters', ['Telegram tag', 'Alias', 'Unit', 'Decimals', 'Min', 'Max'],
+        popup.popup_type].filter(Boolean).join(' · ');
+    $('definitionState').textContent = state;
+    $('definitionState').dataset.state = popup.enabled === false ? 'disabled' : 'enabled';
+    const contents = contentRows(popup);
+    $('contentCount').textContent = '(' + contents.length + ')';
+    $('parameterCount').textContent = '(' + popup.parameters.length + ')';
+    $('buttonCount').textContent = '(' + popup.buttons.length + ')';
+    addTable('content', 'Instruction content', ['Type', 'Text or file location', 'Display options'], contents);
+    addTable('parameters', 'Live parameters', ['Telegram tag', 'Alias', 'Unit', 'Decimals', 'Min', 'Max'],
         popup.parameters.map(tag => {
             const options = popup.parameter_options?.[tag] ?? {};
             return [tag, options.alias, options.unit, options.precision, options.min, options.max];
         }));
-    addTable('Response buttons', ['Button', 'PLC write', 'Destination', 'Type', 'Value'],
+    addTable('buttons', 'Response buttons', ['Button', 'PLC write', 'Destination', 'Type', 'Value'],
         popup.buttons.map(button => {
             const write = button.write_enabled ?? Boolean(button.address);
             return [button.display_label || button.label, write ? 'Yes' : 'No', write ? button.address : '',
                 write ? button.type : '', write ? button.value : ''];
         }));
+    updateView();
 }
 
-function loadDefinitions(result) {
-    const selected = $('popupList').value;
-    definitions = result.popups;
-    $('popupList').replaceChildren(...definitions.map(popup =>
-        new Option(`${popup.id} · ${popup.title}`, String(popup.id))));
-    const previous = definitions.findIndex(popup => String(popup.id) === selected);
-    $('popupList').selectedIndex = previous >= 0 ? previous : definitions.length ? 0 : -1;
-    $('popupList').disabled = !definitions.length;
-    $('definitionCount').textContent = `${definitions.length} definition${definitions.length === 1 ? '' : 's'}`;
-    $('emptyPreview').textContent = 'Import a popup master file to view its definitions.';
+function filterDefinitions() {
+    const q = $('popupSearch').value.trim().toLowerCase();
+    const matches = definitions.filter(popup => (String(popup.id)+' '+popup.title+' '+popup.trigger+' '+popup.value).toLowerCase().includes(q));
+    $('popupList').replaceChildren(...matches.map(popup =>
+        new Option(`${popup.id}  ·  ${popup.title}${popup.enabled === false ? ' (disabled)' : ''}`, String(popup.id))));
+    $('popupList').selectedIndex = matches.findIndex(p => String(p.id) === selectedId);
+    if ($('popupList').selectedIndex < 0 && matches.length) $('popupList').selectedIndex = 0;
+    $('popupList').disabled = !matches.length;
+    $('popupListEmpty').hidden = !!matches.length;
+    $('popupListEmpty').textContent = definitions.length ? 'No matching definitions.' : 'No popup definitions.';
+    $('definitionCount').textContent = matches.length === definitions.length ? `${definitions.length} definition${definitions.length === 1 ? '' : 's'}` : `${matches.length} of ${definitions.length} definitions`;
+    $('emptyPreview').textContent = definitions.length ? 'Select a matching popup to inspect its configuration.' : 'Import a popup master file to view its definitions.';
     showDefinition();
 }
+function loadDefinitions(result) {
+    definitions = result.popups;
+    $('popupSearch').disabled = !definitions.length;
+    filterDefinitions();
+}
 $('popupList').onchange = showDefinition;
+$('popupSearch').oninput = filterDefinitions;
 
 function fileError(file) {
     if (!/\.(?:xlsx?|csv)$/i.test(file.name)) return 'Select an .xls, .xlsx or .csv file.';
@@ -109,6 +140,7 @@ function fileError(file) {
 function setControls() {
     const file = $('masterFile').files[0];
     $('masterFile').disabled = busy;
+    $('closeTool').disabled = busy;
     $('importFile').disabled = busy || !file || Boolean(fileError(file));
 }
 
@@ -119,9 +151,17 @@ $('masterFile').onchange = () => {
     setStatus(error || (file ? 'Ready to import ' + file.name + '.' : ''), error ? 'error' : '');
 };
 
-$('popupImport').onsubmit = async event => {
+$('popupImport').onsubmit = event => {
     event.preventDefault();
     const file = $('masterFile').files[0];
+    if (busy || !file || fileError(file)) return;
+    $('importConfirmText').textContent = 'Import '+file.name+' and replace the existing popup master ('+definitions.length+' definitions)?';
+    $('importConfirm').showModal();
+};
+$('cancelImport').onclick = () => $('importConfirm').close();
+$('confirmImport').onclick = async () => {
+    const file = $('masterFile').files[0];
+    $('importConfirm').close();
     if (busy || !file || fileError(file)) return;
     busy = true;
     setControls();
@@ -131,6 +171,7 @@ $('popupImport').onsubmit = async event => {
         const response = await fetch('/api/popup-config/import?' + query, {method: 'POST', body: file});
         const result = await response.json().catch(() => null);
         if (!response.ok) throw Error(result?.detail || `Import failed (HTTP ${response.status}).`);
+        $('popupSearch').value = '';
         loadDefinitions(result);
         $('masterFile').value = '';
         setStatus(`Imported ${file.name}. ${$('definitionCount').textContent} saved.`, 'ok');

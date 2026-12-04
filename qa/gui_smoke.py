@@ -146,6 +146,33 @@ def main():
                         child.locator("#popupList option").first.wait_for(state="attached")
                         assert child.locator("#definitionTitle").inner_text() == "Component inspection"
                         assert child.locator("#importFile").is_disabled()
+                        child.locator("#popupSearch").fill("no-such-popup")
+                        assert child.locator("#popupList option").count() == 0
+                        child.locator("#popupSearch").fill("105")
+                        assert child.locator("#popupList option").count() == 1
+                        child.locator('[data-definition-view="parameters"]').click()
+                        assert child.locator('[data-group="parameters"]').is_visible()
+                        assert not child.locator('[data-group="buttons"]').is_visible()
+                        child.locator('[data-definition-view="all"]').click()
+                        child.locator("#formatHelp").click()
+                        child.locator("#formatDialog").wait_for(state="visible")
+                        child.locator("#closeFormat").click()
+                        child.locator("#masterFile").set_input_files({"name":"Popup_Master.csv","mimeType":"text/csv","buffer":b"Record type,Popup ID\\n"})
+                        child.locator("#importFile").click()
+                        child.locator("#importConfirm").wait_for(state="visible")
+                        child.locator("#cancelImport").click()
+                        assert child.locator("#definitionTitle").inner_text() == "Component inspection"
+                        for width,height in ((960,640),(800,500)):
+                            child.set_viewport_size({"width":width,"height":height})
+                            assert child.evaluate("""() => {
+                                const h=document.querySelector('.tool-header').getBoundingClientRect(),
+                                      f=document.querySelector('.popup-footer').getBoundingClientRect(),
+                                      b=document.getElementById('importFile').getBoundingClientRect();
+                                return h.top>=0 && h.bottom<=innerHeight && f.bottom<=innerHeight+1 &&
+                                       b.bottom<=f.top && document.documentElement.scrollWidth<=innerWidth+1;
+                            }""")
+                            child.screenshot(path=str(output / f"popup-config-{width}x{height}.png"))
+                        child.set_viewport_size({"width":960,"height":640})
                     if name == "tags":
                         child.locator('[data-group="Calibration"]').wait_for()
                         child.locator("#addTag").click()
