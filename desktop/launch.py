@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QWi
 from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEnginePage, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from desktop.app import app, ROOT
-from desktop.profile import load_profile
+from desktop.configuration.profile import load_profile
 from desktop.splash import StartupSplash
 
 
@@ -118,7 +118,7 @@ class DesktopWindow(QWebEngineView):
         self.titleChanged.connect(self.setWindowTitle)
         if root is None:
             profile.downloadRequested.connect(self.save_download)
-            from desktop.popup_video import PopupVideoBridge
+            from desktop.operator.popup_video import PopupVideoBridge
             self.popup_video = PopupVideoBridge(self, app, ROOT / "frontend")
 
     def restore_desktop_scale(self):
@@ -172,7 +172,7 @@ class DesktopWindow(QWebEngineView):
             self.page().runJavaScript("window.dispatchEvent(new CustomEvent('dashboard-download-source-selected',{detail:"+json.dumps({"kind":kind,"path":chosen})+"}))")
 
     def browse_popup_media(self, kind, current):
-        from desktop.popup_config import MEDIA_TYPES, media_path
+        from desktop.operator.popup_config import MEDIA_TYPES, media_path
         if self.url().path() != "/tools/popups" or kind not in MEDIA_TYPES:
             return
         initial = self.last_media_folder
@@ -205,7 +205,7 @@ class DesktopWindow(QWebEngineView):
         """Open a local video in Qt Multimedia, independent of WebEngine codecs."""
         if self.url().path() != "/tools/popups":
             return
-        from desktop.popup_config import resolve_media
+        from desktop.operator.popup_config import resolve_media
         from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
         from PySide6.QtMultimediaWidgets import QVideoWidget
         from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QLabel

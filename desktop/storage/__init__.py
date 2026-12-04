@@ -15,7 +15,7 @@ class Storage(Protocol):
 def open_storage(path: Path, backend: str) -> Storage:
     """Select explicitly; never silently fall back on connection failure."""
     if backend == "sqlite":
-        from desktop.store import Store
+        from .store import Store
         return Store(path)
     if backend not in {"mysql","mssql"}:
         raise ValueError("Unsupported database backend")

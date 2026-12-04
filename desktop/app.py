@@ -5,38 +5,38 @@ from contextlib import asynccontextmanager, closing
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI,HTTPException,WebSocket,WebSocketDisconnect
 from fastapi.responses import FileResponse, RedirectResponse
-from .profile import load_profile
+from .configuration.profile import load_profile
 from .storage import open_storage
 from fastapi.staticfiles import StaticFiles
-from .transport import Transport
-from .probes import Probes
-from .settings import Settings
-from .auth import Accounts
-from .logging_engine import LoggingEngine
-from .workflow import choose_recipe, PopupManager, sequence_available
-from .popup_config import normalize_popups, MEDIA_TYPES, operator_popup, resolve_media, validate_button_binding, validate_popup_bindings
-from .audit import Audit
-from . import viewers
+from .plc.transport import Transport
+from .diagnostics.probes import Probes
+from .configuration.settings import Settings
+from .security.auth import Accounts
+from .recording.logging_engine import LoggingEngine
+from .operator.workflow import choose_recipe, PopupManager, sequence_available
+from .operator.popup_config import normalize_popups, MEDIA_TYPES, operator_popup, resolve_media, validate_button_binding, validate_popup_bindings
+from .security.audit import Audit
+from .recording import viewers
 from fastapi import Request, Response, Depends
 from fastapi.responses import JSONResponse
 import sqlite3
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from .barcode import BarcodeReader
-from .resources import ResourceMonitor
-from .display_config import DisplayConfig
-from .io_diagnostics import IODiagnostics
-from .tag_workbook import import_tags, export_tags, validate_tags
-from .tag_editor import MappingDraft
-from .download_sources import load_sources, save_sources, retrieve
-from . import recipe_profiles
-from .plc_engineering import load_connection, save_connection, export_plc_map, import_plc_map
-from .sim_plc import SimPLC, demo_map, next_heartbeat
-from .virtual_slmp import VirtualTransport
-from .real_slmp import RealPLC,RealTransport
-from .plc_engineering import validate_connection
-from .fault_catalog import FaultCatalog, import_catalog
-from .popup_workbook import MAX_BYTES as POPUP_MAX_BYTES, import_popups, template_csv, export_popups
-from .project_lock import ProjectLock
+from .operator.barcode import BarcodeReader
+from .diagnostics.resources import ResourceMonitor
+from .configuration.display_config import DisplayConfig
+from .plc.io_diagnostics import IODiagnostics
+from .plc.tag_workbook import import_tags, export_tags, validate_tags
+from .plc.tag_editor import MappingDraft
+from .configuration.download_sources import load_sources, save_sources, retrieve
+from .configuration import recipe_profiles
+from .plc.plc_engineering import load_connection, save_connection, export_plc_map, import_plc_map
+from .plc.sim_plc import SimPLC, demo_map, next_heartbeat
+from .plc.virtual_slmp import VirtualTransport
+from .plc.real_slmp import RealPLC,RealTransport
+from .plc.plc_engineering import validate_connection
+from .operator.fault_catalog import FaultCatalog, import_catalog
+from .operator.popup_workbook import MAX_BYTES as POPUP_MAX_BYTES, import_popups, template_csv, export_popups
+from .security.project_lock import ProjectLock
 from datetime import datetime
 from time import monotonic
 ROOT=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parents[1]))
@@ -466,7 +466,7 @@ def index(request:Request):
     if not user or "view" not in user["permissions"]:return RedirectResponse("/login",status_code=303)
     return FileResponse(ROOT/"frontend/index.html",headers={"Cache-Control":"no-store"})
 
-from .auth import TOOL_PERMISSIONS
+from .security.auth import TOOL_PERMISSIONS
 @app.get("/tools/{tool}")
 def tool_window(tool:str,request:Request):
     permission=TOOL_PERMISSIONS.get(tool)

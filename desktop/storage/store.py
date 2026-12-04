@@ -1,0 +1,77 @@
+"""Local SQLite simulation store. Production MySQL is not implemented here."""
+import sqlite3,json,uuid
+from contextlib import closing
+from pathlib import Path
+from datetime import datetime,timezone
+def now():return datetime.now(timezone.utc).isoformat()
+class Store:
+    def __init__(self,path,rollover_bytes=1024**3,year=None):
+        self.root=Path(path).parent;self.rollover_bytes=rollover_bytes;self.year=year or (lambda:datetime.now().year)
+        self.db=sqlite3.connect(path)
+        self.db.row_factory=sqlite3.Row
+        self.db.executescript("""
+        CREATE TABLE IF NOT EXISTS master(id TEXT PRIMARY KEY, request TEXT UNIQUE, serial TEXT, repeat_no INTEGER, part TEXT, model TEXT, operator TEXT, shift TEXT, started TEXT, ended TEXT, UNIQUE(serial,repeat_no));
+        CREATE TABLE IF NOT EXISTS report(request TEXT PRIMARY KEY, test_id TEXT, captured TEXT, payload TEXT);
+        CREATE TABLE IF NOT EXISTS gp_reference(request TEXT PRIMARY KEY, test_id TEXT NOT NULL, database_name TEXT NOT NULL, captured TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS idx_gp_test ON gp_reference(test_id,captured);
+        CREATE TABLE IF NOT EXISTS fault(id INTEGER PRIMARY KEY, fault_id INTEGER, captured TEXT, payload TEXT);
+        """)
+    def register(self,key,serial,part,model,operator="Demo operator",shift="Demo"):
+        """Allocate repeat and master record atomically; retries return the original record."""
+        if not serial.strip():raise ValueError("serial required")
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row=self.db.execute("SELECT * FROM master WHERE request=?",(key,)).fetchone()
+            if row:
+                if (row["serial"],row["part"],row["model"])!=(serial,part,model):raise ValueError("Request data mismatch")
+                return dict(row)
+            repeat=self.db.execute("SELECT COALESCE(MAX(repeat_no),-1)+1 FROM master WHERE serial=?",(serial,)).fetchone()[0]
+            uid=uuid.uuid4().hex
+            self.db.execute("INSERT INTO master VALUES(?,?,?,?,?,?,?,?,?,?)",(uid,key,serial,repeat,part,model,operator,shift,now(),None))
+            return dict(self.db.execute("SELECT * FROM master WHERE id=?",(uid,)).fetchone())
+    def report(self,key,test_id,snapshot):
+        """Persist one immutable snapshot; never reinsert on ACK retry."""
+        existing=self.db.execute("SELECT test_id FROM gp_reference WHERE request=?",(key,)).fetchone()
+        if existing:
+            if existing[0]!=test_id:raise ValueError("Request collision")
+            return
+        year=self.year();prefix="general_performance_"
+        names=[r[0] for r in self.db.execute("SELECT DISTINCT database_name FROM gp_reference") if r[0].endswith("_"+str(year))]
+        number=max([int(n.split("_")[2]) for n in names],default=1)
+        name=f"{prefix}{number}_{year}";path=self.root/(name+".sqlite")
+        if path.exists() and path.stat().st_size>=self.rollover_bytes:
+            number+=1;name=f"{prefix}{number}_{year}";path=self.root/(name+".sqlite")
+        self.db.execute("ATTACH DATABASE ? AS gp",(str(path),))
+        try:
+            self.db.execute("CREATE TABLE IF NOT EXISTS gp.report(request TEXT PRIMARY KEY,test_id TEXT NOT NULL,captured TEXT NOT NULL,payload TEXT NOT NULL)")
+            stamp=now()
+            with self.db:
+                self.db.execute("INSERT INTO gp.report VALUES(?,?,?,?)",(key,test_id,stamp,json.dumps(snapshot,allow_nan=False)))
+                self.db.execute("INSERT INTO gp_reference VALUES(?,?,?,?)",(key,test_id,name,stamp))
+        finally:self.db.execute("DETACH DATABASE gp")
+    def fault(self,fid,snapshot):
+        with self.db:self.db.execute("INSERT INTO fault(fault_id,captured,payload) VALUES(?,?,?)",(fid,now(),json.dumps(snapshot)))
+    def end(self,uid):
+        with self.db:self.db.execute("UPDATE master SET ended=? WHERE id=? AND ended IS NULL",(now(),uid))
+    def interrupt_open(self):
+        """Close abandoned simulator tests after acquiring the local project lock."""
+        with self.db:
+            return self.db.execute("UPDATE master SET ended=? WHERE ended IS NULL",(now(),)).rowcount
+    def history(self):
+        return [dict(x) for x in self.db.execute("SELECT * FROM master ORDER BY started DESC LIMIT 1000")]
+    def detail(self,uid):
+        row=self.db.execute("SELECT * FROM master WHERE id=?",(uid,)).fetchone()
+        if not row:return None
+        out={"general":dict(row),"report":[json.loads(x[0]) for x in self.db.execute("SELECT payload FROM report WHERE test_id=? ORDER BY captured",(uid,))]}
+        refs=self.db.execute("SELECT request,database_name FROM gp_reference WHERE test_id=? ORDER BY captured,request",(uid,)).fetchall()
+        for ref in refs:
+            name=ref["database_name"]
+            import re
+            if not re.fullmatch(r"general_performance_[1-9][0-9]*_[0-9]{4}",name):raise ValueError("Invalid reference")
+            with closing(sqlite3.connect((self.root/(name+".sqlite")).resolve().as_uri()+"?mode=ro",uri=True)) as shard:
+                payload=shard.execute("SELECT payload FROM report WHERE request=?",(ref["request"],)).fetchone()
+                if not payload:raise RuntimeError("Missing performance record")
+                out["report"].append(json.loads(payload[0]))
+        out["general"]["performance_databases"]=sorted({ref["database_name"] for ref in refs})
+        return out
+    def close(self):self.db.close()
