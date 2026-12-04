@@ -44,12 +44,17 @@ def compile_map(value):
     if not isinstance(value, dict) or set(value) != {"blocks", "rows"}:
         raise ValueError("Invalid SLMP map")
     blocks, rows = value["blocks"], value["rows"]
-    if not isinstance(blocks, dict) or set(blocks) != {"telegram", "fault"}:
+    if not isinstance(blocks, dict) or not {"telegram", "fault"} <= set(blocks) or set(blocks) - {"telegram", "fault", "di", "do"}:
         raise ValueError("Both read arrays are required")
     if not isinstance(rows, list) or len(rows) > 10000:
         raise ValueError("Invalid mapping size")
-    compiled = {}
+    compiled, digital_arrays = {}, {}
     for key, block in blocks.items():
+        if key in ("di", "do"):
+            if not isinstance(block, dict) or set(block) != {"array_address"}:
+                raise ValueError("Invalid digital array fields")
+            digital_arrays[key] = block
+            continue
         if not isinstance(block, dict) or set(block) != {"array_address", "word_order"}:
             raise ValueError("Invalid array fields")
         if block["word_order"] not in ("low_first", "high_first"):
@@ -62,7 +67,8 @@ def compile_map(value):
             raise ValueError("Invalid mapping row")
         group = row.get("sheet")
         local = group in ("Telegram", "Fault")
-        if set(row) != {"sheet", "name", "index" if local else "address", "type", "count", "source"}:
+        digital_local = group in ("DI", "DO") and group.lower() in digital_arrays
+        if set(row) != {"sheet", "name", "index" if local or digital_local else "address", "type", "count", "source"}:
             raise ValueError("Invalid mapping row")
         name, kind, count, source = (row[k] for k in ("name","type","count","source"))
         if group not in GROUPS or not isinstance(name, str) or not name.strip() or len(name)>128:
@@ -87,7 +93,7 @@ def compile_map(value):
                 raise ValueError("Use D word or M bit addresses in this draft")
             if addr.startswith("M") and kind != "boolean":
                 raise ValueError("M bit addresses require Boolean type")
-    return PlcReadPlan(compiled, digital=DigitalReadPlan(rows))
+    return PlcReadPlan(compiled, digital=DigitalReadPlan(rows, digital_arrays))
 
 def validate_map(value):
     compile_map(value)

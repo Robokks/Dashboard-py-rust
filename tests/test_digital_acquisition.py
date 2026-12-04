@@ -49,3 +49,37 @@ def test_invalid_count_and_duplicate_name():
     with pytest.raises(ValueError):validate_map(mapping)
     mapping["rows"]=[r for r in mapping["rows"] if r["sheet"]!="DO"]+[row("DO","Lock","M1"),row("DO"," lock ","M2")]
     with pytest.raises(ValueError):validate_map(mapping)
+
+
+def indexed(group, name, index):
+    return dict(sheet=group,name=name,index=index,type="boolean",count=1,source="")
+
+
+def test_complete_digital_arrays_not_individual_reads():
+    mapping=default_map({})
+    mapping["blocks"].update(di={"array_address":"M100[64]"},do={"array_address":"D2000[4]"})
+    mapping["rows"] += [indexed("DI","First",0),indexed("DI","Last",63),indexed("DO","First",0),indexed("DO","Last",63)]
+    calls=[]
+    async def read(addr,count):
+        calls.append((addr,count))
+        return {"D1600":[0]*200,"D1500":[65535]*50,"D2000":[1,0,0,32768],"M100":[True]+[False]*63}[addr]
+    result=asyncio.run(compile_map(mapping).read_cycle(SimpleNamespace(read_block=read)))
+    assert calls==[("D1600",200),("D1500",50),("D2000",4),("M100",64)]
+    assert [r["value"] for r in result["digital_io"]["DI"]]==[True,False]
+    assert [r["value"] for r in result["digital_io"]["DO"]]==[True,True]
+    assert result["digital_io"]["DO"][1]["address"]=="D2003.15"
+
+
+def test_packed_array_reuses_telegram_and_validates_index(tmp_path):
+    from desktop.tag_editor import MappingDraft
+    mapping=default_map({})
+    mapping["blocks"]["di"]={"array_address":"D1700[4]"}
+    mapping["rows"].append(indexed("DI","Home",16))
+    draft=MappingDraft(tmp_path/"map.json",{})
+    assert draft.save(mapping)==draft.load()==mapping
+    plan=compile_map(mapping).digital
+    assert plan.blocks({("D",i):0 for i in range(1600,1800)})==[]
+    raw=[0]*200;raw[101]=1
+    assert plan.simulator_snapshot({"connected":True,"telegram_words":raw}, {})["DI"][0]["value"] is True
+    mapping["rows"][-1]["index"]=64
+    with pytest.raises(ValueError,match="index"):validate_map(mapping)

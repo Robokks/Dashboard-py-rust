@@ -14,6 +14,16 @@ def parse_digital_address(value):
         raise ValueError("Packed bits require a D word and decimal bit 0–15")
     return device, int(word), bit
 
+def parse_digital_array(value):
+    match = re.fullmatch(r"([DM])([0-9]{1,7})\[([1-9][0-9]{0,2})\]", value) if isinstance(value, str) else None
+    if not match or int(match[3]) > 960:
+        raise ValueError("Use M100[64] for bits or D1700[4] for packed words (1–960 points)")
+    device, start, count = match[1], int(match[2]), int(match[3])
+    if start + count > 1 << 24:
+        raise ValueError("Digital array exceeds device address range")
+    return device, start, count
+
+
 @dataclass(frozen=True)
 class DigitalChannel:
     group: str
@@ -24,7 +34,9 @@ class DigitalChannel:
     bit: int | None
 
 class DigitalReadPlan:
-    def __init__(self, rows=()):
+    def __init__(self, rows=(), arrays=None):
+        self.arrays = {group.upper(): parse_digital_array(config["array_address"])
+                       for group, config in (arrays or {}).items()}
         channels = []
         names = set()
         for row in rows:
@@ -37,15 +49,27 @@ class DigitalReadPlan:
             if not name or key in names:
                 raise ValueError("Duplicate DI/DO channel name")
             names.add(key)
-            device, point, bit = parse_digital_address(row["address"])
-            channels.append(DigitalChannel(row["sheet"], name, row["address"], device, point, bit))
+            if row["sheet"] in self.arrays:
+                device, start, count = self.arrays[row["sheet"]]
+                index = row.get("index")
+                if type(index) is not int or not 0 <= index < count * (16 if device == "D" else 1):
+                    raise ValueError("Digital local bit index outside configured array")
+                point, bit = (start + index // 16, index % 16) if device == "D" else (start + index, None)
+                addr = f"{device}{point}" + (f".{bit}" if bit is not None else "")
+            else:
+                addr = row["address"]
+                device, point, bit = parse_digital_address(addr)
+            channels.append(DigitalChannel(row["sheet"], name, addr, device, point, bit))
         if len(channels) > 512:
             raise ValueError("Maximum 512 DI/DO channels")
         self.channels = tuple(channels)
 
     def blocks(self, cached):
-        """Group adjacent configured points; never read gaps or cached words again."""
-        points = sorted({(c.device, c.point) for c in self.channels} - set(cached))
+        """Acquire whole configured arrays, including unmapped indexes, reusing cached words."""
+        points = {(c.device, c.point) for c in self.channels}
+        for device, start, count in self.arrays.values():
+            points.update((device, start + i) for i in range(count))
+        points = sorted(points - set(cached))
         blocks = []
         for device, point in points:
             if blocks and blocks[-1][0] == device and point == blocks[-1][1] + blocks[-1][2] and blocks[-1][2] < 960:

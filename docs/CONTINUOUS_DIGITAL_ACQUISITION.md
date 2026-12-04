@@ -19,3 +19,12 @@ remains loopback-only; physical PLC connection and physical X/Y addresses are
 not enabled by this change. D/M feedback addresses must be verified against
 the site PLC program before commissioning. Do not treat simulation values
 as physical machine feedback.
+
+## Array-first DI/DO
+New mappings use an optional DI and DO array in the SLMP tag editor. M100[64]
+reads 64 bits; D1700[4] reads 4 packed words (64 Boolean values). Local index
+0 is the first bit, index 16 in a D array is bit 0 of the next word. Whole
+configured ranges are acquired even with sparse or no named channels; adjacent
+or overlapping ranges are coalesced and cached Telegram/Fault words reused.
+Existing individual mappings remain valid, with a Convert to array option for
+homogeneous M-bit or packed D-bit addresses. No physical address is assumed.
