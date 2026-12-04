@@ -409,6 +409,8 @@ def main():
             screenshot(splash, output / "native-splash.png")
             assert splash.progress.timer.isActive()
             view = DesktopWindow(port)
+            assert not view.windowIcon().isNull(), "Dashboard application icon missing"
+            assert not view.windowIcon().pixmap(16, 16).isNull(), "Dashboard title-bar icon cannot render"
             view.resize(1280, 720)
             view.show()
             view.load(QUrl(f"http://127.0.0.1:{port}/"))

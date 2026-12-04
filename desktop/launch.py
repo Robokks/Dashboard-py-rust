@@ -11,12 +11,18 @@ import time
 from pathlib import Path
 import uvicorn
 from PySide6.QtCore import QEvent, QProcess, Qt, QUrl, QTimer
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QWidget
 from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEnginePage, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from desktop.app import app, ROOT
 from desktop.profile import load_profile
 from desktop.splash import StartupSplash
+
+
+def dashboard_icon():
+    """Neutral seal press symbol, independent of client or company branding."""
+    return QIcon(str(ROOT / "frontend" / "dashboard-icon.svg"))
 
 
 TOOL_WINDOW_SIZES = {
@@ -89,6 +95,7 @@ class DesktopWindow(QWebEngineView):
         else:
             self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.setWindowTitle("Dashboard")
+        self.setWindowIcon(dashboard_icon())
         self.last_media_folder = str(Path.home())
         profile = root.page().profile() if root else self.page().profile()
         self.setPage(LocalPage(profile, self))
@@ -292,6 +299,7 @@ def main():
     qt = QApplication(sys.argv)
     qt.setApplicationName("Dashboard")
     qt.setApplicationDisplayName("Dashboard")
+    qt.setWindowIcon(dashboard_icon())
     qt.setOrganizationName("Dynaspede")
     mutex=None
     kernel=None
