@@ -1,0 +1,88 @@
+"""Real browser checks against independent application servers and virtual SLMP Dashboard."""
+from contextlib import contextmanager
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import os
+import socket
+import threading
+import time
+import uvicorn
+from playwright.sync_api import sync_playwright
+from applications.service import create_app,ROOT
+from desktop.configuration.profile import load_profile
+from desktop.security.auth import Accounts
+from desktop.storage import open_storage
+from desktop.plc.plc_engineering import DEFAULT,save_connection
+from desktop.plc.sim_plc import demo_map
+from virtual_plc.server import Memory,Server
+
+@contextmanager
+def serve(app):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1",0));sock.listen(128)
+        port=sock.getsockname()[1]
+        server=uvicorn.Server(uvicorn.Config(app,log_level="warning"))
+        thread=threading.Thread(target=lambda:server.run(sockets=[sock]),daemon=True);thread.start()
+        try:
+            deadline=time.monotonic()+15
+            while not server.started and thread.is_alive() and time.monotonic()<deadline:time.sleep(.05)
+            if not server.started:raise RuntimeError("Test server not ready")
+            yield f"http://127.0.0.1:{port}"
+        finally:server.should_exit=True;thread.join(15)
+
+def login(page,url):
+    page.goto(url)
+    page.locator("#loginName").fill("admin")
+    page.locator("#loginPassword").fill("gui-test-password")
+    page.locator("#loginSubmit").click()
+    page.wait_for_url(lambda u:not u.endswith("/login"))
+
+def main():
+    out=Path("qa-results");out.mkdir(exist_ok=True)
+    with TemporaryDirectory() as tmp,sync_playwright() as p:
+        os.environ.update(DASHBOARD_DATA=tmp,DASHBOARD_PROFILE="seal-press-demo",DASHBOARD_DB_BACKEND="sqlite",DASHBOARD_BOOTSTRAP_PASSWORD="gui-test-password",DASHBOARD_AUTO_COMMANDS="0")
+        profile=load_profile(ROOT);root=Path(tmp)/profile["id"];root.mkdir()
+        Accounts(root)
+        db=open_storage(root/"sim.sqlite","sqlite")
+        test=db.register("qa","0001","P","M");db.report("result",test["id"],{"speed":10});db.end(test["id"]);db.close()
+        browser=p.chromium.launch()
+        for kind,selector in [("user_manager","#userList"),("report_viewer","#reportRepeat"),("data_viewer","#logList")]:
+            with serve(create_app(kind)) as url:
+                context=browser.new_context(viewport={"width":1280,"height":720})
+                page=context.new_page();errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
+                page.goto(url);page.wait_for_function("document.querySelector('#loginHeading').textContent.includes('login')")
+                page.screenshot(path=str(out/(kind+"-login.png")))
+                login(page,url);page.locator(selector).wait_for()
+                page.wait_for_function("document.querySelector('#closeTool').textContent==='Sign out'")
+                page.screenshot(path=str(out/(kind+".png")))
+                page.locator("#closeTool").click();page.wait_for_url("**/login")
+                assert not errors,errors
+                context.close()
+        mapping=demo_map(profile);plc=Server(0,Memory(mapping));worker=threading.Thread(target=plc.serve_forever,daemon=True);worker.start()
+        cfg=deepcopy(DEFAULT);cfg.update(engine="virtual_slmp");cfg["slmp"]={"ip":"127.0.0.1","port":plc.server_address[1]}
+        save_connection(root/"plc-connection.json",cfg)
+        try:
+            from desktop.app import app
+            with serve(app) as url:
+                context=browser.new_context(viewport={"width":1100,"height":750})
+                page=context.new_page();errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
+                login(page,url)
+                page.goto(url+"/tools/profile");page.locator("#addProfile").click()
+                page.locator("#newProfileName").fill("GUI-TEST");page.locator("#nameForm button[type=submit]").click()
+                page.get_by_label("Parameter 1 name",exact=True).fill("Press force")
+                page.get_by_label("Parameter 1 value",exact=True).fill("20")
+                page.get_by_label("Parameter 2 name",exact=True).fill("Holding time")
+                page.get_by_label("Parameter 2 value",exact=True).fill("30")
+                page.locator("#saveProfiles").click()
+                page.wait_for_function("document.querySelector('#error').textContent.includes('Profiles saved')")
+                page.screenshot(path=str(out/"profile-array-controls.png"))
+                page.goto(url+"/tools/database");page.locator("#backend").wait_for()
+                page.locator("#testConnection").click()
+                page.wait_for_function("document.querySelector('#error').textContent.includes('Connection test passed')")
+                page.screenshot(path=str(out/"database-configuration.png"))
+                assert not errors,errors
+                context.close()
+        finally:plc.shutdown();plc.server_close();worker.join(5)
+        browser.close()
+if __name__=="__main__":main()

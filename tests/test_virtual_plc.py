@@ -77,7 +77,7 @@ def test_dashboard_lifecycle_over_real_slmp(tmp_path,monkeypatch):
             response=c.get("/api/profile-catalog")
             assert response.status_code==200,response.text
             catalog=response.json()
-            draft=catalog["profiles"]+[{"name":"QA-PROFILE","parameters":[{"name":"profile","value":"[1234,321]"}]}]
+            draft=catalog["profiles"]+[{"name":"QA-PROFILE","parameters":[{"name":"Force","value":"1234","source":"profile","index":0},{"name":"Time","value":"321","source":"profile","index":1}]}]
             response=c.put("/api/profile-catalog",json={"revision":catalog["revision"],"profiles":draft})
             assert response.status_code==200,response.text
             assert "QA-PROFILE" in c.get("/api/settings").json()["recipes"]

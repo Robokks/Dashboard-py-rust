@@ -34,7 +34,6 @@ def editor_rows(value,bindings,labels=None):
         value={next(iter(bindings)):value}
     out=[]
     for source,v in value.items():
-        b=bindings.get(source,{})
         # Legacy data may not match the active map. Show its individual values
         # but require a deliberate mapping correction before edited data is saved.
         parts=v if isinstance(v,list) else [v]
@@ -84,7 +83,13 @@ def compile_controls(rows,bindings):
         if not isinstance(source,str) or type(index) is not int or (source,index) not in expected:
             raise ValueError("Select a valid PLC array element for "+name)
         if (source,index) in values:raise ValueError("Duplicate PLC array index: "+source+"["+str(index)+"]")
-        values[source,index]=parse_scalar(row["value"],bindings[source]["type"],name)
+        binding=bindings[source]
+        value=parse_scalar(row["value"],binding["type"],name)
+        if binding["type"]=="string":
+            try:encoded=value.encode("ascii")
+            except UnicodeError as exc:raise ValueError("Non-ASCII PLC string: "+name) from exc
+            if len(encoded)>binding.get("count",1):raise ValueError("PLC string exceeds capacity: "+name)
+        values[source,index]=value
         labels[slot_key(source,index)]=name
     if set(values)!=expected:
         missing=sorted(expected-set(values))
@@ -143,12 +148,13 @@ def merge(recipes,profiles,bindings,mapping,external):
         old=recipes.get(name)
         rows=item["parameters"]
         if rows is None:
-            if old is None:raise ValueError("New profile requires parameters")
+            if old is None or editor_rows(old["profile"],bindings,old.get("profile_labels")) is not None:raise ValueError("Profile requires parameters")
             result[name]=deepcopy(old);continue
         if old is not None and rows==editor_rows(old["profile"],bindings,old.get("profile_labels")):
             result[name]=deepcopy(old);continue
         if external.get(name,{}).get("profile"):
             raise ValueError("Remove legacy external Profile source before editing "+name)
+        if not isinstance(rows,list):raise ValueError("Invalid parameter rows")
         if rows and any(isinstance(row,dict) and ("source" in row or "index" in row) for row in rows):
             profile,labels=compile_controls(rows,bindings)
         else:
@@ -189,7 +195,7 @@ def import_csv(text):
     def unquote(s):return s[1:] if s.startswith("'") else s
     for row in reader:
         if None in row or any(v is None for v in row.values()):raise ValueError("Invalid CSV row")
-        name,key,value=(unquote(row[k]) for k in reader.fieldnames)
+        name,key,value=(unquote(row[k]) for k in ("profile","parameter","value"))
         item={"name":key,"value":value}
         if row.get("source") or row.get("index"):
             item.update(source=unquote(row["source"]),index=int(row["index"]))

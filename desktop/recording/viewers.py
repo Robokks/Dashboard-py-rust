@@ -25,7 +25,10 @@ def tdms_view(root,ident,channels,start,count):
     rows=[];names=None;remaining=count;skip=start
     for name in meta["files"]:
         if Path(name).name!=name:raise ValueError("Invalid manifest path")
-        with TdmsFile.open(p.parent/name) as f:
+        file=(p.parent/name).resolve()
+        if not file.is_relative_to(p.parent.resolve()) or not file.is_relative_to(Path(root).resolve()):
+            raise ValueError("Recording file escapes recording directory")
+        with TdmsFile.open(file) as f:
             group=f["Data"];available=[c.name for c in group.channels()]
             names=channels or available
             if any(k not in available for k in names):raise ValueError("Unknown channel")

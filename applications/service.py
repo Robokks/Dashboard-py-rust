@@ -1,5 +1,4 @@
 """Independent loopback-only applications with explicit, narrow API surfaces."""
-import asyncio
 import os
 from contextlib import asynccontextmanager, closing
 from pathlib import Path

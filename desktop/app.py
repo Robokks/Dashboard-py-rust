@@ -98,7 +98,6 @@ class Runtime:
         self.db_config=pending or database_connection.load(config_root)
         self.backend=self.db_config["backend"]
         self.store=await self.db(partial(open_storage,rollover_mb=self.db_config["rollover_mb"]),folder("database")/"sim.sqlite",self.backend)
-        if pending:database_connection.activate(config_root,pending)
         if self.backend=="sqlite":
             interrupted=await self.db(self.store.interrupt_open)
             if interrupted:self.audit.add("system","abandoned simulator tests closed",{"count":interrupted,"reason":"startup recovery; no PLC replay"})
@@ -110,6 +109,7 @@ class Runtime:
         self.scanner=BarcodeReader(self.settings);self.resources=ResourceMonitor(data);self.resource_data={}
         self.scan_fields={};self.scan_key=None;self.fault_tasks=set();self.fault_pending=set();self.db_error=None;self.last_poll=None;self.poll_overruns=0;self.poll_interval=0
         self.task=asyncio.create_task(self.poll());self.resource_task=asyncio.create_task(self.monitor())
+        if pending:database_connection.activate(config_root,pending)
         self.command_task=asyncio.create_task(self.process_commands())
     def read_healthy(self):
         return bool(self.last_good_read is not None and self.telegram.get("connected") and not self.error and not self.transport.broken and monotonic()-self.last_good_read<=max(0.5,3*self.profile["poll_ms"]/1000))
@@ -605,21 +605,31 @@ async def database_config(user=Depends(require_database_admin)):
 
 @app.post("/api/database/test")
 async def database_test(a:dict,user=Depends(require_database_admin)):
-    try:await asyncio.to_thread(database_connection.probe,a)
+    try:
+        candidate=database_connection.validate(a)
+        await asyncio.to_thread(database_connection.probe,candidate,sqlite_path=app.state.runtime.layout.folder("database")/"sim.sqlite")
+        if candidate["backend"]!="sqlite":
+            await asyncio.to_thread(database_connection.probe,candidate,read_only=True)
     except (ValueError,RuntimeError) as exc:raise HTTPException(400,str(exc))
     return {"ok":True}
 
 @app.put("/api/database/config")
 async def database_save(a:dict,user=Depends(require_database_admin)):
     r=app.state.runtime
+    # Network probes must not hold the PLC runtime lock.
+    try:
+        candidate=database_connection.validate(a)
+        await asyncio.to_thread(database_connection.probe,candidate,sqlite_path=r.layout.folder("database")/"sim.sqlite")
+        if candidate["backend"]!="sqlite":
+            await asyncio.to_thread(database_connection.probe,candidate,read_only=True)
+    except (ValueError,RuntimeError,OSError) as exc:raise HTTPException(400,str(exc))
     async with r.lock:
-        if not r.read_healthy() or r.telegram.get("sequence_on") or r.test or r.logger.status()["state"]=="recording" or r.telegram.get("pc_command"):
+        if (not r.read_healthy() or r.telegram.get("sequence_on") is not False
+                or r.telegram.get("bench_status")!=0 or r.test or r.pending_ack
+                or r.logger.status()["state"]=="recording" or r.telegram.get("pc_command")!=0):
             raise HTTPException(409,"Healthy idle PLC, no pending command and no logging required")
-        try:
-            candidate=database_connection.validate(a)
-            await asyncio.to_thread(database_connection.probe,candidate)
-            database_connection.stage(r.layout.folder("settings"),candidate)
-        except (ValueError,RuntimeError,OSError) as exc:raise HTTPException(400,str(exc))
+        try:database_connection.stage(r.layout.folder("settings"),candidate)
+        except OSError:raise HTTPException(503,"Cannot save database configuration") from None
         r.audit.add(user["name"],"database configuration staged for restart",candidate)
         return {"pending":candidate}
 
@@ -792,6 +802,11 @@ async def save_profile_catalog(a:dict,user=Depends(require_profile_editor)):
             external=load_sources(r.layout.folder("downloads")/"download-sources.json",recipes)
             bindings=recipe_profiles.fields(r.sim_plc.mapping)
             updated=recipe_profiles.merge(recipes,a.get("profiles"),bindings,current["barcode"]["mapping"],external)
+            for name,recipe in updated.items():
+                if name not in recipes or recipe["profile"]!=recipes[name]["profile"]:
+                    if isinstance(recipe["profile"],dict) and set(recipe["profile"])!=set(bindings):
+                        raise ValueError("Profile must contain every mapped Recipe source")
+                    r.sim_plc.prepare(recipe,["profile"])
             r.settings.save({**current,"recipes":updated})
         except (ValueError,TypeError,KeyError,OSError) as exc:raise HTTPException(400,str(exc))
         r.audit.add(user["name"],"profile catalog saved",list(updated))

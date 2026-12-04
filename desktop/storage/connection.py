@@ -1,6 +1,8 @@
 """Shared backend selection and connection validation. No credentials in saved JSON."""
 import os
 import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from sqlalchemy.engine import make_url
 from sqlalchemy import create_engine,text
@@ -59,9 +61,22 @@ def describe(config):
         except ValueError:pass
     return info
 
-def probe(config,*,read_only=False):
+def probe(config,*,read_only=False,sqlite_path=None):
     config=validate(config)
-    if config["backend"]=="sqlite":return
+    if config["backend"]=="sqlite":
+        if sqlite_path is None:raise ValueError("Local database path required")
+        path=Path(sqlite_path)
+        try:
+            if path.exists():
+                with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True)) as conn:
+                    conn.execute("SELECT 1").fetchone()
+                    if conn.execute("PRAGMA quick_check").fetchone()[0]!="ok":raise RuntimeError("Local database integrity check failed")
+            else:
+                # Test directory write access without creating the production database.
+                from tempfile import TemporaryFile
+                with TemporaryFile(dir=path.parent):pass
+        except (sqlite3.Error,OSError):raise RuntimeError("Local database unavailable") from None
+        return
     url=connection_url(config["backend"],read_only=read_only)
     engine=None
     try:
