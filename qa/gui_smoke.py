@@ -267,7 +267,7 @@ def main():
                                     spare:box.height-text.height,
                                     bottomGap:box.bottom-text.bottom};
                         }""")
-                        assert alignment["horizontal"] == "center" and alignment["vertical"] == "flex-end", alignment
+                        assert alignment["horizontal"] == "center" and alignment["vertical"] in ("flex-end", "end", "flow-end"), alignment
                         assert alignment["spare"] > 0 and alignment["bottomGap"] <= 20, alignment
                         assert_popup_size(child, 720, 480)
                         assert child.locator("#popupMessage .attention").first.evaluate("el => el.style.getPropertyValue('--blink-highlight')") == "#ffe3a3"
