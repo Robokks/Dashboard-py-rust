@@ -101,3 +101,5 @@ html.popup-root,html.popup-root body{height:100%;width:100%;margin:0;overflow:hi
 .popup-config .instruction-heading{padding:12px 20px}
 .popup-config .instruction-body{padding:14px 20px}
 .popup-config .instruction-footer{padding:12px 20px}
+
+.native-preview-video{margin-top:8px;min-height:34px}

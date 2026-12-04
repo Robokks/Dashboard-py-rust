@@ -2,17 +2,17 @@
 import sys
 import os
 import ctypes
+import json
 import re
 import socket
 import threading
 import time
 from pathlib import Path
 import uvicorn
-from PySide6.QtCore import QEvent, QProcess, Qt, QUrl, QTimer, QObject, Slot, QFile, QIODevice
+from PySide6.QtCore import QEvent, QProcess, Qt, QUrl, QTimer, QUrlQuery
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QWidget
-from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEnginePage, QWebEngineSettings, QWebEngineScript
+from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEnginePage, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWebChannel import QWebChannel
 from desktop.app import app, ROOT
 from desktop.profile import load_profile
 from desktop.splash import StartupSplash
@@ -62,62 +62,18 @@ class LocalPage(QWebEnginePage):
         if local and is_main_frame and url.path() == "/desktop/exit":
             QTimer.singleShot(0, self.owner.close)
             return False
+        if local and is_main_frame and url.path() in ("/desktop/popup-browse", "/desktop/popup-video-preview"):
+            # The native command is not an HTTP endpoint and must never navigate the page.
+            if self.url().path() == "/tools/popups":
+                query = QUrlQuery(url)
+                kind = query.queryItemValue("kind", QUrl.ComponentFormattingOption.FullyDecoded)
+                path = query.queryItemValue("path", QUrl.ComponentFormattingOption.FullyDecoded)
+                if url.path() == "/desktop/popup-browse":
+                    QTimer.singleShot(0, lambda: self.owner.browse_popup_media(kind, path))
+                else:
+                    QTimer.singleShot(0, lambda: self.owner.preview_popup_video(path))
+            return False
         return local
-
-
-class PopupMediaPicker(QObject):
-    """Native, user-initiated file selection for the configuration window."""
-    def __init__(self, view):
-        super().__init__(view)
-        self.view = view
-        self.last_folder = str(Path.home())
-        self.channel = QWebChannel(self)
-        self.channel.registerObject("mediaPicker", self)
-        view.page().setWebChannel(self.channel)
-        library = QFile(":/qtwebchannel/qwebchannel.js")
-        if library.open(QIODevice.OpenModeFlag.ReadOnly):
-            script = QWebEngineScript()
-            script.setName("Popup media picker")
-            script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
-            script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
-            script.setRunsOnSubFrames(False)
-            script.setSourceCode(bytes(library.readAll()).decode() +
-                "\nif(location.origin === 'http://127.0.0.1:" + str(view.port) +
-                "' && location.pathname === '/tools/popups') "
-                "window.dashboardMediaPicker = new Promise(r => new QWebChannel(qt.webChannelTransport, "
-                "channel => r(channel.objects.mediaPicker)));")
-            view.page().scripts().insert(script)
-
-    @Slot(str, str, result=str)
-    def choose(self, kind, current):
-        from desktop.popup_config import MEDIA_TYPES, media_path
-        url = self.view.url()
-        if ((url.scheme(), url.host(), url.port(), url.path()) !=
-                ("http", "127.0.0.1", self.view.port, "/tools/popups") or kind not in MEDIA_TYPES):
-            return ""
-        initial = self.last_folder
-        try:
-            path = Path(current)
-            if current and path.is_absolute():
-                media_path(current, kind)
-                if path.parent.is_dir():
-                    initial = str(path.parent)
-        except (OSError, ValueError):
-            pass
-        filters = " ".join("*"+ext for ext in sorted(MEDIA_TYPES[kind]))
-        chosen, _ = QFileDialog.getOpenFileName(self.view, "Select "+kind, initial,
-                                               kind.capitalize()+" files ("+filters+")")
-        if not chosen:
-            return ""
-        try:
-            chosen = media_path(chosen, kind)
-            if not Path(chosen).is_file():
-                raise ValueError("Selected file is unavailable")
-        except (OSError, ValueError) as exc:
-            QMessageBox.warning(self.view, "Invalid media file", str(exc))
-            return ""
-        self.last_folder = str(Path(chosen).parent)
-        return str(Path(chosen))
 
 
 class DesktopWindow(QWebEngineView):
@@ -132,6 +88,7 @@ class DesktopWindow(QWebEngineView):
         else:
             self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.setWindowTitle("Dashboard")
+        self.last_media_folder = str(Path.home())
         profile = root.page().profile() if root else self.page().profile()
         self.setPage(LocalPage(profile, self))
         self.page().zoomFactorChanged.connect(self.restore_desktop_scale)
@@ -183,10 +140,85 @@ class DesktopWindow(QWebEngineView):
         child.resize(min(width, max(400, bounds.width()-32)), min(height, max(300, bounds.height()-64)))
         child.move(bounds.center()-child.rect().center())
         self.root.children_windows.append(child)
-        if request.requestedUrl().path() == '/tools/popups':
-            child.media_picker = PopupMediaPicker(child)
         request.openIn(child.page())
         child.show()
+
+    def browse_popup_media(self, kind, current):
+        from desktop.popup_config import MEDIA_TYPES, media_path
+        if self.url().path() != "/tools/popups" or kind not in MEDIA_TYPES:
+            return
+        initial = self.last_media_folder
+        try:
+            if current:
+                media_path(current, kind)
+                p = Path(current)
+                if p.is_absolute() and p.parent.is_dir():
+                    initial = str(p.parent)
+        except (OSError, ValueError):
+            pass
+        filters = " ".join("*"+ext for ext in sorted(MEDIA_TYPES[kind]))
+        chosen, _ = QFileDialog.getOpenFileName(self, "Select "+kind, initial,
+                                               kind.capitalize()+" files ("+filters+")")
+        result = {"path": "", "error": ""}
+        if chosen:
+            try:
+                chosen = media_path(chosen, kind)
+                if not Path(chosen).is_file():
+                    raise ValueError("Selected file is unavailable")
+                self.last_media_folder = str(Path(chosen).parent)
+                result["path"] = str(Path(chosen))
+            except (OSError, ValueError) as exc:
+                result["error"] = str(exc)
+        if self.url().path() == "/tools/popups":
+            self.page().runJavaScript("window.dispatchEvent(new CustomEvent('dashboard-media-selected',{detail:"+
+                                      json.dumps(result)+"}))")
+
+    def preview_popup_video(self, raw_path):
+        """Open a local video in Qt Multimedia, independent of WebEngine codecs."""
+        if self.url().path() != "/tools/popups":
+            return
+        from desktop.popup_config import resolve_media
+        from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+        from PySide6.QtMultimediaWidgets import QVideoWidget
+        from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QLabel
+        try:
+            path = resolve_media(raw_path, "video", app.state.runtime.data, ROOT/"frontend")
+            if not path.is_file():
+                raise ValueError("Video file unavailable")
+        except (OSError, ValueError, RuntimeError) as exc:
+            QMessageBox.warning(self, "Video preview", str(exc))
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Video preview — "+path.name)
+        dialog.resize(760, 460)
+        layout = QVBoxLayout(dialog)
+        video = QVideoWidget(dialog)
+        layout.addWidget(video, 1)
+        status = QLabel("Preview only — no PLC writes. Sound muted.", dialog)
+        layout.addWidget(status)
+        controls = QHBoxLayout()
+        play, pause, stop, close = [QPushButton(x, dialog) for x in ("Play", "Pause", "Stop", "Close")]
+        for button in (play, pause, stop, close):
+            controls.addWidget(button)
+        layout.addLayout(controls)
+        player = QMediaPlayer(dialog)
+        audio = QAudioOutput(dialog)
+        audio.setMuted(True)
+        player.setAudioOutput(audio)
+        player.setVideoOutput(video)
+        player.errorOccurred.connect(lambda *_: status.setText(player.errorString() or "Video could not be decoded"))
+        play.clicked.connect(player.play)
+        pause.clicked.connect(player.pause)
+        stop.clicked.connect(player.stop)
+        close.clicked.connect(dialog.accept)
+        player.setSource(QUrl.fromLocalFile(str(path)))
+        player.play()
+        try:
+            dialog.exec()
+        finally:
+            player.stop()
+            player.setSource(QUrl())
+            dialog.deleteLater()
 
     def closeEvent(self, event):
         if self is self.root:

@@ -1,5 +1,5 @@
 import {$, api, applyTheme, node} from '../common.js';
-import {createInstructionPopup} from '../instruction-popup.js';
+import {createInstructionPopup} from '../instruction-popup.js?v=7';
 
 applyTheme();
 window.addEventListener('storage', applyTheme);
@@ -300,15 +300,21 @@ function openItem(group,index){
             const row=node('span');row.className='media-path-row';path.before(row);row.append(path);
             const browse=node('button','Browse…');browse.id='browseMedia';browse.type='button';row.append(browse);
             const hint=node('small','Select an existing local media file.');row.after(hint);
-            browse.onclick=async()=>{
-                if(!window.dashboardMediaPicker){hint.textContent='Open Dashboard in the desktop application to browse. You can enter a path manually here.';return}
-                browse.disabled=true;
-                try{
-                    const picker=await window.dashboardMediaPicker;
-                    const chosen=await new Promise(resolve=>picker.choose(kind.value,path.value,resolve));
-                    if(chosen){path.value=chosen;hint.textContent='File selected.'}
-                }catch(e){hint.textContent='Unable to open file picker: '+e.message}
-                finally{browse.disabled=false}
+            let pending=false;
+            const selected=event=>{
+                if(!pending||!path.isConnected)return;
+                pending=false;browse.disabled=false;
+                if(event.detail?.error){hint.textContent=event.detail.error;return}
+                if(event.detail?.path){path.value=event.detail.path;hint.textContent='File selected.'}
+                else hint.textContent='Selection cancelled.';
+            };
+            window.addEventListener('dashboard-media-selected',selected);
+            $('definitionEditor').addEventListener('close',()=>window.removeEventListener('dashboard-media-selected',selected),{once:true});
+            browse.onclick=()=>{
+                if(pending)return;
+                pending=true;hint.textContent='Select a '+kind.value+' file.';
+                // Qt intercepts this local navigation before any HTTP request or page change.
+                window.location.assign('/desktop/popup-browse?'+new URLSearchParams({kind:kind.value,path:path.value}));
             };
             field('blink','Blink text',item.blink,{type:'checkbox'});
             field('blink_ms','Blink interval (ms)',item.blink_ms,{type:'number',min:100,max:60000});
@@ -377,7 +383,7 @@ $('previewPopup').onclick=()=>{
             item.filename=String(item.path||'').split(/[/\\\\]/).pop();
         }
     }
-    preview.showPreview(draft);
+    try{preview.showPreview(draft)}catch(e){preview.close();setStatus('Preview failed: '+e.message,'error')}
 };
 try {
     loadDefinitions(await api('/api/popup-config'));

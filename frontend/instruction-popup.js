@@ -35,7 +35,9 @@ function renderBlock(block, popup, releaseMedia, preview = false) {
     const onError = () => {
         const error = node('figcaption', (video ? 'Video' : 'Image') + ' unavailable' + (filename ? ' · ' + filename : ''));
         error.className = 'instruction-media-error';
+        const native=figure.querySelector('.native-preview-video');
         figure.replaceChildren(error);
+        if(native)figure.append(native);
     };
     const playbackError = async () => {
         if (!figure.isConnected) return;
@@ -63,6 +65,14 @@ function renderBlock(block, popup, releaseMedia, preview = false) {
         item.alt = filename || popup.title;
     }
     figure.append(item);
+    if(preview && video){
+        const native=node('button','Play in native video preview');
+        native.type='button';
+        native.className='native-preview-video';
+        native.onclick=()=>window.location.assign('/desktop/popup-video-preview?'+new URLSearchParams({path:block.path||''}));
+        figure.append(native);
+        item.autoplay=false;
+    }
     const url = block.url || block.path || '';
     if (url.startsWith('/api/popup-media/') || url.startsWith('/assets/') || (preview && url.startsWith('/api/popup-config/preview-media?'))) item.src = url;
     else onError();
@@ -133,9 +143,10 @@ export function createInstructionPopup(tags, canRespond, {preview = false} = {})
     function show(popup, simulation) {
         const triggerLabel = popup.trigger === 'step' ? 'step ' + popup.value : 'popup ID ' + popup.value;
         current = {popup, triggerLabel, busy: false, response: '', readings: [], releaseMedia: []};
-        title.textContent = popup.title;
+        title.textContent = popup.title || 'Untitled popup';
         $('popupIdentifier').textContent = 'Popup ID ' + popup.id + (popup.trigger === 'step' ? '   ·   Step ' + popup.value : '');
         content.replaceChildren(...configuredContent(popup).map(block => renderBlock(block, popup, current.releaseMedia, preview)));
+        if(preview && !content.childElementCount)content.append(node('p','No instruction content configured. Add text, an image or a video.'));
 
         const values = $('popupValues');
         values.replaceChildren();

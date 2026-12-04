@@ -192,8 +192,8 @@ def main():
                         child.locator('[data-group="content"]').get_by_role("button",name="Edit",exact=True).first.click()
                         child.locator("#edit-type").select_option("image")
                         assert child.locator("#browseMedia").is_visible()
-                        child.evaluate("window.dashboardMediaPicker = Promise.resolve({choose: (kind,path,cb)=>cb('Images/QA.png')})")
-                        child.locator("#browseMedia").click()
+                        # Browser tests exercise the UI; Qt native_smoke exercises the real picker.
+                        child.locator("#edit-path").fill("Images/QA.png")
                         assert child.locator("#edit-path").input_value() == "Images/QA.png"
                         child.locator("#cancelEdit").click()
                         child.locator("#deletePopup").click()
