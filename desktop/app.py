@@ -486,6 +486,11 @@ async def get_settings(user=Depends(require("configure"))):return app.state.runt
 async def popup_config(user=Depends(require("configure"))):
     return {"popups": app.state.runtime.settings.value["popups"]}
 
+@app.get("/api/popup-config/capabilities")
+def popup_capabilities(user=Depends(require("configure"))):
+    return {"save_method":"POST","save_path":"/api/popup-config/save","revision":2}
+
+@app.post("/api/popup-config/save")
 @app.put("/api/popup-config")
 async def edit_popup_config(request: Request, user=Depends(require("configure"))):
     r=app.state.runtime

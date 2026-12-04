@@ -459,6 +459,24 @@ def main():
                 wait_until(lambda: evaluate(child, "document.querySelector('.media-path-row').nextElementSibling.textContent") == "Selection cancelled.", "Cancel did not return")
             assert evaluate(child, "document.getElementById('edit-path').value") == str(image_file)
             evaluate(child, "document.getElementById('cancelEdit').click();true")
+            # Save via the actual native window, confirm disk persistence and reopen.
+            original = json.loads(json.dumps(app.state.runtime.settings.value["popups"]))
+            evaluate(child, "document.getElementById('duplicatePopup').click();true")
+            evaluate(child, "document.getElementById('edit-title').value='Native save verification';document.getElementById('applyDefinition').click();true")
+            evaluate(child, "document.getElementById('savePopups').click();true")
+            wait_until(lambda: evaluate(child, "document.getElementById('importStatus').dataset.state === 'ok' || document.getElementById('saveErrorDialog').open"), "Native popup save did not return")
+            assert evaluate(child, "!document.getElementById('saveErrorDialog').open"), evaluate(child, "document.getElementById('saveErrorMessage').textContent")
+            disk = json.loads(app.state.runtime.settings.path.read_text(encoding="utf8"))
+            assert len(disk["popups"]) == len(original)+1
+            assert disk["popups"][-1]["title"] == "Native save verification"
+            close_tool(view, child)
+            child = open_tool(view, "popups")
+            wait_until(lambda: evaluate(child, "document.getElementById('previewPopup')?.disabled === false"), "Saved popup configuration did not reopen")
+            evaluate(child, "document.getElementById('popupList').selectedIndex=document.getElementById('popupList').options.length-1;document.getElementById('popupList').dispatchEvent(new Event('change'));true")
+            assert evaluate(child, "document.getElementById('definitionTitle').textContent") == "Native save verification"
+            evaluate(child, "document.getElementById('deletePopup').click();document.getElementById('confirmAction').click();document.getElementById('savePopups').click();true")
+            wait_until(lambda: evaluate(child, "document.getElementById('importStatus').dataset.state === 'ok'"), "Native popup cleanup save failed")
+            assert app.state.runtime.settings.value["popups"] == original
             close_tool(view, child)
             for width, height in ((1920, 1080), (1280, 720), (1024, 600)):
                 view.setFixedSize(width, height)

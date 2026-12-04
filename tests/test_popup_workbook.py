@@ -196,6 +196,7 @@ def test_popup_master_api(tmp_path, monkeypatch):
 
         assert client.get("/api/popup-config").status_code == 401
         login("admin", "popup-api-test-secret")
+        assert client.get("/api/popup-config/capabilities").json()=={"save_method":"POST","save_path":"/api/popup-config/save","revision":2}
         stale_settings = client.get("/api/settings").json()
         assert (client.get("/api/popup-config/template").content == template_csv()
                 and client.get("/tools/popups").status_code == 200)
@@ -207,28 +208,28 @@ def test_popup_master_api(tmp_path, monkeypatch):
         assert exported.status_code==200
         assert import_popups(exported.content,"master.csv")==import_popups(master,"master.xlsx")
         changed={**imported["popups"][0],"title":"Edited instruction"}
-        edited=client.put("/api/popup-config",json={"popups":[changed],"previous":imported["popups"]})
+        edited=client.post("/api/popup-config/save",json={"popups":[changed],"previous":imported["popups"]})
         assert edited.status_code==200,edited.text
         assert edited.json()["popups"][0]["title"]=="Edited instruction"
-        assert client.put("/api/popup-config",json={"popups":imported["popups"],"previous":imported["popups"]}).status_code==409
-        assert client.put("/api/popup-config",json={"popups":imported["popups"],"previous":edited.json()["popups"]}).status_code==200
+        assert client.post("/api/popup-config/save",json={"popups":imported["popups"],"previous":imported["popups"]}).status_code==409
+        assert client.post("/api/popup-config/save",json={"popups":imported["popups"],"previous":edited.json()["popups"]}).status_code==200
         # Round-trip a newly created instruction through the exact editor payload.
         import json
         new_popup={"id":900,"trigger":"popup_id","value":900,"title":"New instruction",
                    "enabled":True,"popup_type":"information","content":[{"type":"text",
                    "text":"Verify mounting","blink":True,"blink_ms":750,"font_size":32,
                    "color":"red","background":"#ffffff"}],"parameters":[],"parameter_options":{},"buttons":[]}
-        created=client.put("/api/popup-config",json={"popups":imported["popups"]+[new_popup],"previous":imported["popups"]})
+        created=client.post("/api/popup-config/save",json={"popups":imported["popups"]+[new_popup],"previous":imported["popups"]})
         assert created.status_code==200,created.text
         persisted=json.loads(app.state.runtime.settings.path.read_text(encoding="utf8"))
         assert persisted["popups"]==created.json()["popups"]
         assert persisted["popups"][-1]["content"][0]["blink"] is True
         assert persisted["popups"][-1]["content"][0]["blink_ms"]==750
         invalid={**new_popup,"parameters":["not_a_mapped_tag"]}
-        rejected=client.put("/api/popup-config",json={"popups":imported["popups"]+[invalid],"previous":created.json()["popups"]})
+        rejected=client.post("/api/popup-config/save",json={"popups":imported["popups"]+[invalid],"previous":created.json()["popups"]})
         assert rejected.status_code==400 and "not_a_mapped_tag" in rejected.text
         assert client.get("/api/popup-config").json()==created.json()
-        assert client.put("/api/popup-config",json={"popups":imported["popups"],"previous":created.json()["popups"]}).status_code==200
+        assert client.post("/api/popup-config/save",json={"popups":imported["popups"],"previous":created.json()["popups"]}).status_code==200
         media = imported["popups"][0]["content"][1]["url"]
         assert client.get(media).status_code == 404
         path = app.state.runtime.data / "Images" / "Inspection.png"
@@ -259,7 +260,7 @@ def test_popup_master_api(tmp_path, monkeypatch):
         assert settings.json()["popups"] == imported["popups"]
         assert client.post("/api/sim", json={"action": "start"}).status_code == 200
         assert upload(master).status_code == 409
-        assert client.put("/api/popup-config",json={"popups":[],"previous":imported["popups"]}).status_code==409
+        assert client.post("/api/popup-config/save",json={"popups":[],"previous":imported["popups"]}).status_code==409
         assert client.get("/api/popup-config").json() == imported
         assert client.post("/api/sim", json={"action": "stop"}).status_code == 200
         assert client.post("/api/users", json={"name": "viewer", "password": "viewer-popup-test",
@@ -269,8 +270,9 @@ def test_popup_master_api(tmp_path, monkeypatch):
         login("viewer", "viewer-popup-test")
         assert client.get(media).status_code == 200
         assert upload(master).status_code == 403
-        assert client.put("/api/popup-config",json={"popups":[],"previous":[]}).status_code==403
+        assert client.post("/api/popup-config/save",json={"popups":[],"previous":[]}).status_code==403
         assert client.get("/api/popup-config/export").status_code==403
+        assert client.get("/api/popup-config/capabilities").status_code==403
         assert client.get("/tools/popups").status_code == 403
         assert client.get("/api/popup-config/template").status_code == 403
         assert client.get("/api/popup-config").status_code == 403

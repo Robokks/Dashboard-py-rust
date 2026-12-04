@@ -370,7 +370,19 @@ function removeItem(group,index){
 }
 $('savePopups').onclick=async()=>{
     if(busy||!dirty())return;busy=true;setControls();setStatus('Validating configuration…');
-    try{loadDefinitions(await api('/api/popup-config','PUT',{popups:definitions,previous:saved}));setStatus('Configuration saved.','ok')}
+    try{
+        // Check the running Python service, not just the static frontend revision.
+        const capability = await fetch('/api/popup-config/capabilities',{cache:'no-store'});
+        if(capability.status===404||capability.status===405)throw Error('The running Python backend is an older version. Keep this window open to review your edits. Restart Dashboard from the updated project folder before saving again.');
+        if(!capability.ok)throw Error('Cannot verify the save service (HTTP '+capability.status+').');
+        const info=await capability.json();
+        if(info.revision!==2||info.save_method!=='POST'||info.save_path!=='/api/popup-config/save')throw Error('Dashboard frontend and backend versions do not match. Restart the updated Python application.');
+        const response=await fetch(info.save_path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({popups:definitions,previous:saved})});
+        const result=await response.json().catch(()=>null);
+        if(!response.ok)throw Error(response.status===405?'Save endpoint rejected POST (HTTP 405). Verify that the updated desktop/app.py is running.':(result?.detail||'Save failed')+' (HTTP '+response.status+')');
+        if(!Array.isArray(result?.popups))throw Error('Unexpected save response; configuration not confirmed.');
+        loadDefinitions(result);setStatus('Configuration saved.','ok')
+    }
     catch(e){
         const message=e.message||'Configuration could not be saved.';
         setStatus('Save failed: '+message,'error');
