@@ -8,6 +8,7 @@ import time
 from threading import RLock
 from functools import wraps
 from pathlib import Path
+from .file_mutex import file_mutex
 
 PERMISSIONS = {"view","simulate","reports","logs","configure","users","backup"}
 ROLE_DEFAULTS = {"Admin":PERMISSIONS,"Supervisor":{"view","simulate","reports","logs","configure"},"Operator":{"view","simulate","reports","logs"}}
@@ -42,30 +43,79 @@ def digest(password,salt):
 def synchronized(method):
     @wraps(method)
     def wrapper(self,*args,**kwargs):
-        with self.lock:return method(self,*args,**kwargs)
+        with self.lock:
+            if not self._depth:
+                self._refresh()
+            return method(self,*args,**kwargs)
     return wrapper
 
+def mutating(method):
+    @wraps(method)
+    def wrapper(self,*args,**kwargs):
+        with self.lock:
+            if self._depth:return method(self,*args,**kwargs)
+            with file_mutex(self.path.with_suffix(".lock")):
+                self._depth+=1
+                try:
+                    self._refresh(force=True)
+                    return method(self,*args,**kwargs)
+                finally:self._depth-=1
+    return wrapper
+
+def fingerprint(user):
+    return hashlib.sha256(json.dumps(user,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
 class Accounts:
-    def __init__(self,root):
+    def __init__(self,root,*,bootstrap=True):
         self.lock=RLock()
         self.path=Path(root)/"accounts.json"
         self.sessions={}
         self.failures={}
-        self.users=json.loads(self.path.read_text(encoding="utf8")) if self.path.exists() else {}
-        if not self.users:
-            password=os.getenv("DASHBOARD_BOOTSTRAP_PASSWORD") or secrets.token_urlsafe(18)
-            self.put("admin",password,"Admin",sorted(PERMISSIONS))
-            if not os.getenv("DASHBOARD_BOOTSTRAP_PASSWORD"):
-                p=Path(root)/"initial-admin-password.txt"
-                fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
-                with os.fdopen(fd,"w",encoding="utf8") as f:f.write(password+"\n")
-    @synchronized
+        self.users={};self._signature=None;self._depth=0
+        with file_mutex(self.path.with_suffix(".lock")):
+            self._depth=1
+            try:
+                self._refresh(force=True)
+                if not self.path.exists():
+                    if not bootstrap:raise ValueError("Initialize the project with Dashboard first")
+                    password=os.getenv("DASHBOARD_BOOTSTRAP_PASSWORD") or secrets.token_urlsafe(18)
+                    self.put("admin",password,"Admin",sorted(PERMISSIONS))
+                    if not os.getenv("DASHBOARD_BOOTSTRAP_PASSWORD"):
+                        p=Path(root)/"initial-admin-password.txt"
+                        fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+                        with os.fdopen(fd,"w",encoding="utf8") as f:f.write(password+"\n")
+                elif not self.users or "admin" not in self.users:
+                    raise ValueError("Invalid account store; restore an authorized backup")
+            finally:self._depth=0
+
+    def _refresh(self,force=False):
+        try:
+            st=self.path.stat()
+            signature=(st.st_mtime_ns,st.st_size,st.st_ino)
+        except FileNotFoundError:
+            self.users={};self._signature=None;self.sessions.clear()
+            return
+        if force or signature!=self._signature:
+            # File replacement is atomic. Windows may briefly deny access during replacement.
+            for attempt in range(3):
+                try:
+                    data=json.loads(self.path.read_text(encoding="utf8"))
+                    if not isinstance(data,dict):raise ValueError("Invalid account store")
+                    self.users=data
+                    self._signature=signature
+                    break
+                except PermissionError:
+                    if attempt==2:raise
+                    time.sleep(.01)
+
+    @mutating
     def save(self):
         temp=self.path.with_suffix(".tmp")
         fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
         with os.fdopen(fd,"w",encoding="utf8") as f:json.dump(self.users,f)
         temp.replace(self.path)
-    @synchronized
+        self._signature=None
+    @mutating
     def put(self,name,password,role,permissions,tools=None):
         if not isinstance(name,str) or not name.strip() or len(name)>64 or role not in ROLE_DEFAULTS or not set(permissions)<=PERMISSIONS:
             raise ValueError("Invalid account")
@@ -78,7 +128,7 @@ class Accounts:
             raise ValueError("Password must contain 12 to 256 characters")
         salt=secrets.token_hex(16)
         old=self.users.get(name)
-        self.users[name]={"salt":salt,"hash":digest(password,salt),"role":role,"permissions":sorted(set(permissions))}
+        self.users[name]={"salt":salt,"hash":digest(password,salt),"role":role,"permissions":sorted(set(permissions)),"revision":secrets.token_hex(16)}
         if tools is not None:self.users[name]["tools"]=tools
         try:self.save()
         except Exception:
@@ -99,7 +149,7 @@ class Accounts:
             if (target and (target["role"]=="Admin" or not set(target["permissions"])<=set(manager["permissions"]))) or role=="Admin" or (permissions is not None and not set(permissions)<=set(manager["permissions"])):
                 raise ValueError("Cannot manage accounts with higher authority")
 
-    @synchronized
+    @mutating
     def create(self,actor,name,password,role,permissions,tools=None):
         if not isinstance(name,str) or not name.strip() or name!=name.strip() or len(name)>64 or any(ord(c)<32 for c in name):
             raise ValueError("Enter a valid user name (1–64 characters)")
@@ -117,7 +167,7 @@ class Accounts:
             raise ValueError("Cannot grant toolbar icons beyond your own access")
         return chosen
 
-    @synchronized
+    @mutating
     def edit(self,actor,name,password,role,permissions,tools=None):
         target=self.users.get(name)
         if not target or target.get("deleted"):
@@ -132,7 +182,7 @@ class Accounts:
             self.put(name,password,role,permissions,tools)
         else:
             old=target.copy()
-            self.users[name]={**target,"role":role,"permissions":sorted(set(permissions))}
+            self.users[name]={**target,"role":role,"permissions":sorted(set(permissions)),"revision":secrets.token_hex(16)}
             self.users[name].pop("tools",None)
             if tools is not None:self.users[name]["tools"]=tools
             try:self.save()
@@ -141,7 +191,7 @@ class Accounts:
                 raise
             self.sessions={k:v for k,v in self.sessions.items() if v[0]!=name}
 
-    @synchronized
+    @mutating
     def delete(self,actor,name):
         target=self.users.get(name)
         if not target or target.get("deleted"):
@@ -174,7 +224,7 @@ class Accounts:
         self.sessions={k:v for k,v in self.sessions.items() if v[1]>current}
         if len(self.sessions)>=1024:return None
         token=secrets.token_urlsafe(32)
-        self.sessions[token]=(name,current+8*3600)
+        self.sessions[token]=(name,current+8*3600,fingerprint(user))
         return token
     @synchronized
     def identify(self,token):
@@ -183,7 +233,9 @@ class Accounts:
             return None
         name=session[0]
         user=self.users.get(name)
-        if not user or user.get("deleted"):return None
+        if not user or user.get("deleted") or session[2]!=fingerprint(user):
+            self.sessions.pop(token,None)
+            return None
         return {"name":name,"role":user["role"],"permissions":user["permissions"],"tools":visible_tools(user)}
     @synchronized
     def logout(self,token):
