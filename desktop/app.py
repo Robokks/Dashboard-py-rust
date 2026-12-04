@@ -809,8 +809,8 @@ async def parse_profile_file(request:Request,kind:str,user=Depends(require_profi
         if not isinstance(profiles,list) or not profiles:raise ValueError("Expected a nonempty profile list")
         # Validate before returning editable drafts; saving rechecks revision and references.
         bindings=recipe_profiles.fields(app.state.runtime.sim_plc.mapping)
-        recipe_profiles.merge({},profiles,bindings,{}, {})
-        return profiles
+        normalized=recipe_profiles.merge({},profiles,bindings,{}, {})
+        return recipe_profiles.catalog(normalized,bindings)["profiles"]
     except (ValueError,TypeError,KeyError,UnicodeError) as exc:raise HTTPException(400,str(exc))
 
 @app.get("/api/profile-catalog/export")

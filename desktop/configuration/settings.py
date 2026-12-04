@@ -45,8 +45,12 @@ def validate(config):
     if any(v not in config["recipes"] for v in b["mapping"].values()):
         raise ValueError("Unknown mapped recipe")
     for recipe in config["recipes"].values():
-        if not isinstance(recipe,dict) or not {"profile","setup","calibration"}<=set(recipe) or set(recipe)-{"profile","setup","calibration","trip_limits"}:
+        if not isinstance(recipe,dict) or not {"profile","setup","calibration"}<=set(recipe) or set(recipe)-{"profile","setup","calibration","trip_limits","profile_labels"}:
             raise ValueError("Recipe groups required")
+        if "profile_labels" in recipe:
+            labels=recipe["profile_labels"]
+            if not isinstance(labels,dict) or any(not isinstance(k,str) or not isinstance(v,str) or not v.strip() or len(v)>128 for k,v in labels.items()):
+                raise ValueError("Invalid profile parameter labels")
         if not all(isinstance(x,(int,float,bool,str,list,dict)) for x in recipe.values()):
             raise ValueError("Invalid recipe data")
     config["popups"] = normalize_popups(config["popups"])
