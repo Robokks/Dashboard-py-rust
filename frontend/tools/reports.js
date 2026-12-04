@@ -1,3 +1,4 @@
+import {applicationSession} from './session.js';
 import {$,api,node,table,warn,send,download,fill,applyTheme,subscribe} from '../common.js';
 applyTheme();window.addEventListener('storage',applyTheme);$('closeTool').onclick=()=>window.close();
 let rows=[],reportId=null;
@@ -17,4 +18,5 @@ $('reportRepeat').onchange=()=>{reportId=null;$('reportHint').textContent='Click
 $('displayReport').onclick=async()=>{let id=$('reportRepeat').value;if(!id)return;try{let d=await api('/api/reports/'+id);reportId=id;$('reportHint').textContent='Loaded test';table('generalReport',Object.entries(d.general));$('reportData').replaceChildren(...d.report.flatMap((row,i)=>Object.entries(row).map(([k,v])=>{let tr=node('tr');tr.append(node('td',i+1),node('td',k),node('td',typeof v==='object'?JSON.stringify(v):v));return tr})))}catch(e){warn(e)}};
 $('reportExcel').onclick=()=>reportId&&download('/api/reports/'+reportId+'/export/xlsx');
 $('reportPdf').onclick=()=>reportId&&download('/api/reports/'+reportId+'/export/pdf');
+await applicationSession();
 await load();

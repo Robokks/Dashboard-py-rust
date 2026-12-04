@@ -148,6 +148,15 @@ class DesktopWindow(QWebEngineView):
         return super().eventFilter(watched, event)
 
     def open_tool_window(self, request):
+        url=request.requestedUrl()
+        external={"/tools/users":"user_manager","/tools/reports":"report_viewer","/tools/logs":"data_viewer"}
+        if url.scheme()=="http" and url.host()=="127.0.0.1" and url.port()==self.port and url.path() in external:
+            if getattr(sys,"frozen",False):
+                QMessageBox.information(self,"External application","Independent application packaging is deferred.")
+                return
+            started,_=QProcess.startDetached(sys.executable,["-m","applications."+external[url.path()]],str(ROOT))
+            if not started:QMessageBox.warning(self,"External application","Could not start application.")
+            return
         # The request identifies the tool before the native window is shown.
         child = DesktopWindow(self.port, self.root)
         screen = self.screen() or QApplication.primaryScreen()

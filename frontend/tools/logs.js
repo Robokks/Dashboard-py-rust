@@ -1,3 +1,4 @@
+import {applicationSession} from './session.js';
 import {$, api, node, download, fill, applyTheme} from '../common.js';
 
 const form = $('logForm');
@@ -305,4 +306,5 @@ for (const field of [channelSelect, $('logStart'), $('logCount')]) {
 form.onsubmit = displayLog;
 $('logExcel').onclick = () => exportLog('xlsx');
 $('logText').onclick = () => exportLog('txt');
+await applicationSession();
 await loadLogs();

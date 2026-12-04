@@ -1,3 +1,4 @@
+import {applicationSession} from './session.js';
 import {$,api,node,warn,applyTheme} from '../common.js';
 applyTheme();window.addEventListener('storage',applyTheme);$('closeTool').onclick=()=>window.close();
 const permissions=[['view','Dashboard screens','View live rig information'],['simulate','Simulator controls','Access simulator actions'],['reports','Reports','View and export reports'],['logs','TDMS viewer','View logged data'],['configure','Engineering configuration','Edit project settings and tags'],['users','User management','Manage local accounts'],['backup','Database backup','Create local backups']];
@@ -29,4 +30,4 @@ $('confirmDelete').onclick=async()=>{if(busy)return;busy=true;$('confirmDelete')
 $('userSearch').oninput=render;$('roleFilter').onchange=render;
 async function audit(){try{const data=await api('/api/audit');$('audit').replaceChildren(...data.slice().reverse().map(r=>{const tr=node('tr');tr.append(node('td',new Date(r.time).toLocaleString()),node('td',r.actor),node('td',r.action),node('td',typeof r.detail==='object'?Object.entries(r.detail).map(([k,v])=>k+': '+String(v)).join(' · '):String(r.detail??'')));return tr}))}catch(e){warn(e)}}
 function view(showAudit){$('users').hidden=showAudit;$('auditSection').hidden=!showAudit;$('accountView').setAttribute('aria-current',String(!showAudit));$('auditView').setAttribute('aria-current',String(showAudit));if(showAudit)audit()}$('accountView').onclick=()=>view(false);$('auditView').onclick=()=>view(true);$('refreshAudit').onclick=audit;
-try{me=await api('/api/me');await load()}catch(e){warn(e)}
+try{me=await applicationSession();await load()}catch(e){warn(e)}

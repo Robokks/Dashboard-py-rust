@@ -3,6 +3,7 @@ export const $=id=>document.getElementById(id);
 export const node=(tag,text)=>{const el=document.createElement(tag);el.textContent=text??'';return el};
 export async function api(path,method="GET",body,signal){
     const r=await fetch(path,{method,signal,headers:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});
+    if(r.status===401&&location.pathname!=='/login'&&path!=='/api/login'){location.replace('/login');throw Error('Login required')}
     if(!r.ok){let msg='Request failed ('+r.status+')';try{msg=(await r.json()).detail||msg}catch{}throw Error(msg)}
     return r.json();
 }
