@@ -33,6 +33,9 @@
 .instruction-body { min-height: 0; overflow-y: auto; padding: 24px 32px 28px; }
 .instruction-content { display: grid; gap: 14px; }
 .instruction-text {
+  --blink-normal: var(--raised);
+  --blink-highlight: var(--attention-bg);
+  --blink-period: 1s;
   margin: 0;
   padding: 15px 18px;
   background-color: var(--blink-normal, var(--raised));
