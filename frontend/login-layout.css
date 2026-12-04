@@ -32,15 +32,17 @@ body.login-page {
   column-gap: 0;
   row-gap: clamp(14px, 3vh, 36px);
   padding: var(--vertical-pad) 0;
-  background: linear-gradient(90deg, #fff 0 56%, #edf2f5 56% 100%);
+  /* Keep the logo on white and blend the two panels across the central area. */
+  background: linear-gradient(90deg, #ffffff 0%, #ffffff 35%, #f8fafb 48%, #f1f5f7 63%, #edf2f5 80%, #edf2f5 100%);
 }
 .login-page .login-layout::before {
   content: "";
   position: absolute;
   inset: 0 auto auto 0;
-  width: 56%;
+  width: 100%;
   height: 6px;
-  background: #e51925;
+  background: linear-gradient(90deg, #e51925 0%, #e51925 42%, rgba(229, 25, 37, .55) 55%, rgba(229, 25, 37, 0) 74%);
+  pointer-events: none;
 }
 .login-page .login-content, .login-page .login-bottom { display: contents; }
 .login-page .login-client {
@@ -146,7 +148,7 @@ body.login-page {
     background: #fff;
     row-gap: 24px;
   }
-  .login-page .login-layout::before { width: 100%; }
+  .login-page .login-layout::before { width: 100%; background: #e51925; }
   .login-page .login-client { grid-area: 1 / 1; }
   .login-page .login-content h1 { grid-area: 2 / 1; font-size: clamp(32px, 7vw, 48px); max-width: none; }
   .login-page .login-shell { grid-area: 3 / 1; }
