@@ -29,7 +29,7 @@ from .tag_workbook import import_tags, export_tags, validate_tags
 from .tag_editor import MappingDraft
 from .download_sources import load_sources, save_sources, retrieve
 from .plc_engineering import load_connection, save_connection, export_plc_map, import_plc_map
-from .sim_plc import SimPLC, demo_map
+from .sim_plc import SimPLC, demo_map, next_heartbeat
 from .fault_catalog import FaultCatalog, import_catalog
 from .popup_workbook import MAX_BYTES as POPUP_MAX_BYTES, import_popups, template_csv, export_popups
 from .project_lock import ProjectLock
@@ -180,15 +180,14 @@ class Runtime:
                 # Transport serializes individual PLC transactions; database operations do not own it.
                 s=await self.exchange({"action":"poll","dt_ms":self.profile["poll_ms"]})
                 if not self.read_healthy():self.heartbeat_status="blocked"
-                elif monotonic()>=self.heartbeat_due and not self.lock.locked():
+                elif not self.lock.locked():
                     async with self.lock:
                         if self.read_healthy():
                             try:
-                                next_value=0 if self.pc_heartbeat is None else (self.pc_heartbeat+1)%1001
+                                next_value=next_heartbeat(self.pc_heartbeat)
                                 if await self.sim_plc.heartbeat(next_value):self.pc_heartbeat=next_value;self.heartbeat_status="writing"
                                 else:self.heartbeat_status="unmapped"
                             except (ValueError,RuntimeError) as exc:self.heartbeat_status=str(exc)
-                            self.heartbeat_due=monotonic()+self.profile["poll_ms"]/1000
                 if s["connected"]:
                     active={x for x in s["faults"] if x!=-1}
                     self.faults.intersection_update(active)
@@ -706,6 +705,11 @@ async def set_sim_digital(a:dict,user=Depends(require("simulate"))):
         except (ValueError,TypeError,KeyError) as e:raise HTTPException(400,str(e))
         r.audit.add(user["name"],"simulated digital feedback changed",a)
         return {"ok":True}
+
+@app.get("/api/tags/demo-io")
+async def demo_io_map(user=Depends(require("configure"))):
+    mapping=demo_map(app.state.runtime.profile)
+    return {"blocks":{k:v for k,v in mapping["blocks"].items() if k in ("di","do","ai","ao")},"rows":[r for r in mapping["rows"] if r["sheet"] in ("DI","DO","AI","AO")]}
 
 @app.get("/api/tags/editor")
 async def tag_editor(user=Depends(require("configure"))):

@@ -48,6 +48,9 @@ CONTROL = {
 FLAGS={"sequence_on","connected"}
 RESERVED={"faults","telegram_words","fault_words","report_data","mapped_tags","io","digital_io","analog_io"}
 
+def next_heartbeat(previous):
+    return 0 if previous is None else (previous+1)%1001
+
 def demo_map(profile):
     mapping=default_map(profile)
     mapping["rows"].extend(dict(zip(("sheet","name","address","type","count","source"),r)) for r in DEMO_ROWS)

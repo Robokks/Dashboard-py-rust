@@ -27,3 +27,11 @@ def test_write_guard_and_heartbeat():
     assert p.memory["D",2567] == 1000
     assert asyncio.run(p.heartbeat(0))
     assert p.memory["D",2567] == 0
+
+
+def test_heartbeat_counter_wrap():
+    from desktop.sim_plc import next_heartbeat
+    value=None; sequence=[]
+    for _ in range(1002):
+        value=next_heartbeat(value);sequence.append(value)
+    assert sequence==list(range(1001))+[0]
