@@ -47,7 +47,7 @@ for(const button of document.querySelectorAll('[data-tool]')){
         const tool=button.dataset.tool;
         const existing=children.get(tool);
         if(existing&&!existing.closed){existing.focus();return}
-        const sizes={download:'width=720,height=440',settings:'width=960,height=480',barcode:'width=960,height=640',profiles:'width=960,height=640',popups:'width=960,height=640'};
+        const sizes={download:'width=720,height=440',settings:'width=960,height=480',barcode:'width=960,height=640',profiles:'width=960,height=640',profile:'width=1100,height=720',popups:'width=960,height=640'};
         const size=sizes[tool]||'width=1180,height=780';
         const windowRef=window.open('/tools/'+tool,'tool-'+tool,'popup,'+size);
         if(windowRef)children.set(tool,windowRef);

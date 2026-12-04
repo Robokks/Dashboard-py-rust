@@ -30,6 +30,7 @@ TOOL_WINDOW_SIZES = {
     "/tools/settings": (960, 480),
     "/tools/barcode": (960, 640),
     "/tools/profiles": (960, 640),
+    "/tools/profile": (1100, 720),
     "/tools/popups": (960, 640),
 }
 

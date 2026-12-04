@@ -13,7 +13,7 @@ PERMISSIONS = {"view","simulate","reports","logs","configure","users","backup"}
 ROLE_DEFAULTS = {"Admin":PERMISSIONS,"Supervisor":{"view","simulate","reports","logs","configure"},"Operator":{"view","simulate","reports","logs"}}
 
 # Visibility is a separate, narrower setting; never grants functional permissions.
-TOOL_PERMISSIONS={"settings":"configure","barcode":"configure","profiles":"configure",
+TOOL_PERMISSIONS={"settings":"configure","barcode":"configure","profiles":"configure","profile":"configure",
                   "popups":"configure","download":"configure","fault":"view","tags":"configure",
                   "diag":"view","io":"view","reports":"reports","logs":"logs","users":"users","sim":"simulate"}
 ROLE_TOOLS={"Admin":set(TOOL_PERMISSIONS),

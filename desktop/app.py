@@ -28,6 +28,7 @@ from .io_diagnostics import IODiagnostics
 from .tag_workbook import import_tags, export_tags, validate_tags
 from .tag_editor import MappingDraft
 from .download_sources import load_sources, save_sources, retrieve
+from . import recipe_profiles
 from .plc_engineering import load_connection, save_connection, export_plc_map, import_plc_map
 from .sim_plc import SimPLC, demo_map, next_heartbeat
 from .virtual_slmp import VirtualTransport
@@ -117,7 +118,12 @@ class Runtime:
         recipe=self.settings.value["recipes"].get(name)
         if recipe is None:raise ValueError("Unknown profile")
         paths=load_sources(self.data/"download-sources.json",self.settings.value["recipes"]).get(name,{})
-        return await asyncio.to_thread(retrieve,recipe,paths,groups)
+        resolved=await asyncio.to_thread(retrieve,recipe,paths,groups)
+        if "profile" in groups and isinstance(resolved["profile"],dict):
+            expected=set(recipe_profiles.fields(self.sim_plc.mapping))
+            if set(resolved["profile"])!=expected:
+                raise ValueError("Profile parameters must exactly match active Recipe tag sources. Missing: "+", ".join(sorted(expected-set(resolved["profile"])))+"; unmapped: "+", ".join(sorted(set(resolved["profile"])-expected)))
+        return resolved
 
     async def exchange(self,action):
         """Capture telemetry at a named probe point; store only complete responses."""
@@ -714,6 +720,61 @@ async def put_settings_section(section:str,a:dict,user=Depends(require("configur
         try:result=r.settings.save(next_value)
         except (ValueError,KeyError,TypeError,AttributeError) as e:raise HTTPException(400,str(e))
         r.audit.add(user["name"],"configuration saved",section);return result
+
+def require_profile_editor(user=Depends(require("configure"))):
+    if "profile" not in user["tools"]:raise HTTPException(403,"Profile access denied")
+    return user
+
+@app.get("/api/profile-catalog")
+async def profile_catalog(user=Depends(require_profile_editor)):
+    r=app.state.runtime
+    return recipe_profiles.catalog(r.settings.value["recipes"],recipe_profiles.fields(r.sim_plc.mapping))
+
+@app.put("/api/profile-catalog")
+async def save_profile_catalog(a:dict,user=Depends(require_profile_editor)):
+    r=app.state.runtime
+    async with r.lock:
+        if r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":
+            raise HTTPException(409,"Finish active test and logging first")
+        current=r.settings.value;recipes=current["recipes"]
+        if a.get("revision")!=recipe_profiles.revision(recipes):raise HTTPException(409,"Profiles changed in another window. Reload before saving.")
+        try:
+            external=load_sources(r.data/"download-sources.json",recipes)
+            bindings=recipe_profiles.fields(r.sim_plc.mapping)
+            updated=recipe_profiles.merge(recipes,a.get("profiles"),bindings,current["barcode"]["mapping"],external)
+            r.settings.save({**current,"recipes":updated})
+        except (ValueError,TypeError,KeyError,OSError) as exc:raise HTTPException(400,str(exc))
+        r.audit.add(user["name"],"profile catalog saved",list(updated))
+        return recipe_profiles.catalog(updated,bindings)
+
+@app.post("/api/profile-catalog/import")
+async def parse_profile_file(request:Request,kind:str,user=Depends(require_profile_editor)):
+    data=bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data)>recipe_profiles.MAX_FILE:raise HTTPException(413,"Profile file exceeds 4 MB")
+    try:
+        raw=data.decode("utf-8-sig")
+        profiles=recipe_profiles.import_csv(raw) if kind=="csv" else json.loads(raw) if kind=="json" else None
+        if not isinstance(profiles,list) or not profiles:raise ValueError("Expected a nonempty profile list")
+        # Validate before returning editable drafts; saving rechecks revision and references.
+        bindings=recipe_profiles.fields(app.state.runtime.sim_plc.mapping)
+        recipe_profiles.merge({},profiles,bindings,{}, {})
+        return profiles
+    except (ValueError,TypeError,KeyError,UnicodeError) as exc:raise HTTPException(400,str(exc))
+
+@app.get("/api/profile-catalog/export")
+async def export_profile_catalog(kind:str,user=Depends(require_profile_editor)):
+    r=app.state.runtime
+    profiles=recipe_profiles.catalog(r.settings.value["recipes"],recipe_profiles.fields(r.sim_plc.mapping))["profiles"]
+    try:
+        if kind=="csv":content=recipe_profiles.export_csv(profiles);mime="text/csv"
+        elif kind=="json":
+            if any(p["parameters"] is None for p in profiles):raise ValueError("Map legacy unnamed values before exporting")
+            content=json.dumps(profiles,ensure_ascii=False,indent=2);mime="application/json"
+        else:raise ValueError("Unknown profile export format")
+    except ValueError as exc:raise HTTPException(400,str(exc))
+    return Response(content,media_type=mime,headers={"Content-Disposition":"attachment; filename=Profiles."+kind})
 
 @app.get("/api/download-sources")
 async def get_download_sources(user=Depends(require("configure"))):
