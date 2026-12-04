@@ -30,6 +30,7 @@ from .tag_editor import MappingDraft
 from .download_sources import load_sources, save_sources, retrieve
 from .plc_engineering import load_connection, save_connection, export_plc_map, import_plc_map
 from .sim_plc import SimPLC, demo_map, next_heartbeat
+from .virtual_slmp import VirtualTransport
 from .fault_catalog import FaultCatalog, import_catalog
 from .popup_workbook import MAX_BYTES as POPUP_MAX_BYTES, import_popups, template_csv, export_popups
 from .project_lock import ProjectLock
@@ -54,6 +55,7 @@ class Runtime:
         data=Path(os.getenv("DASHBOARD_DATA",str(Path.home()/".dashboard-sim")));data.mkdir(parents=True,exist_ok=True)
         data=data/self.profile["id"];data.mkdir(parents=True,exist_ok=True)
         self.data=data
+        self.virtual=False;self.operator_actor=None
         self.project_lock=ProjectLock(data);self.project_lock.acquire()
         self.settings=Settings(data);self.accounts=Accounts(data);self.audit=Audit(data)
         self.display_config=DisplayConfig(data,self.profile)
@@ -62,6 +64,13 @@ class Runtime:
         self.mapping_file=MappingDraft(data/'sim-active-map.json',self.profile)
         self.sim_plc=SimPLC(self.mapping_file.load() if self.mapping_file.path.exists() else demo_map(self.profile))
         self.sim_plc.write_guard=self.require_healthy_read
+        connection=load_connection(data/"plc-connection.json")
+        self.virtual=connection["engine"]=="virtual_slmp" or os.getenv("DASHBOARD_VIRTUAL_PLC")=="1"
+        if self.virtual:
+            port=connection["slmp"]["port"]
+            self.transport=VirtualTransport("127.0.0.1",port,connection["timeout_ms"]/1000)
+            self.sim_plc.wire=self.transport.client
+            self.profile={**self.profile,"poll_ms":connection["poll_ms"]}
         self.io_diagnostics=IODiagnostics(data/"io-diagnostics.json",self.sim_plc,self.profile)
         self.transfer_receipts=[];self.pending_ack=None
         self.auto_commands=os.getenv("DASHBOARD_AUTO_COMMANDS","1")!="0"
@@ -95,8 +104,10 @@ class Runtime:
     async def exchange(self,action):
         """Capture telemetry at a named probe point; store only complete responses."""
         with self.probes.measure("PLC","PLC."+action["action"].upper(),self.key()):
-            snapshot=await self.transport.exchange(action)
-            self.telegram=self.sim_plc.decode(snapshot)
+            if self.virtual:self.telegram=await self.transport.exchange(action,self.sim_plc)
+            else:
+                snapshot=await self.transport.exchange(action)
+                self.telegram=self.sim_plc.decode(snapshot)
             if not self.telegram.get("connected"):self.last_good_read=None
             elif action["action"]=="poll":self.last_good_read=monotonic();self.error=None
             self.observe_prompts(self.telegram)
@@ -178,7 +189,15 @@ class Runtime:
             self.last_poll=start
             try:
                 # Transport serializes individual PLC transactions; database operations do not own it.
+                was_running=bool(self.telegram.get("sequence_on"))
                 s=await self.exchange({"action":"poll","dt_ms":self.profile["poll_ms"]})
+                if self.virtual and s["connected"]:
+                    if s["sequence_on"] and not self.sequence_actor:self.sequence_actor=self.operator_actor
+                    if was_running and not s["sequence_on"]:
+                        async with self.lock:
+                            self.logger.submit(s,self.test)
+                            if self.test:await self.db(self.store.end,self.test["id"])
+                            self.test=None;self.barcode=None;self.pending_ack=None;self.sequence_actor=None
                 if not self.read_healthy():self.heartbeat_status="blocked"
                 elif not self.lock.locked():
                     async with self.lock:
@@ -219,6 +238,9 @@ class Runtime:
         """Validate the active request and perform commit-before-ACK."""
         async with self.lock:
             name=a.get("action")
+            if self.virtual and name in {"start","stop","fault","clear_fault","connect","request","popup","interlock","inject_ack_failure","clear_popup"}:
+                raise ValueError("Use the separate Virtual PLC application")
+            if self.virtual and name=="barcode":self.sequence_actor=actor
             s=self.telegram
             if name in {"barcode","timestamp","datalog"}:
                 self.require_healthy_read()
@@ -347,7 +369,7 @@ class Runtime:
                 await asyncio.sleep(.1)
         raise RuntimeError("Acknowledgement verification failed")
     def state(self):
-        return {"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"SIMULATION ONLY","ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":{**self.telegram,"io":self.io_diagnostics.read(self.sim_plc,self.telegram,self.read_healthy())},"active_fault_details":self.fault_catalog.active(self.telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
+        return {"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":{**self.telegram,"io":self.io_diagnostics.read(self.sim_plc,self.telegram,self.read_healthy())},"active_fault_details":self.fault_catalog.active(self.telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
         """Release every started resource, including after partial startup failure."""
         errors=[]
@@ -362,7 +384,7 @@ class Runtime:
             if getattr(self,"fault_tasks",None):await asyncio.gather(*self.fault_tasks,return_exceptions=True)
             if getattr(self,"scanner",None):await attempt(asyncio.to_thread,self.scanner.close)
             if getattr(self,"logger",None):await attempt(asyncio.to_thread,self.logger.close)
-            if getattr(self.transport.adapter,"process",None):await attempt(self.transport.close)
+            if getattr(self,"virtual",False) or getattr(self.transport.adapter,"process",None):await attempt(self.transport.close)
             if getattr(self,"store",None):await attempt(self.db,self.store.close)
         finally:
             self.dbpool.shutdown()
@@ -415,7 +437,7 @@ def tool_window(tool:str,request:Request):
     if not permission:raise HTTPException(404,"Unknown tool")
     user=app.state.runtime.accounts.identify(request.cookies.get("dashboard_session"))
     if not user:raise HTTPException(401,"Login required")
-    if permission not in user["permissions"]:raise HTTPException(403,"Access denied")
+    if permission not in user["permissions"] or tool=="sim" and (app.state.runtime.virtual or "configure" not in user["permissions"]):raise HTTPException(403,"Access denied")
     return FileResponse(ROOT/"frontend/tools"/(tool+".html"),headers={"Cache-Control":"no-store"})
 
 def require(permission):
@@ -438,6 +460,7 @@ async def login(a:dict,response:Response):
     if not token:raise HTTPException(401,"Invalid credentials or retry limit")
     response.set_cookie("dashboard_session",token,httponly=True,samesite="strict",max_age=28800)
     user=r.accounts.identify(token);r.audit.add(user["name"],"login")
+    if "simulate" in user["permissions"]:r.operator_actor=user["name"]
     return user
 
 @app.get("/api/me")
@@ -455,6 +478,7 @@ async def state(user=Depends(require("view"))):return app.state.runtime.state()
 @app.post("/api/sim")
 async def action(a:dict,user=Depends(require("simulate"))):
     if a.get("action")=="download" and "configure" not in user["permissions"]:raise HTTPException(403,"Access denied")
+    if a.get("action") in {"start","stop","fault","clear_fault","connect","request","popup","interlock","inject_ack_failure"} and "configure" not in user["permissions"]:raise HTTPException(403,"Engineering access required")
     try:await app.state.runtime.action(a,user["name"]);return app.state.runtime.state()
     except (ValueError,RuntimeError) as e:raise HTTPException(409,str(e))
     except Exception:raise HTTPException(503,"Engine operation failed; see diagnostics")
@@ -679,7 +703,7 @@ async def put_download_sources(a:dict,user=Depends(require("configure"))):
 @app.get("/api/plc/connection")
 async def plc_connection(user=Depends(require("configure"))):
     r=app.state.runtime
-    return {"configuration":load_connection(r.data/"plc-connection.json"),"active_mode":"simulator","hardware_enabled":False}
+    return {"configuration":load_connection(r.data/"plc-connection.json"),"active_mode":"virtual_slmp" if r.virtual else "simulator","hardware_enabled":False}
 
 @app.put("/api/plc/connection")
 async def update_plc_connection(a:dict,user=Depends(require("configure"))):
@@ -689,16 +713,18 @@ async def update_plc_connection(a:dict,user=Depends(require("configure"))):
         try:result=save_connection(r.data/"plc-connection.json",a)
         except (ValueError,TypeError,KeyError) as e:raise HTTPException(400,str(e))
         r.audit.add(user["name"],"PLC communication draft saved",result["protocol"])
-        return {"configuration":result,"active_mode":"simulator","hardware_enabled":False}
+        return {"configuration":result,"active_mode":"virtual_slmp" if r.virtual else "simulator","hardware_enabled":False}
 
 @app.get("/api/sim/digital")
 async def sim_digital(user=Depends(require("simulate"))):
     r=app.state.runtime
+    if r.virtual or "configure" not in user["permissions"]:raise HTTPException(403,"Use separate Virtual PLC")
     return {"groups":r.sim_plc.digital_cache,"connected":bool(r.telegram.get("connected") and not r.error)}
 
 @app.put("/api/sim/digital")
 async def set_sim_digital(a:dict,user=Depends(require("simulate"))):
     r=app.state.runtime
+    if r.virtual or "configure" not in user["permissions"]:raise HTTPException(403,"Use separate Virtual PLC")
     async with r.lock:
         if not r.telegram.get("connected") or r.error:raise HTTPException(409,"Simulator disconnected")
         try:r.sim_plc.set_digital(a)
@@ -749,6 +775,7 @@ async def apply_simulator_mapping(user=Depends(require("configure"))):
         except (ValueError,KeyError,TypeError) as exc:
             raise HTTPException(400,str(exc))
         candidate.write_guard=r.require_healthy_read
+        if r.virtual:candidate.wire=r.transport.client
         r.heartbeat_due=0.0;r.pc_heartbeat=None;r.heartbeat_status="waiting"
         r.sim_plc=candidate;r.telegram=snapshot;r.transfer_receipts=[];r.sim_writes={};r.pending_ack=None
         r.audit.add(user["name"],"simulator array map applied")

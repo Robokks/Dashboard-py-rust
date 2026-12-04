@@ -87,6 +87,7 @@ class SimPLC:
                     raise ValueError("Invalid reserved simulator control mapping")
         self.memory={} if memory is None else dict(memory)
         self.write_guard=None
+        self.wire=None
         self.digital_cache=self.plan.digital.decode({}, False)
         self.analog_cache=self.plan.analog.decode({},False)
         self.digital_overrides={}
@@ -240,6 +241,18 @@ class SimPLC:
 
     async def execute(self,operations,*,before_commit=None):
         if self.write_guard:self.write_guard()
+        if self.wire is not None:
+            receipts=[]
+            if before_commit:before_commit()
+            async def wire_write(addr,payload):
+                if self.write_guard:self.write_guard()
+                if before_commit:before_commit()
+                await self.wire.write_block(addr,payload)
+            for group,transfers in operations:
+                await write_verified(transfers,wire_write,self.wire.read_block)
+                receipts.extend({"group":group,"address":t.address,"count":len(t.payload),"verified":True} for t in transfers)
+            self.last_transfers=receipts
+            return receipts
         # All operations are prevalidated before any simulated write.
         stage=dict(self.memory)
         receipts=[]

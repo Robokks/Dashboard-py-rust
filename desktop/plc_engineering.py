@@ -6,12 +6,13 @@ import json
 from openpyxl import Workbook, load_workbook
 from .tag_editor import GROUPS, validate_map
 
-DEFAULT = {"protocol":"slmp","slmp":{"ip":"","port":5000},"s7":{"ip":"","port":102,"rack":0,"slot":1},"poll_ms":50,"timeout_ms":1000}
+DEFAULT = {"engine":"internal","protocol":"slmp","slmp":{"ip":"","port":5000},"s7":{"ip":"","port":102,"rack":0,"slot":1},"poll_ms":50,"timeout_ms":1000}
 BLOCK_HEADERS = ("group","array_address","word_order")
 TAG_HEADERS = ("name","address","index","type","count","source")
 
 def validate_connection(value):
-    if not isinstance(value,dict) or set(value)!=set(DEFAULT) or value["protocol"] not in ("slmp","s7"):
+    if isinstance(value,dict) and "engine" not in value:value={**value,"engine":"internal"}
+    if not isinstance(value,dict) or set(value)!=set(DEFAULT) or value["protocol"] not in ("slmp","s7") or value["engine"] not in ("internal","virtual_slmp"):
         raise ValueError("Invalid PLC communication configuration")
     for protocol, keys in (("slmp",{"ip","port"}),("s7",{"ip","port","rack","slot"})):
         cfg=value[protocol]
@@ -27,6 +28,8 @@ def validate_connection(value):
     for key,lo,hi in (("poll_ms",10,60000),("timeout_ms",100,10000)):
         if type(value[key]) is not int or not lo<=value[key]<=hi:
             raise ValueError("Invalid polling interval or timeout")
+    if value["engine"]=="virtual_slmp" and (value["protocol"]!="slmp" or value["slmp"]["ip"]!="127.0.0.1"):
+        raise ValueError("Virtual SLMP requires protocol SLMP and 127.0.0.1")
     return value
 
 def load_connection(path):
