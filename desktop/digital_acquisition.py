@@ -111,7 +111,7 @@ class DigitalReadPlan:
             cache.update({(device, start + i): v for i, v in enumerate(data)})
         return self.decode(cache)
 
-    def simulator_snapshot(self, snapshot, memory):
+    def simulator_snapshot(self, snapshot, memory, overrides=None):
         if not snapshot.get("connected"):
             return self.decode({}, False)
         words = snapshot.get("telegram_words", ())
@@ -119,4 +119,11 @@ class DigitalReadPlan:
         cache = dict(memory)
         cache.update({("D", 1600 + i): v for i, v in enumerate(words)})
         cache.update({("D", 1500 + i): v for i, v in enumerate(faults)})
+        # Overrides affect only the simulator digital view, never raw Telegram or write memory.
+        for (device,point,bit), value in (overrides or {}).items():
+            if bit is None:
+                cache[device,point]=value if device=="M" else int(value)
+            else:
+                raw=cache.get((device,point),0)
+                cache[device,point]=(raw | (1<<bit)) if value else (raw & ~(1<<bit))
         return self.decode(cache)

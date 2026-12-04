@@ -53,7 +53,7 @@ function render(){
     const td=node('td'),del=node('button','Remove');del.setAttribute('aria-label','Remove row '+(i+1));del.onclick=()=>{rows().splice(rows().indexOf(r),1);changed();render()};td.append(del);tr.append(td);$('tagRows').append(tr);
   });
   $('tagEmpty').hidden=list.length>0;$('tagSummary').textContent=rows().length+' tags'+(dirty?' • Unsaved changes':' • Saved');
-  $('workbookActions').hidden=mode!=='simulator';$('saveTags').disabled=busy||!dirty;$('addTag').disabled=busy;
+  $('workbookActions').hidden=false;$('saveTags').disabled=busy||!dirty;$('addTag').disabled=busy;
 }
 async function load(){state=await api('/api/tags/editor');dirty=false;render()}
 async function allowDiscard(){
@@ -77,6 +77,13 @@ $('convertDigital').onclick=()=>{
 };
 $('saveTags').onclick=async()=>{busy=true;$('saveTags').disabled=true;$('addTag').disabled=true;$('mappingMode').disabled=true;try{await api('/api/tags/editor','PUT',{mode,value:mode==='simulator'?state.simulator:state.slmp});await load();$('error').textContent='Configuration saved'}catch(e){warn(e)}finally{busy=false;$('mappingMode').disabled=false;render()}};
 $('applySimulator').onclick=async()=>{if(dirty||busy)return;busy=true;render();try{await api('/api/tags/apply-simulator','POST',{});await load();$('error').textContent='Array mapping applied to simulator'}catch(e){warn(e)}finally{busy=false;render()}};
-$('exportTags').onclick=()=>download('/api/tags/workbook');
-$('importTags').onclick=async()=>{try{if(busy||!(await allowDiscard()))return;const f=$('tagFile').files[0];if(!f)throw Error('Select workbook');const r=await fetch('/api/tags/workbook',{method:'PUT',body:f});if(!r.ok)throw Error((await r.json()).detail);await load();$('error').textContent='Workbook imported'}catch(e){warn(e)}};
+$('exportTags').onclick=()=>{if(dirty){warn('Save configuration before exporting');return}download('/api/tags/workbook?mode='+mode)};
+$('importTags').onclick=async()=>{try{if(busy||!(await allowDiscard()))return;const f=$('tagFile').files[0];if(!f)throw Error('Select workbook');if(!window.confirm('Replace the saved '+mode.toUpperCase()+' mapping with this workbook?'))return;const r=await fetch('/api/tags/workbook?mode='+mode,{method:'PUT',body:f});if(!r.ok)throw Error((await r.json()).detail);await load();$('error').textContent='Workbook imported'}catch(e){warn(e)}};
 try{await load()}catch(e){warn(e)}
+
+let connection;
+function connectionFields(){const isS7=$('plcProtocol').value==='s7';$('slmpFields').hidden=isS7;$('s7Fields').hidden=!isS7}
+$('plcProtocol').onchange=connectionFields;
+$('plcCommunication').onclick=async()=>{try{connection=(await api('/api/plc/connection')).configuration;$('plcProtocol').value=connection.protocol;for(const protocol of ['slmp','s7'])for(const key of Object.keys(connection[protocol]))$(protocol+'_'+key).value=connection[protocol][key];$('plcPoll').value=connection.poll_ms;$('plcTimeout').value=connection.timeout_ms;connectionFields();$('connectionError').textContent='';$('connectionDialog').showModal()}catch(e){warn(e)}};
+$('cancelConnection').onclick=()=>$('connectionDialog').close();
+$('connectionForm').onsubmit=async e=>{e.preventDefault();const next={protocol:$('plcProtocol').value,slmp:{ip:$('slmp_ip').value.trim(),port:Number($('slmp_port').value)},s7:{ip:$('s7_ip').value.trim(),port:Number($('s7_port').value),rack:Number($('s7_rack').value),slot:Number($('s7_slot').value)},poll_ms:Number($('plcPoll').value),timeout_ms:Number($('plcTimeout').value)};try{await api('/api/plc/connection','PUT',next);$('connectionDialog').close();$('error').textContent='Communication settings saved (offline; simulator remains active)'}catch(e){$('connectionError').textContent=e.message}};

@@ -27,6 +27,7 @@ from .display_config import DisplayConfig
 from .io_diagnostics import IODiagnostics
 from .tag_workbook import import_tags, export_tags, validate_tags
 from .tag_editor import MappingDraft
+from .plc_engineering import load_connection, save_connection, export_plc_map, import_plc_map
 from .sim_plc import SimPLC, demo_map
 from .fault_catalog import FaultCatalog, import_catalog
 from .popup_workbook import MAX_BYTES as POPUP_MAX_BYTES, import_popups, template_csv, export_popups
@@ -627,6 +628,36 @@ async def put_settings_section(section:str,a:dict,user=Depends(require("configur
         except (ValueError,KeyError,TypeError,AttributeError) as e:raise HTTPException(400,str(e))
         r.audit.add(user["name"],"configuration saved",section);return result
 
+@app.get("/api/plc/connection")
+async def plc_connection(user=Depends(require("configure"))):
+    r=app.state.runtime
+    return {"configuration":load_connection(r.data/"plc-connection.json"),"active_mode":"simulator","hardware_enabled":False}
+
+@app.put("/api/plc/connection")
+async def update_plc_connection(a:dict,user=Depends(require("configure"))):
+    r=app.state.runtime
+    async with r.lock:
+        if r.telegram.get("sequence_on"):raise HTTPException(409,"Stop the sequence first")
+        try:result=save_connection(r.data/"plc-connection.json",a)
+        except (ValueError,TypeError,KeyError) as e:raise HTTPException(400,str(e))
+        r.audit.add(user["name"],"PLC communication draft saved",result["protocol"])
+        return {"configuration":result,"active_mode":"simulator","hardware_enabled":False}
+
+@app.get("/api/sim/digital")
+async def sim_digital(user=Depends(require("simulate"))):
+    r=app.state.runtime
+    return {"groups":r.sim_plc.digital_cache,"connected":bool(r.telegram.get("connected") and not r.error)}
+
+@app.put("/api/sim/digital")
+async def set_sim_digital(a:dict,user=Depends(require("simulate"))):
+    r=app.state.runtime
+    async with r.lock:
+        if not r.telegram.get("connected") or r.error:raise HTTPException(409,"Simulator disconnected")
+        try:r.sim_plc.set_digital(a)
+        except (ValueError,TypeError,KeyError) as e:raise HTTPException(400,str(e))
+        r.audit.add(user["name"],"simulated digital feedback changed",a)
+        return {"ok":True}
+
 @app.get("/api/tags/editor")
 async def tag_editor(user=Depends(require("configure"))):
     r=app.state.runtime
@@ -669,23 +700,37 @@ async def apply_simulator_mapping(user=Depends(require("configure"))):
         return {"ok":True}
 
 @app.get("/api/tags/workbook")
-async def tags_export(user=Depends(require("configure"))):
-    content=await asyncio.to_thread(export_tags,app.state.runtime.settings.value["tags"])
-    return Response(content,media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":"attachment; filename=PLC_Tags.xlsx"})
+async def tags_export(mode:str="simulator",user=Depends(require("configure"))):
+    r=app.state.runtime
+    if mode=="slmp":
+        draft=MappingDraft(r.data/"slmp-map-draft.json",r.profile)
+        content=await asyncio.to_thread(export_plc_map,draft.load() if draft.path.exists() else demo_map(r.profile))
+        name="PLC_SLMP_Tags.xlsx"
+    elif mode=="simulator":
+        content=await asyncio.to_thread(export_tags,r.settings.value["tags"]);name="PLC_Tags.xlsx"
+    else:raise HTTPException(400,"Unknown workbook mode")
+    return Response(content,media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":"attachment; filename="+name})
 
 @app.put("/api/tags/workbook")
-async def tags_import(request:Request,user=Depends(require("configure"))):
+async def tags_import(request:Request,mode:str="simulator",user=Depends(require("configure"))):
     r=app.state.runtime
     data=bytearray()
     async for chunk in request.stream():
         data.extend(chunk)
         if len(data)>4*1024*1024:raise HTTPException(413,"Workbook too large")
-    try:rows=await asyncio.to_thread(import_tags,bytes(data))
+    if mode not in ("simulator","slmp"):raise HTTPException(400,"Unknown workbook mode")
+    try:rows=await asyncio.to_thread(import_plc_map if mode=="slmp" else import_tags,bytes(data))
+    except ValueError as e:raise HTTPException(400,str(e))
     except Exception:raise HTTPException(400,"Invalid tag workbook")
     async with r.lock:
         if r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":raise HTTPException(409,"Finish active logging first")
-        r.settings.save({**r.settings.value,"tags":rows});r.audit.add(user["name"],"tag workbook imported",len(rows))
-    return {"count":len(rows)}
+        if mode=="slmp":
+            MappingDraft(r.data/"slmp-map-draft.json",r.profile).save(rows)
+            count=len(rows["rows"])
+        else:
+            r.settings.save({**r.settings.value,"tags":rows});count=len(rows)
+        r.audit.add(user["name"],"tag workbook imported",{"mode":mode,"count":count})
+    return {"count":count}
 
 @app.get("/api/users")
 async def users(user=Depends(require("users"))):return app.state.runtime.accounts.list()

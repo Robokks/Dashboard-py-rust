@@ -50,6 +50,12 @@ RESERVED={"faults","telegram_words","fault_words","report_data","mapped_tags"}
 def demo_map(profile):
     mapping=default_map(profile)
     mapping["rows"].extend(dict(zip(("sheet","name","address","type","count","source"),r)) for r in DEMO_ROWS)
+    # Synthetic arrays are used only for demo profiles, not site address assignments.
+    for group,start in (("DI",1000),("DO",1100)):
+        names=profile.get("overview_io",{}).get(group,[])
+        if names:
+            mapping["blocks"][group.lower()]={"array_address":f"M{start}[{max(64,len(names))}]"}
+            mapping["rows"].extend(dict(sheet=group,name=name,index=i,type="boolean",count=1,source="") for i,name in enumerate(names))
     return mapping
 
 class SimPLC:
@@ -71,6 +77,8 @@ class SimPLC:
                     raise ValueError("Invalid reserved simulator control mapping")
         self.memory={} if memory is None else dict(memory)
         self.digital_cache=self.plan.digital.decode({}, False)
+        self.digital_overrides={}
+        # No fabricated feedback: unmapped/unset simulation bits remain unavailable.
         self.last_transfers=[]
         self.report_plans=self.compile_reports()
         self.validate_write_ranges()
@@ -136,9 +144,18 @@ class SimPLC:
             if name in snapshot and decoded[name]!=snapshot[name]:
                 raise ValueError("Raw simulator control value mismatch")
         # Publish DI/DO from the same acquired snapshot, never from a GUI request.
-        self.digital_cache=self.plan.digital.simulator_snapshot(snapshot,self.memory)
+        self.digital_cache=self.plan.digital.simulator_snapshot(snapshot,self.memory,self.digital_overrides)
         # An unassigned process signal is unavailable, not a fabricated zero.
         return {**snapshot,**{name:None for name in SIGNALS},**decoded,"mapped_tags":decoded}
+
+    def set_digital(self,request):
+        if request=={"reset":True}:
+            self.digital_overrides.clear();return
+        if set(request)!={"group","name","value"} or type(request["value"]) is not bool:
+            raise ValueError("Select a configured digital channel and Boolean value")
+        c=next((c for c in self.plan.digital.channels if c.group==request["group"] and c.name==request["name"]),None)
+        if c is None:raise ValueError("Channel is not in the active PLC map")
+        self.digital_overrides[(c.device,c.point,c.bit)]=request["value"]
 
     def report(self,snapshot):
         result={}
