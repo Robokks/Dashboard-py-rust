@@ -1,13 +1,14 @@
 import {$,api,node,warn,download,applyTheme} from '../common.js';
 applyTheme();window.addEventListener('storage',applyTheme);
-const groups=[['Calibration','Calibration'],['SystemSetup','System setup'],['TripLimits','Trip limits'],['Recipe','Profile / recipe'],['PCWrite','PLC write'],['Telegram','Telegram'],['DI','Digital inputs (DI)'],['DO','Digital outputs (DO)'],['Report','Report'],['Fault','Fault array']];
+const groups=[['Calibration','Calibration'],['SystemSetup','System setup'],['TripLimits','Trip limits'],['Recipe','Profile / recipe'],['PCWrite','PLC write'],['Telegram','Telegram'],['DI','Digital inputs (DI)'],['DO','Digital outputs (DO)'],['AI','Analog inputs (AI)'],['AO','Analog outputs (AO)'],['Report','Report'],['Fault','Fault array']];
 const simTypes=['real','integer','boolean','string'], slmpTypes=['real32','int16','uint16','int32','uint32','int64','uint64','boolean','string'];
 let state=null,mode='simulator',group='Calibration',dirty=false,busy=false;
 const rows=()=>mode==='simulator'?state.simulator:state.slmp.rows;
 const digital=()=>mode==='slmp'&&['DI','DO'].includes(group);
-const block=()=>mode==='slmp'&&['Telegram','Fault','DI','DO'].includes(group)?state.slmp.blocks[group.toLowerCase()]:null;
+const analog=()=>mode==='slmp'&&['AI','AO'].includes(group);
+const block=()=>mode==='slmp'&&['Telegram','Fault','DI','DO','AI','AO'].includes(group)?state.slmp.blocks[group.toLowerCase()]:null;
 const legacyDigital=()=>digital()&&!block()&&rows().some(r=>r.sheet===group&&'address' in r);
-const arrayMode=()=>Boolean(block())||(digital()&&!legacyDigital());
+const arrayMode=()=>Boolean(block())||(digital()&&!legacyDigital())||(analog()&&!rows().some(r=>r.sheet===group&&'address' in r));
 function digitalArrayInfo(value){
   const m=/^([DM])([0-9]{1,7})\[([1-9][0-9]{0,2})\]$/.exec(value);
   if(!m||Number(m[3])>960)return null;
@@ -17,20 +18,21 @@ function changed(){dirty=true;$('applySimulator').disabled=true;$('saveTags').di
 function field(row,key,kind='text'){
   const el=node(kind==='select'?'select':'input');
   el.setAttribute('aria-label',key==='count'?'Array count':key==='type'?'Data type':key==='index'?(digital()?'Local bit index':'Local word index'):key);
-  if(kind==='select'){for(const t of (mode==='simulator'?simTypes:digital()?['boolean']:block()?slmpTypes.filter(t=>!['boolean','string'].includes(t)):slmpTypes))el.append(new Option(t,t));}
+  if(kind==='select'){for(const t of (mode==='simulator'?simTypes:digital()?['boolean']:(block()||analog())?slmpTypes.filter(t=>!['boolean','string'].includes(t)):slmpTypes))el.append(new Option(t,t));}
   else {el.type=kind;if(kind==='number'){el.min=key==='index'?0:1;el.max=key==='index'&&digital()?15359:10000;}}
   el.value=row[key]??'';el.oninput=()=>{row[key]=kind==='number'?(el.value===''?null:Number(el.value)):el.value;changed()};return el;
 }
 function render(){
   $('applySimulator').hidden=mode!=='slmp';$('applySimulator').disabled=busy||dirty;
   $('tagGroups').replaceChildren();
-  for(const [id,label] of groups.filter(([id])=>mode==='slmp'||!['TripLimits','DI','DO'].includes(id))){
+  for(const [id,label] of groups.filter(([id])=>mode==='slmp'||!['TripLimits','DI','DO','AI','AO'].includes(id))){
     const b=node('button',label);b.dataset.group=id;b.setAttribute('aria-current',id===group?'true':'false');
     b.onclick=()=>{group=id;render()};$('tagGroups').append(b);
   }
   $('groupTitle').textContent=groups.find(([id])=>id===group)[1];
   $('mappingNote').textContent=mode==='simulator'?'Virtual simulator address namespace: SIM.*. Count = 1 for a scalar; greater than 1 for an array.':'SLMP engineering map. Save the draft, then Apply to simulator while idle. No physical PLC connection. All demo addresses are synthetic.';
-  if(mode==='slmp'&&group==='PCWrite')$('mappingNote').textContent='PC heartbeat: source pc_heartbeat, count 1, M Boolean or D uint16. Toggles every 500 ms only when continuous PLC reads are healthy.';
+  if(mode==='slmp'&&group==='PCWrite')$('mappingNote').textContent='PC heartbeat: source pc_heartbeat, count 1, D uint16. Counts 0–1000 and repeats on healthy acquisition cycles. Replace legacy M Boolean mapping with verified D register.';
+  if(analog()) $('mappingNote').textContent='Read-only numeric feedback. Map AI/AO to a D-word array or existing D address; Source can identify the Telegram tag for units. No output writes.';
   if(digital()) $('mappingNote').textContent=legacyDigital()?'Legacy individual addresses. Use Convert to array to consolidate compatible addresses. No output writes.':'Read the complete DI/DO array once per cycle; map each named signal to a zero-based bit index. Save and Apply to simulator.';
   const b=block(), useArray=arrayMode();$('blockConfig').hidden=!useArray;
   $('convertDigital').hidden=!legacyDigital();
@@ -44,8 +46,8 @@ function render(){
     arr.placeholder=digital()?'M100[64] or D1700[4]':'D1600[200]';
     const showLength=()=>{const info=digital()?digitalArrayInfo(arr.value):null;const match=/^D[0-9]{1,7}\[([1-9][0-9]{0,2})\]$/.exec(arr.value);$('arrayLength').value=digital()?(info?.capacity??'Invalid array'):(match&&Number(match[1])<=960?match[1]:'Invalid array')};
     arr.value=b?.array_address??'';order.value=b?.word_order??'low_first';showLength();
-    arr.oninput=()=>{if(digital()){if(!arr.value&&!rows().some(r=>r.sheet===group))delete state.slmp.blocks[group.toLowerCase()];else state.slmp.blocks[group.toLowerCase()]={array_address:arr.value}}else b.array_address=arr.value;showLength();changed()};
-    order.oninput=()=>{if(!digital()){b.word_order=order.value;changed()}};
+    arr.oninput=()=>{if(digital()){if(!arr.value&&!rows().some(r=>r.sheet===group))delete state.slmp.blocks[group.toLowerCase()];else state.slmp.blocks[group.toLowerCase()]={array_address:arr.value}}else if(analog()){if(!arr.value&&!rows().some(r=>r.sheet===group))delete state.slmp.blocks[group.toLowerCase()];else state.slmp.blocks[group.toLowerCase()]={array_address:arr.value,word_order:order.value}}else b.array_address=arr.value;showLength();changed()};
+    order.oninput=()=>{if(!digital()&&block()){block().word_order=order.value;changed()}};
   }
   const list=rows().filter(r=>r.sheet===group);
   $('tagRows').replaceChildren();
@@ -66,7 +68,7 @@ async function allowDiscard(){
 $('closeTool').onclick=async()=>{if(!busy&&await allowDiscard()){dirty=false;window.close()}};
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
 $('mappingMode').onchange=async()=>{if(!state||busy||!(await allowDiscard())){$('mappingMode').value=mode;return}const next=$('mappingMode').value;try{state=await api('/api/tags/editor');mode=next;dirty=false;group='Calibration';render()}catch(e){$('mappingMode').value=mode;warn(e)}};
-$('addTag').onclick=()=>{const local=arrayMode();if(digital()&&local&&!block())state.slmp.blocks[group.toLowerCase()]={array_address:''};const used=new Set(rows().filter(r=>r.sheet===group).map(r=>r.index));let index=0;while(digital()&&used.has(index))index++;rows().push({sheet:group,name:'',...(local?{index}:{address:mode==='simulator'?'SIM.':'D'}),type:mode==='simulator'?'real':digital()?'boolean':'real32',count:1,source:''});changed();render();$('tagRows').lastElementChild.querySelector('input').focus()};
+$('addTag').onclick=()=>{const local=arrayMode();if(digital()&&local&&!block())state.slmp.blocks[group.toLowerCase()]={array_address:''};if(analog()&&local&&!block())state.slmp.blocks[group.toLowerCase()]={array_address:'',word_order:'low_first'};const used=new Set(rows().filter(r=>r.sheet===group).map(r=>r.index));let index=0;while(digital()&&used.has(index))index++;rows().push({sheet:group,name:'',...(local?{index}:{address:mode==='simulator'?'SIM.':'D'}),type:mode==='simulator'?'real':digital()?'boolean':'real32',count:1,source:''});changed();render();$('tagRows').lastElementChild.querySelector('input').focus()};
 $('convertDigital').onclick=()=>{
   if(!legacyDigital()||busy)return;
   const list=rows().filter(r=>r.sheet===group), parsed=list.map(r=>/^([DM])([0-9]+)(?:\.([0-9]+))?$/.exec(r.address));

@@ -40,7 +40,7 @@ class Runtime:
     def __init__(self):
         self.transport=Transport();self.probes=Probes();self.lock=asyncio.Lock()
         self.dbpool=ThreadPoolExecutor(max_workers=1);self.session=uuid.uuid4().hex
-        self.last_good_read=None;self.heartbeat_due=0.0;self.pc_heartbeat=False;self.heartbeat_status="waiting"
+        self.last_good_read=None;self.heartbeat_due=0.0;self.pc_heartbeat=None;self.heartbeat_status="waiting"
         self.telegram={};self.test=None;self.barcode=None;self.faults=set();self.error=None
         self.popup_manager = PopupManager()
         self.barcode_occurrence = None
@@ -124,7 +124,7 @@ class Runtime:
             old=self.test
             self.test=None;self.barcode=None;self.recipe=None;self.sequence_actor=None
             self.session=uuid.uuid4().hex;self.scanner.generation=None
-            self.last_good_read=None;self.heartbeat_due=0.0;self.heartbeat_status="waiting"
+            self.last_good_read=None;self.heartbeat_due=0.0;self.pc_heartbeat=None;self.heartbeat_status="waiting"
             self.sim_plc=SimPLC(self.sim_plc.mapping);self.sim_plc.write_guard=self.require_healthy_read;self.transfer_receipts=[];self.sim_writes={};self.pending_ack=None
             self.scan_fields={};self.scan_key=None;self.faults.clear()
             self.logger.submit({**self.telegram,"sequence_on":False,"connected":False},old)
@@ -184,11 +184,11 @@ class Runtime:
                     async with self.lock:
                         if self.read_healthy():
                             try:
-                                next_value=not self.pc_heartbeat
+                                next_value=0 if self.pc_heartbeat is None else (self.pc_heartbeat+1)%1001
                                 if await self.sim_plc.heartbeat(next_value):self.pc_heartbeat=next_value;self.heartbeat_status="writing"
                                 else:self.heartbeat_status="unmapped"
-                            except (ValueError,RuntimeError):self.heartbeat_status="write failed"
-                            self.heartbeat_due=monotonic()+0.5
+                            except (ValueError,RuntimeError) as exc:self.heartbeat_status=str(exc)
+                            self.heartbeat_due=monotonic()+self.profile["poll_ms"]/1000
                 if s["connected"]:
                     active={x for x in s["faults"] if x!=-1}
                     self.faults.intersection_update(active)
@@ -348,7 +348,7 @@ class Runtime:
                 await asyncio.sleep(.1)
         raise RuntimeError("Acknowledgement verification failed")
     def state(self):
-        return {"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":500},"mode":"SIMULATION ONLY","ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":self.telegram,"active_fault_details":self.fault_catalog.active(self.telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
+        return {"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"SIMULATION ONLY","ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":{**self.telegram,"io":self.io_diagnostics.read(self.sim_plc,self.telegram,self.read_healthy())},"active_fault_details":self.fault_catalog.active(self.telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
         """Release every started resource, including after partial startup failure."""
         errors=[]
@@ -745,7 +745,7 @@ async def apply_simulator_mapping(user=Depends(require("configure"))):
         except (ValueError,KeyError,TypeError) as exc:
             raise HTTPException(400,str(exc))
         candidate.write_guard=r.require_healthy_read
-        r.heartbeat_due=0.0;r.heartbeat_status="waiting"
+        r.heartbeat_due=0.0;r.pc_heartbeat=None;r.heartbeat_status="waiting"
         r.sim_plc=candidate;r.telegram=snapshot;r.transfer_receipts=[];r.sim_writes={};r.pending_ack=None
         r.audit.add(user["name"],"simulator array map applied")
         return {"ok":True}

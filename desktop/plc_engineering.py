@@ -81,14 +81,15 @@ def import_plc_map(data):
     try:
         for row in records("ReadBlocks",BLOCK_HEADERS):
             key=row["group"]
-            if key not in ("telegram","fault","di","do") or key in result["blocks"]:raise ValueError("Invalid or duplicate read block")
+            if key not in ("telegram","fault","di","do","ai","ao") or key in result["blocks"]:raise ValueError("Invalid or duplicate read block")
             block={"array_address":row["array_address"]}
-            if key in ("telegram","fault"):block["word_order"]=row["word_order"]
+            if key in ("telegram","fault","ai","ao"):block["word_order"]=row["word_order"]
             result["blocks"][key]=block
         for group in GROUPS:
+            if group in ("AI","AO") and group not in book.sheetnames:continue
             for row in records(group,TAG_HEADERS):
                 if len(result["rows"])>=10000:raise ValueError("Too many PLC tags")
-                local=group.lower() in result["blocks"] and group in ("Telegram","Fault","DI","DO")
+                local=group.lower() in result["blocks"] and group in ("Telegram","Fault","DI","DO","AI","AO")
                 if row["address" if local else "index"] is not None:raise ValueError("Use address or local index, not both")
                 result["rows"].append({"sheet":group,"name":row["name"],"type":row["type"],"count":row["count"],"source":row["source"] or "",("index" if local else "address"):row["index" if local else "address"]})
         return validate_map(result)

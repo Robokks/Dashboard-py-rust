@@ -114,10 +114,15 @@ class IODiagnostics:
             groups[g].append({**r,"raw":raw,"value":value,"quality":quality})
         # The active PLC tag map takes precedence for configured DI/DO groups.
         # Keep the legacy diagnostics configuration for groups without active tags.
-        digital = getattr(sim_plc, "digital_cache", {})
-        for group in ("DI", "DO"):
-            if digital.get(group):
-                groups[group] = deepcopy(digital[group]) if good else [
-                    {**row, "raw": None, "value": None, "quality": "stale"} for row in digital[group]
+        active = {**getattr(sim_plc,"digital_cache",{}),**getattr(sim_plc,"analog_cache",{})}
+        plan=getattr(sim_plc,"plan",None)
+        configured=set(getattr(getattr(plan,"digital",None),"arrays",{}))|set(getattr(getattr(plan,"analog",None),"configured",()))
+        units={t["id"]:t["unit"] for t in self.profile["tags"]}
+        for group in GROUPS:
+            if active.get(group) or group in configured:
+                groups[group] = deepcopy(active.get(group,[])) if good else [
+                    {**row, "raw": None, "value": None, "quality": "stale"} for row in active.get(group,[])
                 ]
+                if group in ("AI","AO"):
+                    for row in groups[group]:row["unit"]=units.get(row.get("source"),row.get("unit",""))
         return groups

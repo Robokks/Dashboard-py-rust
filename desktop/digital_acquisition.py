@@ -64,9 +64,9 @@ class DigitalReadPlan:
             raise ValueError("Maximum 512 DI/DO channels")
         self.channels = tuple(channels)
 
-    def blocks(self, cached):
+    def blocks(self, cached, additional_points=()):
         """Acquire whole configured arrays, including unmapped indexes, reusing cached words."""
-        points = {(c.device, c.point) for c in self.channels}
+        points = {(c.device, c.point) for c in self.channels} | set(additional_points)
         for device, start, count in self.arrays.values():
             points.update((device, start + i) for i in range(count))
         points = sorted(points - set(cached))
@@ -99,17 +99,20 @@ class DigitalReadPlan:
                 "raw": [raw] if raw is not None else None, "value": value, "quality": quality})
         return groups
 
-    async def read(self, read_block, cached=None):
+    async def acquire_cache(self, read_block, cached=None, additional_points=()):
         """Read-only serialized batch acquisition, sharing already acquired D words."""
         cache = dict(cached or {})
-        for device, start, count in self.blocks(cache):
+        for device, start, count in self.blocks(cache, additional_points):
             data = await read_block(f"{device}{start}", count)
             if len(data) != count:
                 raise ValueError("Incomplete DI/DO block")
             if any((type(v) is not bool if device == "M" else type(v) is not int or not 0 <= v <= 65535) for v in data):
                 raise ValueError("Invalid DI/DO block data")
             cache.update({(device, start + i): v for i, v in enumerate(data)})
-        return self.decode(cache)
+        return cache
+
+    async def read(self, read_block, cached=None):
+        return self.decode(await self.acquire_cache(read_block,cached))
 
     def simulator_snapshot(self, snapshot, memory, overrides=None):
         if not snapshot.get("connected"):

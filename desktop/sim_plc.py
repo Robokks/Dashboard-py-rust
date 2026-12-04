@@ -23,7 +23,7 @@ DEMO_ROWS = [
     ("PCWrite","timestamp","D2550","string",32,"timestamp"),
     ("PCWrite","pc_ack","D2566","uint16",1,"pc_ack"),
     ("PCWrite","fault_reset","M250","boolean",1,"fault_reset"),
-    ("PCWrite","pc_heartbeat","M251","boolean",1,"pc_heartbeat"),
+    ("PCWrite","pc_heartbeat","D2567","uint16",1,"pc_heartbeat"),
 ]
 SIGNALS = {"lh_servo_position","lh_servo_velocity","rh_servo_position","rh_servo_velocity","speed","torque","pressure","temperature","power"}
 # Synthetic Rust memory schema. Control fields may be decoded only at their
@@ -46,7 +46,7 @@ CONTROL = {
     "cycle_time_ms":(56,"uint64"),
 }
 FLAGS={"sequence_on","connected"}
-RESERVED={"faults","telegram_words","fault_words","report_data","mapped_tags"}
+RESERVED={"faults","telegram_words","fault_words","report_data","mapped_tags","io","digital_io","analog_io"}
 
 def demo_map(profile):
     mapping=default_map(profile)
@@ -57,6 +57,12 @@ def demo_map(profile):
         if names:
             mapping["blocks"][group.lower()]={"array_address":f"M{start}[{max(64,len(names))}]"}
             mapping["rows"].extend(dict(sheet=group,name=name,index=i,type="boolean",count=1,source="") for i,name in enumerate(names))
+    # Demo AI channels reference the same raw Telegram registers, not separate acquisition.
+    tags={t["id"]:t for t in profile.get("tags",[])}
+    base=address(mapping["blocks"]["telegram"]["array_address"].split("[")[0])
+    for r in list(mapping["rows"]):
+        if r["sheet"]=="Telegram" and r["type"]=="real32" and r["count"]==1:
+            mapping["rows"].append(dict(sheet="AI",name=tags.get(r["name"],{}).get("label",r["name"]),address=f'D{base+r["index"]}',type="real32",count=1,source=r["name"]))
     return mapping
 
 class SimPLC:
@@ -79,6 +85,7 @@ class SimPLC:
         self.memory={} if memory is None else dict(memory)
         self.write_guard=None
         self.digital_cache=self.plan.digital.decode({}, False)
+        self.analog_cache=self.plan.analog.decode({},False)
         self.digital_overrides={}
         # No fabricated feedback: unmapped/unset simulation bits remain unavailable.
         self.last_transfers=[]
@@ -149,8 +156,12 @@ class SimPLC:
                 raise ValueError("Raw simulator control value mismatch")
         # Publish DI/DO from the same acquired snapshot, never from a GUI request.
         self.digital_cache=self.plan.digital.simulator_snapshot(snapshot,self.memory,self.digital_overrides)
+        cache=dict(self.memory)
+        cache.update({("D",1600+i):v for i,v in enumerate(raw)})
+        cache.update({("D",1500+i):v for i,v in enumerate(snapshot["fault_words"])})
+        self.analog_cache=self.plan.analog.decode(cache,bool(snapshot.get("connected")))
         # An unassigned process signal is unavailable, not a fabricated zero.
-        return {**snapshot,**{name:None for name in SIGNALS},**decoded,"mapped_tags":decoded}
+        return {**snapshot,**{name:None for name in SIGNALS},**decoded,"mapped_tags":decoded,"digital_io":self.digital_cache,"analog_io":self.analog_cache,"io":{**self.digital_cache,**self.analog_cache}}
 
     def set_digital(self,request):
         if request=={"reset":True}:
@@ -209,8 +220,11 @@ class SimPLC:
     async def heartbeat(self,value):
         field=next((r for r in self.mapping["rows"] if r["sheet"]=="PCWrite" and (r["source"] or r["name"])=="pc_heartbeat"),None)
         if field is None:return False
+        if field["type"]!="uint16" or not field["address"].startswith("D"):
+            raise ValueError("PC heartbeat requires a D uint16 register; update legacy Boolean mapping")
+        if type(value) is not int or not 0<=value<=1000:raise ValueError("PC heartbeat must be 0–1000")
         previous=self.last_transfers
-        try:await self.events({"pc_heartbeat":bool(value) if field["type"]=="boolean" else int(value)})
+        try:await self.events({"pc_heartbeat":value})
         finally:self.last_transfers=previous
         return True
 

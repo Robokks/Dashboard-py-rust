@@ -20,10 +20,10 @@ def test_write_guard_and_heartbeat():
     p=SimPLC(demo_map({}))
     def blocked():raise ValueError("read unhealthy")
     p.write_guard=blocked
-    with pytest.raises(ValueError,match="read unhealthy"):asyncio.run(p.heartbeat(True))
+    with pytest.raises(ValueError,match="read unhealthy"):asyncio.run(p.heartbeat(1000))
     assert not p.memory
     p.write_guard=lambda:None
-    assert asyncio.run(p.heartbeat(True))
-    assert p.memory["M",251] is True
-    assert asyncio.run(p.heartbeat(False))
-    assert p.memory["M",251] is False
+    assert asyncio.run(p.heartbeat(1000))
+    assert p.memory["D",2567] == 1000
+    assert asyncio.run(p.heartbeat(0))
+    assert p.memory["D",2567] == 0

@@ -4,8 +4,9 @@ import json
 import re
 from .plc_blocks import PlcReadPlan, address, WIDTHS
 from .digital_acquisition import DigitalReadPlan
+from .analog_acquisition import AnalogReadPlan
 
-GROUPS = ("Calibration", "SystemSetup", "TripLimits", "Recipe", "PCWrite", "Telegram", "Report", "Fault", "DI", "DO")
+GROUPS = ("Calibration", "SystemSetup", "TripLimits", "Recipe", "PCWrite", "Telegram", "Report", "Fault", "DI", "DO", "AI", "AO")
 KINDS = ("real32", "int16", "uint16", "int32", "uint32", "int64", "uint64", "boolean", "string")
 
 def default_map(profile):
@@ -44,7 +45,7 @@ def compile_map(value):
     if not isinstance(value, dict) or set(value) != {"blocks", "rows"}:
         raise ValueError("Invalid SLMP map")
     blocks, rows = value["blocks"], value["rows"]
-    if not isinstance(blocks, dict) or not {"telegram", "fault"} <= set(blocks) or set(blocks) - {"telegram", "fault", "di", "do"}:
+    if not isinstance(blocks, dict) or not {"telegram", "fault"} <= set(blocks) or set(blocks) - {"telegram", "fault", "di", "do", "ai", "ao"}:
         raise ValueError("Both read arrays are required")
     if not isinstance(rows, list) or len(rows) > 10000:
         raise ValueError("Invalid mapping size")
@@ -66,7 +67,7 @@ def compile_map(value):
         if not isinstance(row, dict):
             raise ValueError("Invalid mapping row")
         group = row.get("sheet")
-        local = group in ("Telegram", "Fault")
+        local = group in ("Telegram", "Fault") or group in ("AI", "AO") and group.lower() in compiled
         digital_local = group in ("DI", "DO") and group.lower() in digital_arrays
         if set(row) != {"sheet", "name", "index" if local or digital_local else "address", "type", "count", "source"}:
             raise ValueError("Invalid mapping row")
@@ -84,6 +85,9 @@ def compile_map(value):
             if kind not in WIDTHS or type(idx) is not int or not 0 <= idx < b["count"]:
                 raise ValueError("Invalid local word index or data type")
             b["fields"].append({"name":name,"address":f'D{address(b["start"])+idx}',"type":kind,"count":count})
+        elif group in ("AI", "AO"):
+            if kind not in WIDTHS or count!=1:raise ValueError("AI/AO requires scalar numeric type")
+            address(row["address"])
         elif group in ("DI", "DO"):
             # Validated as a read-only digital channel below, never as a write field.
             pass
@@ -93,7 +97,8 @@ def compile_map(value):
                 raise ValueError("Use D word or M bit addresses in this draft")
             if addr.startswith("M") and kind != "boolean":
                 raise ValueError("M bit addresses require Boolean type")
-    return PlcReadPlan(compiled, digital=DigitalReadPlan(rows, digital_arrays))
+    analog=AnalogReadPlan(compiled,rows)
+    return PlcReadPlan(compiled, digital=DigitalReadPlan(rows, digital_arrays), analog=analog)
 
 def validate_map(value):
     compile_map(value)
