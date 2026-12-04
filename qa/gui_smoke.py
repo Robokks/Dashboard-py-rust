@@ -92,7 +92,9 @@ def main():
                     child.locator("#closeTool").wait_for()
                     child.wait_for_function("document.body.classList.contains('light')")
                     assert page.locator("#operatorScreen").input_value() == selected
-                    assert child.locator("[role=tab]").count() == (3 if name == "settings" else 0)
+                    expected_tabs = {"settings": ["loggingTab", "barcodeTab", "recipesTab"],
+                                     "logs": ["graphTab", "tableTab"]}.get(name, [])
+                    assert child.locator("[role=tab]").evaluate_all("tabs => tabs.map(t => t.id)") == expected_tabs
                     return child
 
                 for name in ("download", "settings", "popups", "tags", "diag", "io", "reports", "logs", "users", "fault"):
@@ -238,6 +240,30 @@ def main():
                     page.wait_for_timeout(400)
                     page.screenshot(path=str(output / (screen + ".png")))
                 assert page.locator("#digitalgrid .card").count() == 25
+                # Check geometry, not merely the presence of 25 elements.
+                for width, height in ((1920,1080),(1440,900),(1366,768),(1280,720),(1024,600)):
+                    page.set_viewport_size({"width":width,"height":height})
+                    for theme in ("light","dark"):
+                        if page.locator("body").evaluate("el => el.classList.contains('light')") != (theme == "light"):
+                            page.locator("#theme").click()
+                        page.wait_for_function("""() => {
+                            const main=document.querySelector('.operator-main'), grid=document.getElementById('digitalgrid'),
+                                  health=document.getElementById('digitalHealth'), tiles=[...grid.children];
+                            const m=main.getBoundingClientRect(), g=grid.getBoundingClientRect(), h=health.getBoundingClientRect(),
+                                  padding=parseFloat(getComputedStyle(main).paddingBottom);
+                            const first=tiles[0].getBoundingClientRect();
+                            return tiles.length===25 && Math.abs(m.bottom-padding-h.bottom)<=3 &&
+                              main.scrollHeight<=main.clientHeight+2 && main.scrollWidth<=main.clientWidth+2 &&
+                              g.bottom<=h.top && tiles.every(tile=>{
+                                const t=tile.getBoundingClientRect(),v=tile.querySelector('.digital-value').getBoundingClientRect();
+                                return t.top>=g.top-1 && t.bottom<=g.bottom+1 && t.left>=g.left-1 && t.right<=g.right+1 &&
+                                  Math.abs(t.height-first.height)<=2 && Math.abs(t.width-first.width)<=2 && v.height>=12;
+                              });
+                        }""")
+                        page.screenshot(path=str(output / f"digital-fit-{width}x{height}-{theme}.png"))
+                if not page.locator("body").evaluate("el => el.classList.contains('light')"):
+                    page.locator("#theme").click()
+                page.set_viewport_size({"width":1440,"height":900})
                 page.locator("#digitalConfigure").click()
                 page.locator("#displayConfig").wait_for(state="visible")
                 assert page.locator("#displayEditRows tr").count() == 25

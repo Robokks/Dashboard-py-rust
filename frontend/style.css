@@ -900,3 +900,80 @@ dialog#fault.fault-viewer[open],.fault-tool-window .fault-viewer{display:flex;fl
   border-radius: 4px;
   background: var(--panel);
 }
+
+/* Digital screen fills the actual desktop work area, not a guessed viewport height.
+   Fixed header/status, 25 equal instrument faces, scroll only when physically too small. */
+.operator > .operator-main:has(> #digital:not(.hidden)) {
+  display: flex;
+  flex-direction: column;
+}
+.operator #digital:not(.hidden) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  min-height: 100%;
+  gap: clamp(5px, 1vh, 12px);
+}
+.operator #digital .digital-toolbar {
+  flex: none;
+  flex-wrap: wrap;
+  margin: 0;
+}
+.operator #digital #digitalgrid {
+  display: grid;
+  flex: 1 0 auto;
+  height: auto;
+  min-height: 0;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-rows: repeat(5, minmax(54px, 1fr));
+  gap: clamp(5px, .85vh, 14px);
+}
+.operator #digital .digital-indicator {
+  container-type: size;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  align-items: stretch;
+  min-width: 0;
+  min-height: 0 !important;
+  padding: clamp(4px, .8vh, 12px) !important;
+  gap: clamp(2px, .5vh, 7px);
+}
+.operator #digital .digital-name {
+  font-size: clamp(10px, 1.35vh, 17px);
+  line-height: 1.2;
+  min-width: 0;
+}
+.operator #digital .digital-value {
+  min-width: 0;
+  min-height: 0;
+  white-space: nowrap;
+  font-size: clamp(14px, min(11cqw, 43cqh), 58px);
+  line-height: 1;
+}
+.operator #digital .digital-indicator[data-state=stale] .digital-value {
+  font-size: clamp(12px, min(9cqw, 36cqh), 32px);
+}
+.operator #digital .digital-unit {
+  font-size: clamp(9px, 1.15vh, 14px);
+  line-height: 1.1;
+  min-height: 1.1em;
+}
+.operator #digital #digitalHealth {
+  flex: none;
+  margin: 0;
+  padding: clamp(6px, 1vh, 12px) 14px;
+  font-size: clamp(12px, 1.5vh, 17px);
+  line-height: 1.25;
+}
+@media (max-width: 800px) {
+  .operator #digital #digitalgrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: none;
+    grid-auto-rows: minmax(76px, 1fr);
+  }
+}
+@media (max-width: 520px) {
+  .operator #digital #digitalgrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
