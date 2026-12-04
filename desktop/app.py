@@ -460,14 +460,14 @@ def index(request:Request):
     if not user or "view" not in user["permissions"]:return RedirectResponse("/login",status_code=303)
     return FileResponse(ROOT/"frontend/index.html",headers={"Cache-Control":"no-store"})
 
-TOOL_PERMISSIONS={"download" : "configure","settings" : "configure","barcode" : "configure","profiles" : "configure","tags" : "configure","popups" : "configure","fault" : "view","diag" : "view","io" : "view","reports" : "reports","logs" : "logs","users" : "users","sim" : "simulate"}
+from .auth import TOOL_PERMISSIONS
 @app.get("/tools/{tool}")
 def tool_window(tool:str,request:Request):
     permission=TOOL_PERMISSIONS.get(tool)
     if not permission:raise HTTPException(404,"Unknown tool")
     user=app.state.runtime.accounts.identify(request.cookies.get("dashboard_session"))
     if not user:raise HTTPException(401,"Login required")
-    if permission not in user["permissions"] or tool=="sim" and (app.state.runtime.virtual or "configure" not in user["permissions"]):raise HTTPException(403,"Access denied")
+    if permission not in user["permissions"] or tool not in user["tools"] or tool=="sim" and (app.state.runtime.virtual or "configure" not in user["permissions"]):raise HTTPException(403,"Access denied")
     return FileResponse(ROOT/"frontend/tools"/(tool+".html"),headers={"Cache-Control":"no-store"})
 
 def require(permission):
@@ -881,7 +881,7 @@ async def users(user=Depends(require("users"))):return app.state.runtime.account
 @app.post("/api/users")
 async def put_user(a:dict,user=Depends(require("users"))):
     r=app.state.runtime
-    try:await asyncio.to_thread(r.accounts.create,user["name"],a["name"],a["password"],a["role"],a["permissions"])
+    try:await asyncio.to_thread(r.accounts.create,user["name"],a["name"],a["password"],a["role"],a["permissions"],a.get("tools"))
     except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
     r.audit.add(user["name"],"user created",a["name"]);return {"ok":True}
 
@@ -889,7 +889,7 @@ async def put_user(a:dict,user=Depends(require("users"))):
 async def edit_user(a:dict,user=Depends(require("users"))):
     r=app.state.runtime
     if r.telegram.get("sequence_on"):raise HTTPException(409,"Finish the active test before changing accounts")
-    try:await asyncio.to_thread(r.accounts.edit,user["name"],a["name"],a.get("password",""),a["role"],a["permissions"])
+    try:await asyncio.to_thread(r.accounts.edit,user["name"],a["name"],a.get("password",""),a["role"],a["permissions"],a.get("tools"))
     except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
     r.audit.add(user["name"],"user edited",a["name"]);return {"ok":True}
 

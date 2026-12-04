@@ -12,6 +12,30 @@ from pathlib import Path
 PERMISSIONS = {"view","simulate","reports","logs","configure","users","backup"}
 ROLE_DEFAULTS = {"Admin":PERMISSIONS,"Supervisor":{"view","simulate","reports","logs","configure"},"Operator":{"view","simulate","reports","logs"}}
 
+# Visibility is a separate, narrower setting; never grants functional permissions.
+TOOL_PERMISSIONS={"settings":"configure","barcode":"configure","profiles":"configure",
+                  "popups":"configure","download":"configure","fault":"view","tags":"configure",
+                  "diag":"view","io":"view","reports":"reports","logs":"logs","users":"users","sim":"simulate"}
+ROLE_TOOLS={"Admin":set(TOOL_PERMISSIONS),
+            "Supervisor":set(TOOL_PERMISSIONS)-{"users"},
+            "Operator":{"fault","reports","logs"}}
+
+def eligible_tools(permissions):
+    permissions=set(permissions)
+    return {tool for tool,permission in TOOL_PERMISSIONS.items()
+            if permission in permissions and (tool!="sim" or "configure" in permissions)}
+
+def visible_tools(user):
+    allowed=eligible_tools(user["permissions"])
+    chosen=user.get("tools")
+    return sorted(allowed & (ROLE_TOOLS[user["role"]] if chosen is None else set(chosen)))
+
+def validate_tools(role,permissions,tools):
+    if tools is None:return None
+    if not isinstance(tools,list) or any(not isinstance(t,str) for t in tools) or len(tools)!=len(set(tools)) or not set(tools)<=eligible_tools(permissions):
+        raise ValueError("Invalid toolbar icons or missing functional permission")
+    return sorted(tools)
+
 def digest(password,salt):
     return hashlib.scrypt(password.encode(),salt=bytes.fromhex(salt),n=16384,r=8,p=1).hex()
 
@@ -42,16 +66,20 @@ class Accounts:
         with os.fdopen(fd,"w",encoding="utf8") as f:json.dump(self.users,f)
         temp.replace(self.path)
     @synchronized
-    def put(self,name,password,role,permissions):
+    def put(self,name,password,role,permissions,tools=None):
         if not isinstance(name,str) or not name.strip() or len(name)>64 or role not in ROLE_DEFAULTS or not set(permissions)<=PERMISSIONS:
             raise ValueError("Invalid account")
         if name=="admin" and (role!="Admin" or set(permissions)!=PERMISSIONS):
             raise ValueError("Bootstrap administrator must retain access")
+        tools=validate_tools(role,permissions,tools)
+        if name=="admin" and tools is not None and set(tools)!=set(TOOL_PERMISSIONS):
+            raise ValueError("Bootstrap administrator must retain all toolbar icons")
         if not isinstance(password,str) or not 12<=len(password)<=256:
             raise ValueError("Password must contain 12 to 256 characters")
         salt=secrets.token_hex(16)
         old=self.users.get(name)
         self.users[name]={"salt":salt,"hash":digest(password,salt),"role":role,"permissions":sorted(set(permissions))}
+        if tools is not None:self.users[name]["tools"]=tools
         try:self.save()
         except Exception:
             if old is None:self.users.pop(name,None)
@@ -72,27 +100,41 @@ class Accounts:
                 raise ValueError("Cannot manage accounts with higher authority")
 
     @synchronized
-    def create(self,actor,name,password,role,permissions):
+    def create(self,actor,name,password,role,permissions,tools=None):
         if not isinstance(name,str) or not name.strip() or name!=name.strip() or len(name)>64 or any(ord(c)<32 for c in name):
             raise ValueError("Enter a valid user name (1–64 characters)")
         if name.casefold() in {n.casefold() for n in self.users}:
             raise ValueError("User name already exists or is reserved in history")
         self._check_management(actor,name,role,permissions)
-        self.put(name,password,role,permissions)
+        tools=self._check_tools(actor,role,permissions,tools)
+        self.put(name,password,role,permissions,tools)
+
+    def _check_tools(self,actor,role,permissions,tools):
+        chosen=validate_tools(role,permissions,tools)
+        manager=self.users[actor]
+        effective=visible_tools({"role":role,"permissions":permissions,"tools":chosen})
+        if manager["role"]!="Admin" and not set(effective)<=set(visible_tools(manager)):
+            raise ValueError("Cannot grant toolbar icons beyond your own access")
+        return chosen
 
     @synchronized
-    def edit(self,actor,name,password,role,permissions):
+    def edit(self,actor,name,password,role,permissions,tools=None):
         target=self.users.get(name)
         if not target or target.get("deleted"):
             raise ValueError("User not found")
         self._check_management(actor,name,role,permissions)
         if role not in ROLE_DEFAULTS or not isinstance(permissions,list) or not set(permissions)<=PERMISSIONS:
             raise ValueError("Invalid account permissions")
+        if tools is None and role==target["role"] and "tools" in target:
+            tools=sorted(set(target["tools"]) & eligible_tools(permissions))
+        tools=self._check_tools(actor,role,permissions,tools)
         if password:
-            self.put(name,password,role,permissions)
+            self.put(name,password,role,permissions,tools)
         else:
             old=target.copy()
             self.users[name]={**target,"role":role,"permissions":sorted(set(permissions))}
+            self.users[name].pop("tools",None)
+            if tools is not None:self.users[name]["tools"]=tools
             try:self.save()
             except Exception:
                 self.users[name]=old
@@ -142,10 +184,10 @@ class Accounts:
         name=session[0]
         user=self.users.get(name)
         if not user or user.get("deleted"):return None
-        return {"name":name,"role":user["role"],"permissions":user["permissions"]}
+        return {"name":name,"role":user["role"],"permissions":user["permissions"],"tools":visible_tools(user)}
     @synchronized
     def logout(self,token):
         self.sessions.pop(token,None)
     @synchronized
     def list(self):
-        return [{"name":n,"role":v["role"],"permissions":v["permissions"]} for n,v in self.users.items() if not v.get("deleted")]
+        return [{"name":n,"role":v["role"],"permissions":v["permissions"],"tools":visible_tools(v)} for n,v in self.users.items() if not v.get("deleted")]

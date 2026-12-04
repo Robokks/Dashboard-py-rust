@@ -47,5 +47,7 @@ def test_window_permissions_and_navigation(tmp_path, monkeypatch):
         assert client.post("/api/login",json={"name":"viewer","password":"viewer-password-123"}).status_code==200
         for tool in ("download","settings","barcode","profiles","popups","tags","reports","logs","users","sim"):
             assert client.get("/tools/"+tool).status_code==403
-        assert client.get("/tools/diag").status_code==200
+        assert client.get("/tools/diag").status_code==403
+        assert client.get("/tools/fault").status_code==200
+        assert client.get("/api/io").status_code==200  # main overview still consumes telemetry
         assert client.put("/api/settings/barcode",json={"barcode":changed}).status_code==403

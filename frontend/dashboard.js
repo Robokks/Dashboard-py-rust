@@ -41,7 +41,7 @@ function duration(ms){const sec=Math.max(0,Math.floor(ms/1000));return [Math.flo
 document.querySelectorAll('[data-key$="_ms"]').forEach(n=>n.lastElementChild.textContent='hh:mm:ss');
 const children=new Map();
 for(const button of document.querySelectorAll('[data-tool]')){
-    if(!user.permissions.includes(button.dataset.permission)||button.dataset.tool==='sim'&&(!user.permissions.includes('configure')||['VIRTUAL SLMP','REAL SLMP'].includes(initialState.mode))){button.hidden=true;continue}
+    if(!user.tools?.includes(button.dataset.tool)||!user.permissions.includes(button.dataset.permission)||button.dataset.tool==='sim'&&(!user.permissions.includes('configure')||['VIRTUAL SLMP','REAL SLMP'].includes(initialState.mode))){button.hidden=true;continue}
     button.hidden=false;
     button.addEventListener('click',()=>{
         const tool=button.dataset.tool;
@@ -62,7 +62,7 @@ $('operatorScreen').addEventListener('change', event => {
     if(page==='trend')draw();
 });
 bindFaultAck();$('exit').onclick=()=>$('fault').close();
-$('faultConfig').hidden=!user.permissions.includes('configure');
+$('faultConfig').hidden=!user.permissions.includes('configure')||!user.tools?.includes('fault');
 $('faultConfig').onclick=()=>document.querySelector('[data-tool="fault"]').click();
 $('fault').addEventListener('cancel',e=>{e.preventDefault();$('fault').close()});
 function closeBarcode() {
