@@ -423,7 +423,7 @@ def main():
             wait_until(lambda: evaluate(view, """document.getElementById('clientLogo').naturalWidth > 0 &&
                        !document.getElementById('clientLogo').hidden &&
                        document.getElementById('clientBrandText').hidden"""),
-                       "SML ISUZU logo must replace the top-left text")
+                       "SML Mahindra logo must replace the top-left text")
             assert evaluate(view, """['lh', 'rh'].every(side => {
                 const card = document.querySelector('[data-key="' + side + '_servo_press_load"]');
                 return card?.lastElementChild.textContent === 'N' &&

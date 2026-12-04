@@ -3,8 +3,8 @@
   "company": "DYNASPEDE",
   "client": "CLIENT / DEMO LAB",
   "client_logo": {
-    "asset": "sml-isuzu.png",
-    "alt": "SML ISUZU"
+    "asset": "sml-mahindra.png",
+    "alt": "SML Mahindra"
   },
   "poll_ms": 50,
   "screen_ms": 100,
