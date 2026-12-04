@@ -97,7 +97,7 @@ html.popup-root,html.popup-root body{height:100%;width:100%;margin:0;overflow:hi
 .media-path-row input{flex:1;min-width:0}
 .media-path-row button{flex:none;white-space:nowrap;padding:7px 12px}
 .popup-edit-actions #previewPopup{border-color:var(--accent)}
-.popup-config .instruction-dialog{width:min(1000px,calc(100vw - 28px))}
+.popup-config .instruction-dialog{width:min(var(--popup-width, 1000px),max(0px,calc(100vw - 48px)))}
 .popup-config .instruction-heading{padding:12px 20px}
 .popup-config .instruction-body{padding:14px 20px}
 .popup-config .instruction-footer{padding:12px 20px}

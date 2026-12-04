@@ -216,13 +216,14 @@ def test_popup_master_api(tmp_path, monkeypatch):
         # Round-trip a newly created instruction through the exact editor payload.
         import json
         new_popup={"id":900,"trigger":"popup_id","value":900,"title":"New instruction",
-                   "enabled":True,"popup_type":"information","content":[{"type":"text",
+                   "enabled":True,"popup_type":"information","width_px":720,"height_px":480,"content":[{"type":"text",
                    "text":"Verify mounting","blink":True,"blink_ms":750,"font_size":32,
                    "color":"red","background":"#ffffff","blink_background":"#ffe3a3"}],"parameters":[],"parameter_options":{},"buttons":[]}
         created=client.post("/api/popup-config/save",json={"popups":imported["popups"]+[new_popup],"previous":imported["popups"]})
         assert created.status_code==200,created.text
         persisted=json.loads(app.state.runtime.settings.path.read_text(encoding="utf8"))
         assert persisted["popups"]==created.json()["popups"]
+        assert (persisted["popups"][-1]["width_px"], persisted["popups"][-1]["height_px"]) == (720, 480)
         assert persisted["popups"][-1]["content"][0]["blink"] is True
         assert persisted["popups"][-1]["content"][0]["blink_ms"]==750
         assert persisted["popups"][-1]["content"][0]["blink_background"]=="#ffe3a3"
@@ -286,3 +287,19 @@ def test_popup_export_round_trip():
     popups=import_popups(template_csv(),"master.csv")
     popups[0]["buttons"][0]["display_label"]="Confirm"
     assert import_popups(export_popups(popups),"master.csv")==popups
+
+
+def test_popup_dimensions_are_optional_validated_and_round_trip():
+    from desktop.popup_config import normalize_popups, operator_popup
+    from desktop.popup_workbook import export_popups
+    original = import_popups(template_csv(), "master.csv")[0]
+    assert original["width_px"] is None and original["height_px"] is None
+    sized = normalize_popups([{**original, "width_px": 720, "height_px": 480}])
+    assert import_popups(export_popups(sized), "master.csv") == sized
+    assert operator_popup(sized[0])["width_px"] == 720
+    assert operator_popup(sized[0])["height_px"] == 480
+    assert normalize_popups([{**original, "width_px": "", "height_px": 300}])[0]["width_px"] is None
+    for key, value in (("width_px", 319), ("width_px", 3841), ("height_px", 299),
+                       ("height_px", 2161), ("width_px", 640.5), ("height_px", "bad")):
+        with pytest.raises(ValueError, match="Popup (width|height)"):
+            normalize_popups([{**original, key: value}])

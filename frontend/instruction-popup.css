@@ -1,7 +1,8 @@
 .instruction-dialog {
-  width: min(1000px, calc(100vw - 48px));
+  width: min(var(--popup-width, 1000px), max(0px, calc(100vw - 48px)));
+  height: var(--popup-height, auto);
   max-width: none;
-  max-height: calc(100dvh - 56px);
+  max-height: max(0px, calc(100dvh - 56px));
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--line);
@@ -30,7 +31,7 @@
 .instruction-id { align-self: start; grid-column: 2; grid-row: 1 / 3; color: #dbedf5; font-size: 15px; font-variant-numeric: tabular-nums; }
 .instruction-heading h2 { margin: 0; font-size: 30px; font-weight: 650; overflow-wrap: anywhere; }
 .instruction-heading h2:focus { outline: none; }
-.instruction-body { min-height: 0; overflow-y: auto; padding: 24px 32px 28px; }
+.instruction-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 24px 32px 28px; }
 .instruction-content { display: grid; gap: 14px; }
 .instruction-text {
   --blink-normal: var(--raised);
@@ -93,3 +94,16 @@
 #popupButtons { justify-content: flex-end; overflow-y: auto; max-height: 22vh; padding: 3px; }
 #popupButtons button { min-width: 120px; min-height: 48px; padding: 8px 22px; font-size: 17px; }
 #popupButtons button:disabled { cursor: default; }
+
+/* Keep the heading and response controls usable on compact configured dialogs. */
+.instruction-dialog { container-type: inline-size; }
+@container (max-width: 520px) {
+  .instruction-dialog .instruction-heading { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 10px 14px; }
+  .instruction-dialog .instruction-id { grid-column: 1; grid-row: auto; font-size: 12px; }
+  .instruction-dialog .instruction-heading h2 { font-size: 20px; }
+  .instruction-dialog .instruction-eyebrow { font-size: 11px; }
+  .instruction-dialog .instruction-body { padding: 10px 14px; }
+  .instruction-dialog .instruction-footer { padding: 8px 14px; gap: 6px; }
+  .instruction-dialog #popupStatus { font-size: 12px; flex-basis: 100%; }
+  .instruction-dialog #popupButtons button { min-width: 0; min-height: 36px; padding: 6px 12px; font-size: 14px; }
+}

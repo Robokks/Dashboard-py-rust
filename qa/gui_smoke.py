@@ -31,6 +31,18 @@ def assert_background_blink(page):
         assert all(s["opacity"] == "1" and s["textOpacity"] == "1" for s in states), states
 
 
+def assert_popup_size(page, width, height):
+    actual = page.locator("#instruction").evaluate("""el => {
+        const r = el.getBoundingClientRect();
+        return {width:r.width,height:r.height,screenWidth:innerWidth,screenHeight:innerHeight,
+                left:r.left,top:r.top,right:r.right,bottom:r.bottom};
+    }""")
+    assert abs(actual["width"] - min(width, actual["screenWidth"] - 48)) <= 1, actual
+    assert abs(actual["height"] - min(height, actual["screenHeight"] - 56)) <= 1, actual
+    assert actual["left"] >= 0 and actual["top"] >= 0, actual
+    assert actual["right"] <= actual["screenWidth"] + 1 and actual["bottom"] <= actual["screenHeight"] + 1, actual
+
+
 def main():
     output = Path("qa-results")
     output.mkdir(exist_ok=True)
@@ -187,6 +199,8 @@ def main():
                         child.locator("#closeImport").click()
                         child.locator("#editPopup").click()
                         child.locator("#edit-title").fill("Inspection updated")
+                        child.locator("#edit-width_px").fill("720")
+                        child.locator("#edit-height_px").fill("480")
                         child.locator("#applyDefinition").click()
                         child.locator("#savePopups").click()
                         child.wait_for_function("document.getElementById('importStatus').dataset.state === 'ok'")
@@ -202,10 +216,18 @@ def main():
                         assert child.locator("#edit-value").input_value() != "105"
                         assert not child.locator("#edit-enabled").is_checked()
                         child.locator("#edit-title").fill("QA copy")
+                        assert child.locator("#edit-width_px").input_value() == "720"
+                        assert child.locator("#edit-height_px").input_value() == "480"
                         child.locator("#applyDefinition").click()
                         child.locator("#previewPopup").click()
                         child.locator("#instruction").wait_for(state="visible")
                         assert child.locator("#popupTitle").inner_text() == "QA copy"
+                        assert_popup_size(child, 720, 480)
+                        old_viewport = child.viewport_size
+                        child.set_viewport_size({"width":600,"height":420})
+                        assert_popup_size(child, 720, 480)
+                        child.locator("#closePreview").wait_for(state="visible")
+                        child.set_viewport_size(old_viewport)
                         # Both background phases must differ without hiding text.
                         assert_background_blink(child)
                         assert child.locator("#popupValues > div").count() == 2
@@ -236,6 +258,7 @@ def main():
                         child.locator("#previewPopup").click()
                         child.locator("#instruction").wait_for(state="visible")
                         assert "QA saved blinking instruction" in child.locator("#popupMessage").inner_text()
+                        assert_popup_size(child, 720, 480)
                         assert child.locator("#popupMessage .attention").first.evaluate("el => el.style.getPropertyValue('--blink-highlight')") == "#ffe3a3"
                         assert_background_blink(child)
                         child.locator("#closePreview").click()
@@ -441,6 +464,7 @@ def main():
                 click_action("#popupTest")
                 page.locator("#instruction").wait_for(state="visible")
                 assert_background_blink(page)
+                assert_popup_size(page, 720, 480)
                 page.screenshot(path=str(output / "instruction.png"))
                 click_action("#popupClear")
                 page.locator("#instruction").wait_for(state="hidden")

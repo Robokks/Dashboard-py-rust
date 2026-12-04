@@ -106,6 +106,8 @@ export function createInstructionPopup(tags, canRespond, {preview = false} = {})
             video.load();
         }
         if (dialog.open) dialog.close();
+        dialog.style.removeProperty('--popup-width');
+        dialog.style.removeProperty('--popup-height');
         content.replaceChildren();
         body.classList.remove('attention');
         for (const key of ['--blink-period', '--blink-normal', '--blink-highlight']) body.style.removeProperty(key);
@@ -152,6 +154,13 @@ export function createInstructionPopup(tags, canRespond, {preview = false} = {})
     function show(popup, simulation) {
         const triggerLabel = popup.trigger === 'step' ? 'step ' + popup.value : 'popup ID ' + popup.value;
         current = {popup, triggerLabel, busy: false, response: '', readings: [], releaseMedia: []};
+        for (const [key, property, min, max] of [
+            ['width_px', '--popup-width', 320, 3840], ['height_px', '--popup-height', 300, 2160]
+        ]) {
+            const size = Number(popup[key]);
+            if (Number.isInteger(size) && size >= min && size <= max) dialog.style.setProperty(property, size+'px');
+            else dialog.style.removeProperty(property);
+        }
         title.textContent = popup.title || 'Untitled popup';
         $('popupIdentifier').textContent = 'Popup ID ' + popup.id + (popup.trigger === 'step' ? '   ·   Step ' + popup.value : '');
         const blocks = configuredContent(popup);

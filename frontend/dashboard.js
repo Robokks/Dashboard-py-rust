@@ -3,7 +3,7 @@ import {$,api,node,table,send,applyTheme,toggleTheme,subscribe} from './common.j
 import {createDisplayConfig} from './display-config.js';
 import {createPressMimic} from './press-mimic.js';
 import {startOverviewIO} from './overview-io.js';
-import {createInstructionPopup} from './instruction-popup.js?v=10';
+import {createInstructionPopup} from './instruction-popup.js?v=11';
 const user=await api('/api/me').catch(()=>{location.replace('/login');throw Error('Login required')});
 const profile=await api('/api/profile');
 const renderFaultPanel=createFaultPanel($('faults'));

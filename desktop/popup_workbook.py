@@ -24,6 +24,8 @@ COLUMNS = {
     "title": ("Title", "Popup title"),
     "enabled": ("Enable", "Enabled", "Popup enable"),
     "popup_type": ("Popup type",),
+    "width_px": ("Popup width (px)", "Width px", "Popup width", "Width"),
+    "height_px": ("Popup height (px)", "Height px", "Popup height", "Height"),
     "message": ("Message", "Instruction message"),
     "image_enabled": ("Image enable", "Image enabled"),
     "image_path": ("Image path", "Image location"),
@@ -212,6 +214,7 @@ def _definition(ident, row):
         content.append({"type": "image", "path": row.get("image_path")})
     return {"id": ident, "trigger": trigger, "value": row["value"], "title": row["title"],
             "enabled": row.get("enabled"), "popup_type": row.get("popup_type"),
+            "width_px": row.get("width_px"), "height_px": row.get("height_px"),
             "content": content, "parameters": [], "parameter_options": {}, "buttons": []}
 
 
@@ -311,7 +314,7 @@ def import_popups(data, filename):
 
 
 def template_csv():
-    columns = ["record", "id", "order", "trigger", "value", "title", "enabled", "popup_type",
+    columns = ["record", "id", "order", "trigger", "value", "title", "enabled", "popup_type", "width_px", "height_px",
                "content_type", "payload", "blink", "blink_ms", "font_size", "color", "background", "blink_background",
                "autoplay", "loop", "audio", "tag", "alias", "unit", "precision", "min", "max",
                "label", "write", "address", "data_type", "write_value"]
@@ -332,14 +335,15 @@ def template_csv():
 
 def export_popups(popups):
     """Export the saved master with stable order and all editable fields."""
-    columns=["record","id","order","trigger","value","title","enabled","popup_type",
+    columns=["record","id","order","trigger","value","title","enabled","popup_type","width_px","height_px",
              "content_type","payload","blink","blink_ms","font_size","color","background","blink_background",
              "autoplay","loop","audio","tag","alias","unit","precision","min","max",
              "label","display_label","write","address","destination_tag","data_type","write_value"]
     rows=[]
     for i,p in enumerate(popups):
         rows.append(dict(record="Popup",id=p["id"],order=i,trigger=p["trigger"],value=p["value"],
-                         title=p["title"],enabled=p["enabled"],popup_type=p["popup_type"]))
+                         title=p["title"],enabled=p["enabled"],popup_type=p["popup_type"],
+                         width_px=p.get("width_px"),height_px=p.get("height_px")))
         for j,c in enumerate(p["content"]):
             rows.append(dict(record="Content",id=p["id"],order=j,content_type=c["type"],
                              payload=c["text"] if c["type"]=="text" else c["path"],

@@ -1,5 +1,5 @@
 import {$, api, applyTheme, node} from '../common.js';
-import {createInstructionPopup} from '../instruction-popup.js?v=10';
+import {createInstructionPopup} from '../instruction-popup.js?v=11';
 
 applyTheme();
 window.addEventListener('storage', applyTheme);
@@ -98,7 +98,7 @@ function showDefinition() {
     const trigger = popup.trigger === 'step' ? 'Step' : 'Telegram popup ID';
     const state = popup.enabled === false ? 'Disabled' : 'Enabled';
     $('definitionTrigger').textContent = [`Popup ${popup.id}`, `${trigger} ${popup.value}`,
-        popup.popup_type].filter(Boolean).join(' · ');
+        popup.popup_type, 'Size: '+(popup.width_px ? popup.width_px+' px' : 'Auto')+' × '+(popup.height_px ? popup.height_px+' px' : 'Auto')].filter(Boolean).join(' · ');
     $('definitionState').textContent = state;
     $('definitionState').dataset.state = popup.enabled === false ? 'disabled' : 'enabled';
     const contents = contentRows(popup);
@@ -277,9 +277,12 @@ function openPopup(edit,duplicate=false){
         field('trigger','Trigger source',p.trigger,{choices:[['popup_id','Telegram popup ID'],['step','Running step']]});
         field('value','Trigger value',p.value,{type:'number',min:0,max:65535,required:true});
         field('popup_type','Popup type',p.popup_type,{choices:optionList(['information','image instruction','confirmation','inspection','custom'])});
+        field('width_px','Popup width (px, blank = Auto)',p.width_px,{type:'number',min:320,max:3840,step:1});
+        field('height_px','Popup height (px, blank = Auto)',p.height_px,{type:'number',min:300,max:2160,step:1});
         field('enabled','Enable popup',p.enabled,{type:'checkbox'});
     },v=>{
-        const next={...p,...v,id:Number(v.id),value:Number(v.value),title:v.title.trim()};
+        const next={...p,...v,id:Number(v.id),value:Number(v.value),title:v.title.trim(),
+            width_px:v.width_px===''?null:Number(v.width_px),height_px:v.height_px===''?null:Number(v.height_px)};
         if(!next.title)throw Error('Enter a title.');
         if(next.trigger==='popup_id'&&next.value<1)throw Error('Popup trigger ID must be at least 1.');
         if(definitions.some(d=>d!==original&&(d.id===next.id||(d.trigger===next.trigger&&d.value===next.value))))throw Error('Popup ID or trigger is already assigned.');

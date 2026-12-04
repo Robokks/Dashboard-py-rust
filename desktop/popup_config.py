@@ -172,6 +172,12 @@ def _parameter_options(options):
     return result
 
 
+def _optional_dimension(value, field, minimum, maximum):
+    if value is None or value == "":
+        return None
+    return integer(value, field, minimum, maximum)
+
+
 def normalize_popups(rows):
     if not isinstance(rows, list) or len(rows) > 1000:
         raise ValueError("Invalid popup catalog size")
@@ -216,6 +222,8 @@ def normalize_popups(rows):
         output.append({
             "id": ident, "trigger": trigger, "value": value, "title": title,
             "enabled": flag(popup.get("enabled"), "Enable", True), "popup_type": kind,
+            "width_px": _optional_dimension(popup.get("width_px"), "Popup width (px)", 320, 3840),
+            "height_px": _optional_dimension(popup.get("height_px"), "Popup height (px)", 300, 2160),
             "message": first_text.get("text", ""), "blink": first_text.get("blink", False),
             "media": first_media.get("url", ""), "content": content, "parameters": tags,
             "parameter_options": {t: _parameter_options(options.get(t, {})) for t in tags},
