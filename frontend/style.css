@@ -60,7 +60,7 @@ button,input,select,textarea{border-radius:5px}button{min-height:36px;font-weigh
 }
 
 .login-client { align-self: start; }
-.login-client img { display: block; width: clamp(112px, 9.5vw, 178px); max-width: 100%; height: auto; }
+.login-client img { display: block; width: clamp(200px, 17vw, 320px); max-width: 100%; height: auto; }
 
 .login-content {
   display: grid;
@@ -176,7 +176,7 @@ button,input,select,textarea{border-radius:5px}button{min-height:36px;font-weigh
 @media (max-height: 720px) {
   .login-page { --login-edge: 16px; }
   .login-layout { grid-template-rows: auto 1fr auto; gap: 12px; }
-  .login-client img { width: 112px; }
+  .login-client img { width: clamp(160px, 20vw, 240px); }
   .login-company { width: min(216px, 100%); }
   .login-form { padding: 20px; }
   .login-form h2 { margin-bottom: 12px; }

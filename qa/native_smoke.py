@@ -231,7 +231,7 @@ def check_maximized_login(view, output):
             rect.left >= 0 && rect.top >= 0 &&
             rect.right <= innerWidth + 1 && rect.bottom <= innerHeight + 1;
         return JSON.stringify({
-            logoFits: fits(logo) && logo.width >= 96 && Math.abs(logo.left - rig.left) < 2 &&
+            logoFits: fits(logo) && logo.width >= 160 && Math.abs(logo.left - rig.left) < 2 &&
                 logo.top < innerHeight * .2,
             signInLayout: fits(rig) && fits(form) && rig.right < form.left &&
                 Math.abs((rig.top + rig.bottom - form.top - form.bottom) / 2) <= 2 &&
@@ -258,6 +258,7 @@ def check_maximized_login(view, output):
     wait_until(lambda: evaluate(view, "innerWidth === 1024 && innerHeight === 600"),
                "Login did not settle at 1024 × 600")
     assert fits_viewport(view, "loginClientLogo", "loginRig", "loginForm", "loginClock")
+    assert evaluate(view, "document.getElementById('loginClientLogo').getBoundingClientRect().width >= 200")
     assert evaluate(view, "document.documentElement.scrollHeight <= innerHeight + 1 && "
                          "document.documentElement.scrollWidth <= innerWidth + 1")
 
