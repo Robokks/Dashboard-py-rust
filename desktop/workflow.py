@@ -11,7 +11,8 @@ def choose_recipe(settings,serial,part):
         if len(serial)<start+length:raise ValueError("Serial too short for mapping")
         key=serial[start:start+length]
     mapping=b["mapping"]
-    if mapping and key not in mapping:raise ValueError("No matching recipe")
+    if (mapping or len(settings["recipes"])>1) and key not in mapping:
+        raise ValueError("No matching recipe; configure barcode-to-profile mapping")
     return mapping.get(key,next(iter(settings["recipes"])))
 
 def sequence_available(telegram):

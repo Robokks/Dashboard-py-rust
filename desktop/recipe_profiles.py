@@ -52,7 +52,8 @@ def parse_rows(rows,bindings):
         if kind=="string":
             # Quoted JSON strings round-trip; unquoted text (including leading zeros) is literal.
             if not isinstance(value,str):value=raw
-        if not isinstance(value,(str,int,float,bool,list)):raise ValueError("Unsupported parameter value: "+key)
+        if not isinstance(value,(str,int,float,bool,list)) or isinstance(value,list) and any(not isinstance(item,(str,int,float,bool)) for item in value):
+            raise ValueError("Unsupported parameter value: "+key)
         try:json.dumps(value,allow_nan=False)
         except ValueError as exc:raise ValueError("Non-finite value: "+key) from exc
         result[key]=value

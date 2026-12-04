@@ -1,4 +1,6 @@
 fastapi>=0.115,<1
+# FastAPI 0.165.1 telemetry uses the pre-1.46 logger API; 1.45.3 verified in source CI.
+opentelemetry-api>=1.44,<1.46
 uvicorn>=0.34,<1
 PySide6>=6.8,<7
 pytest>=8,<10

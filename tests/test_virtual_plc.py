@@ -72,6 +72,22 @@ def test_dashboard_lifecycle_over_real_slmp(tmp_path,monkeypatch):
                 return r.json()
             send("download",recipe="DEMO",groups=["profile","setup","calibration","trip_limits"])
             assert memory.read("D",2000,4)==(1000,0,200,0)
+            # The saved Profile catalog is the same source used for manual and barcode downloads.
+            assert c.get("/tools/profile").status_code==200
+            response=c.get("/api/profile-catalog")
+            assert response.status_code==200,response.text
+            catalog=response.json()
+            draft=catalog["profiles"]+[{"name":"QA-PROFILE","parameters":[{"name":"profile","value":"[1234,321]"}]}]
+            response=c.put("/api/profile-catalog",json={"revision":catalog["revision"],"profiles":draft})
+            assert response.status_code==200,response.text
+            assert "QA-PROFILE" in c.get("/api/settings").json()["recipes"]
+            assert c.put("/api/profile-catalog",json={"revision":catalog["revision"],"profiles":draft}).status_code==409
+            assert c.get("/api/profile-catalog/export?kind=csv").status_code==200
+            send("download",recipe="QA-PROFILE",groups=["profile"])
+            assert memory.read("D",2000,4)==(1234,0,321,0)
+            assert c.put("/api/settings/recipes",json={"mapping":{"P":"QA-PROFILE"}}).status_code==200
+            response=c.put("/api/profile-catalog",json={"revision":response.json()["revision"],"profiles":draft[:1]})
+            assert response.status_code==400
             memory.edit("Telegram","lh_servo_position",31.5)
             memory.edit("DI","LH SERVO HOME",True)
             wait(c,lambda s:s["telegram"].get("lh_servo_position")==31.5)
@@ -80,6 +96,7 @@ def test_dashboard_lifecycle_over_real_slmp(tmp_path,monkeypatch):
             s=wait(c,lambda s:s["telegram"].get("pc_command")==1 and s["barcode_occurrence"])
             send("barcode",serial="VIRTUAL-001",part="P",model="M",occurrence=s["barcode_occurrence"])
             assert memory.control("pc_ack")==1
+            assert memory.read("D",2000,4)==(1234,0,321,0)
             memory.request(2);wait(c,lambda s:s["telegram"].get("pc_command")==2)
             uid=send("timestamp")["test"]["id"]
             memory.request(6);wait(c,lambda s:s["telegram"].get("pc_command")==6)
@@ -99,6 +116,8 @@ def test_dashboard_lifecycle_over_real_slmp(tmp_path,monkeypatch):
             assert c.post("/api/users",json={"name":"operator1","password":"operator-password","role":"Operator","permissions":["view","simulate"]}).status_code==200
             assert c.post("/api/login",json={"name":"operator1","password":"operator-password"}).status_code==200
             assert c.get("/tools/tags").status_code==403
+            assert c.get("/tools/profile").status_code==403
+            assert c.get("/api/profile-catalog").status_code==403
             assert c.get("/tools/sim").status_code==403
             assert c.post("/api/sim",json={"action":"fault","index":0,"id":205}).status_code==403
     finally:server.shutdown();server.server_close();worker.join()
