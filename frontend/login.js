@@ -30,7 +30,7 @@ window.addEventListener('pagehide', () => clearInterval(clockTimer), {once: true
 try {
     const profile = await api('/api/profile');
     $('loginRig').textContent = profile.title;
-    $('passwordLocation').textContent = '%USERPROFILE%\\.dashboard-sim\\' + profile.id + '\\initial-admin-password.txt';
+    $('passwordLocation').textContent = profile.bootstrap_password_location || 'Project data folder / initial-admin-password.txt';
     if (profile.client_logo) {
         const logo = $('loginClientLogo');
         logo.alt = profile.client_logo.alt;

@@ -1,0 +1,38 @@
+# Operational data folders (development)
+The selected project lives under the configured data root (DASHBOARD_DATA) / project ID. No live files are moved or copied automatically. Old projects remain flat; a new organized project is marked by .data-layout-v1 and must never be opened as flat data. Existing flat projects cannot be switched to organized mode in-place; a supervised migration with backup is separate work.
+
+Example development root on Windows (no installation or EXE build):
+```bat
+set "DASHBOARD_DATA=D:\Dynaspede\DashboardData"
+set "DASHBOARD_DATA_LAYOUT=auto"
+python -m desktop.launch
+```
+
+```
+DashboardData/
+  seal-press-demo/
+    .data-layout-v1
+    .project.lock
+    configuration/
+      settings.json             # recipes, barcode, logging, popup catalog; single authoritative store
+      plc/                      # PLC connection, active/draft maps, I/O diagnostics
+      display/                  # trend/digital configuration
+      faults/                   # fault catalog
+      downloads/                # download-sources.csv and legacy JSON fallback
+    security/                   # accounts and initial admin credential file
+    audit/                      # audit journal
+    database/                   # SQLite master and performance shards (remote SQL stays remote)
+    logs/
+      regular/YYYY/YYYY-MM-DD/test-id/
+      critical/YYYY/YYYY-MM-DD/test-id/
+    backups/
+    media/                      # user-managed popup images/videos
+    inputs/
+      calibration/
+      system_setup/
+      profiles/                 # import/export files, not a second recipe database
+    reports/                    # optional user export destination
+    diagnostics/                # reserved for project diagnostic files
+```
+
+Existing configured absolute input paths remain unchanged. Inputs, reports and diagnostics directories are provided as organizational destinations; native save dialogs still allow an authorized user to choose other locations. Startup log remains at the data-root level. The source default data root remains the current home-directory path. Setting DASHBOARD_DATA with no mode retains legacy behavior for new explicit roots (or reopens an already marked organized project). Set DASHBOARD_DATA_LAYOUT=auto to select layout based on existing data, or organized to require a fresh/marked organized root. Nothing in this change implements OTA, embedded resources, the D-only installer or EXE packaging.

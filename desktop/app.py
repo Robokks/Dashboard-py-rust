@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI,HTTPException,WebSocket,WebSocketDisconnect
 from fastapi.responses import FileResponse, RedirectResponse
 from .configuration.profile import load_profile
+from .configuration.data_layout import DataLayout, selected_layout_mode
 from .storage import open_storage
 from fastapi.staticfiles import StaticFiles
 from .plc.transport import Transport
@@ -60,16 +61,21 @@ class Runtime:
         self.data=data
         self.virtual=False;self.real=False;self.operator_actor=None
         self.project_lock=ProjectLock(data);self.project_lock.acquire()
-        self.settings=Settings(data);self.accounts=Accounts(data);self.audit=Audit(data)
-        self.display_config=DisplayConfig(data,self.profile)
-        self.fault_catalog=FaultCatalog(data,self.profile.get("faults",{}))
+        mode=selected_layout_mode()
+        # Honor an existing organized project even for older callers setting only DASHBOARD_DATA.
+        if (data/".data-layout-v1").exists() and "DASHBOARD_DATA_LAYOUT" not in os.environ:mode="auto"
+        self.layout=DataLayout.open(data,mode)
+        folder=self.layout.folder
+        self.settings=Settings(folder("settings"));self.accounts=Accounts(folder("security"));self.audit=Audit(folder("audit"))
+        self.display_config=DisplayConfig(folder("display"),self.profile)
+        self.fault_catalog=FaultCatalog(folder("faults"),self.profile.get("faults",{}))
         self.recipe=None;self.sim_writes={}
-        self.mapping_file=MappingDraft(data/'sim-active-map.json',self.profile)
-        connection=load_connection(data/"plc-connection.json")
+        self.mapping_file=MappingDraft(folder("plc")/'sim-active-map.json',self.profile)
+        connection=load_connection(folder("plc")/"plc-connection.json")
         self.real=connection["engine"]=="real_slmp"
         self.virtual=self.real or connection["engine"]=="virtual_slmp" or os.getenv("DASHBOARD_VIRTUAL_PLC")=="1"
         if self.real:
-            approved=MappingDraft(data/"real-active-map.json",self.profile)
+            approved=MappingDraft(folder("plc")/"real-active-map.json",self.profile)
             if not approved.path.exists():raise ValueError("Confirm and save a real PLC map before starting hardware mode")
             self.sim_plc=RealPLC(approved.load())
         else:self.sim_plc=SimPLC(self.mapping_file.load() if self.mapping_file.path.exists() else demo_map(self.profile))
@@ -80,16 +86,16 @@ class Runtime:
             self.sim_plc.wire=self.transport.client
             self.sim_plc.wire_failure=self.invalidate_read
             self.profile={**self.profile,"poll_ms":connection["poll_ms"]}
-        self.io_diagnostics=IODiagnostics(data/"io-diagnostics.json",self.sim_plc,self.profile)
+        self.io_diagnostics=IODiagnostics(folder("plc")/"io-diagnostics.json",self.sim_plc,self.profile)
         self.transfer_receipts=[];self.pending_ack=None
         self.auto_commands=os.getenv("DASHBOARD_AUTO_COMMANDS","1")!="0"
         self.sequence_actor=None;self.command_error=None;self.command_retries=0
         self.ack_retries=0;self.restarts=0
-        self.store=await self.db(open_storage,data/"sim.sqlite",self.backend)
+        self.store=await self.db(open_storage,folder("database")/"sim.sqlite",self.backend)
         if self.backend=="sqlite":
             interrupted=await self.db(self.store.interrupt_open)
             if interrupted:self.audit.add("system","abandoned simulator tests closed",{"count":interrupted,"reason":"startup recovery; no PLC replay"})
-        self.logger=await asyncio.to_thread(LoggingEngine,data,self.settings)
+        self.logger=await asyncio.to_thread(LoggingEngine,folder("logs"),self.settings)
         binary="dashboard-core.exe" if os.name=="nt" else "dashboard-core"
         default=ROOT/("bin" if getattr(sys,"frozen",False) else "core/target/release")/binary
         self.binary=os.getenv("DASHBOARD_CORE",str(default))
@@ -117,7 +123,7 @@ class Runtime:
     async def selected_recipe(self,name,groups):
         recipe=self.settings.value["recipes"].get(name)
         if recipe is None:raise ValueError("Unknown profile")
-        paths=load_sources(self.data/"download-sources.json",self.settings.value["recipes"]).get(name,{})
+        paths=load_sources(self.layout.folder("downloads")/"download-sources.json",self.settings.value["recipes"]).get(name,{})
         resolved=await asyncio.to_thread(retrieve,recipe,paths,groups)
         if "profile" in groups and isinstance(resolved["profile"],dict):
             expected=set(recipe_profiles.fields(self.sim_plc.mapping))
@@ -449,7 +455,9 @@ async def secure_headers(request,call_next):
     return response
 app.mount("/assets",StaticFiles(directory=ROOT/"frontend"),name="assets")
 @app.get("/api/profile")
-async def profile():return app.state.runtime.profile
+async def profile():
+    r=app.state.runtime
+    return {**r.profile,"bootstrap_password_location":str(r.layout.password_file)}
 @app.get("/desktop/exit")
 def browser_exit():
     return RedirectResponse("/",status_code=303)
@@ -739,7 +747,7 @@ async def save_profile_catalog(a:dict,user=Depends(require_profile_editor)):
         current=r.settings.value;recipes=current["recipes"]
         if a.get("revision")!=recipe_profiles.revision(recipes):raise HTTPException(409,"Profiles changed in another window. Reload before saving.")
         try:
-            external=load_sources(r.data/"download-sources.json",recipes)
+            external=load_sources(r.layout.folder("downloads")/"download-sources.json",recipes)
             bindings=recipe_profiles.fields(r.sim_plc.mapping)
             updated=recipe_profiles.merge(recipes,a.get("profiles"),bindings,current["barcode"]["mapping"],external)
             r.settings.save({**current,"recipes":updated})
@@ -779,14 +787,14 @@ async def export_profile_catalog(kind:str,user=Depends(require_profile_editor)):
 @app.get("/api/download-sources")
 async def get_download_sources(user=Depends(require("configure"))):
     r=app.state.runtime
-    return load_sources(r.data/"download-sources.json",r.settings.value["recipes"])
+    return load_sources(r.layout.folder("downloads")/"download-sources.json",r.settings.value["recipes"])
 
 @app.put("/api/download-sources")
 async def put_download_sources(a:dict,user=Depends(require("configure"))):
     r=app.state.runtime
     async with r.lock:
         if r.telegram.get("sequence_on"):raise HTTPException(409,"Stop the sequence first")
-        try:value=save_sources(r.data/"download-sources.json",a,r.settings.value["recipes"])
+        try:value=save_sources(r.layout.folder("downloads")/"download-sources.json",a,r.settings.value["recipes"])
         except (ValueError,TypeError,KeyError) as exc:raise HTTPException(400,str(exc))
         r.audit.add(user["name"],"Download source paths saved",list(value))
         return value
@@ -794,7 +802,7 @@ async def put_download_sources(a:dict,user=Depends(require("configure"))):
 @app.get("/api/plc/connection")
 async def plc_connection(user=Depends(require("configure"))):
     r=app.state.runtime
-    return {"configuration":load_connection(r.data/"plc-connection.json"),"active_mode":"real_slmp" if r.real else "virtual_slmp" if r.virtual else "simulator","hardware_enabled":r.real,"writes_enabled":r.writes_enabled(),"commissioning_errors":r.sim_plc.commissioning_errors() if r.real else []}
+    return {"configuration":load_connection(r.layout.folder("plc")/"plc-connection.json"),"active_mode":"real_slmp" if r.real else "virtual_slmp" if r.virtual else "simulator","hardware_enabled":r.real,"writes_enabled":r.writes_enabled(),"commissioning_errors":r.sim_plc.commissioning_errors() if r.real else []}
 
 @app.put("/api/plc/connection")
 async def update_plc_connection(a:dict,user=Depends(require("configure"))):
@@ -806,12 +814,12 @@ async def update_plc_connection(a:dict,user=Depends(require("configure"))):
             checked=validate_connection(a)
             if checked["engine"]=="real_slmp":
                 if user["role"]!="Admin":raise HTTPException(403,"Administrator approval required for real PLC mode")
-                draft=MappingDraft(r.data/"slmp-map-draft.json",r.profile)
+                draft=MappingDraft(r.layout.folder("plc")/"slmp-map-draft.json",r.profile)
                 if confirmed is not True or not draft.path.exists():raise ValueError("Save your actual PLC tag map and confirm addresses before selecting Real PLC")
                 candidate=RealPLC(draft.load())
-                MappingDraft(r.data/"real-active-map.json",r.profile).save(candidate.mapping)
+                MappingDraft(r.layout.folder("plc")/"real-active-map.json",r.profile).save(candidate.mapping)
             if r.real:r.invalidate_read()
-            result=save_connection(r.data/"plc-connection.json",checked)
+            result=save_connection(r.layout.folder("plc")/"plc-connection.json",checked)
         except (ValueError,TypeError,KeyError) as e:raise HTTPException(400,str(e))
         r.audit.add(user["name"],"PLC communication draft saved",result["protocol"])
         return {"configuration":result,"active_mode":"real_slmp" if r.real else "virtual_slmp" if r.virtual else "simulator","hardware_enabled":r.real,"writes_enabled":r.writes_enabled()}
@@ -860,7 +868,7 @@ async def demo_io_map(user=Depends(require("configure"))):
 @app.get("/api/tags/editor")
 async def tag_editor(user=Depends(require("configure"))):
     r=app.state.runtime
-    draft=MappingDraft(r.settings.path.with_name("slmp-map-draft.json"),r.profile)
+    draft=MappingDraft(r.layout.folder("plc")/"slmp-map-draft.json",r.profile)
     return {"simulator":r.settings.value["tags"],"slmp":draft.load() if draft.path.exists() else demo_map(r.profile),"active":r.sim_plc.mapping,"real":r.real}
 
 @app.put("/api/tags/editor")
@@ -874,7 +882,7 @@ async def save_tag_editor(a:dict,user=Depends(require("configure"))):
                 rows=validate_tags(a["value"])
                 r.settings.save({**r.settings.value,"tags":rows})
             elif a["mode"]=="slmp":
-                draft=MappingDraft(r.settings.path.with_name("slmp-map-draft.json"),r.profile)
+                draft=MappingDraft(r.layout.folder("plc")/"slmp-map-draft.json",r.profile)
                 draft.save(a["value"])
             else:raise ValueError("Unknown mapping mode")
         except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
@@ -888,7 +896,7 @@ async def apply_simulator_mapping(user=Depends(require("configure"))):
     async with r.lock:
         if not r.telegram.get("connected") or r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":
             raise HTTPException(409,"Connected idle simulator required")
-        draft=MappingDraft(r.settings.path.with_name("slmp-map-draft.json"),r.profile)
+        draft=MappingDraft(r.layout.folder("plc")/"slmp-map-draft.json",r.profile)
         try:
             candidate=SimPLC(draft.load() if draft.path.exists() else demo_map(r.profile))
             snapshot=candidate.decode(r.telegram)
@@ -907,7 +915,7 @@ async def apply_simulator_mapping(user=Depends(require("configure"))):
 async def tags_export(mode:str="simulator",user=Depends(require("configure"))):
     r=app.state.runtime
     if mode=="slmp":
-        draft=MappingDraft(r.data/"slmp-map-draft.json",r.profile)
+        draft=MappingDraft(r.layout.folder("plc")/"slmp-map-draft.json",r.profile)
         content=await asyncio.to_thread(export_plc_map,draft.load() if draft.path.exists() else demo_map(r.profile))
         name="PLC_SLMP_Tags.xlsx"
     elif mode=="simulator":
@@ -929,7 +937,7 @@ async def tags_import(request:Request,mode:str="simulator",user=Depends(require(
     async with r.lock:
         if r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":raise HTTPException(409,"Finish active logging first")
         if mode=="slmp":
-            MappingDraft(r.data/"slmp-map-draft.json",r.profile).save(rows)
+            MappingDraft(r.layout.folder("plc")/"slmp-map-draft.json",r.profile).save(rows)
             count=len(rows["rows"])
         else:
             r.settings.save({**r.settings.value,"tags":rows});count=len(rows)
@@ -983,11 +991,11 @@ async def report_export(uid:str,fmt:str,user=Depends(require("reports"))):
 
 @app.get("/api/logs")
 async def logs(user=Depends(require("logs"))):
-    return await asyncio.to_thread(viewers.manifests,app.state.runtime.data)
+    return await asyncio.to_thread(viewers.manifests,app.state.runtime.layout.folder("logs"))
 
 @app.get("/api/logs/{ident}")
 async def log_data(ident:str,channels:str="",start:int=0,count:int=1000,user=Depends(require("logs"))):
-    try:return await asyncio.to_thread(viewers.tdms_view,app.state.runtime.data,ident,channels.split(",") if channels else [],start,count)
+    try:return await asyncio.to_thread(viewers.tdms_view,app.state.runtime.layout.folder("logs"),ident,channels.split(",") if channels else [],start,count)
     except ValueError as e:raise HTTPException(400,str(e))
 
 @app.get("/api/logs/{ident}/export/{fmt}")
@@ -1012,16 +1020,16 @@ async def backup(user=Depends(require("backup"))):
             if r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":
                 raise HTTPException(409,"Finish active logging before server backup")
             try:
-                ident=await r.db(backup_relational,r.store,r.data/"backups")
+                ident=await r.db(backup_relational,r.store,r.layout.folder("backups"))
             except Exception:raise HTTPException(503,"Server backup failed; archive not published")
             r.audit.add(user["name"],"server database backup",ident)
             return {"file":ident,"verified":True}
     def copy_db():
-        target=r.data/"backups";target.mkdir(exist_ok=True)
+        target=r.layout.folder("backups");target.mkdir(exist_ok=True)
         folder=target/uuid.uuid4().hex;folder.mkdir()
         dst=folder/"sim.sqlite"
         with closing(sqlite3.connect(dst)) as out:r.store.db.backup(out)
-        for source in r.data.glob("general_performance_*.sqlite"):
+        for source in r.layout.folder("database").glob("general_performance_*.sqlite"):
             with closing(sqlite3.connect(source.resolve().as_uri()+"?mode=ro",uri=True)) as src, closing(sqlite3.connect(folder/source.name)) as out:src.backup(out)
         for path in folder.glob("*.sqlite"):
             with closing(sqlite3.connect(path)) as check:

@@ -15,3 +15,10 @@ Configuration-driven industrial PLC supervisory desktop dashboard. Python/web UI
 - [Development and verification plan](docs/DEVELOPMENT_TEST_PLAN.md)
 
 Simulator prototype source is committed; production qualification has not started. Site-specific addresses, credentials, customer assets and production data must not be committed. Engineering defaults are design proposals, not verified hardware settings.
+
+## Development folder structure
+
+- [Source packages and responsibilities](docs/SOURCE_LAYOUT.md)
+- [Operational project data layout](docs/DATA_FOLDER_STRUCTURE.md)
+
+Existing installations keep their current data layout. New organized roots can be selected explicitly with `DASHBOARD_DATA_LAYOUT=auto`. Packaging, installation changes and OTA are deferred.
