@@ -26,6 +26,8 @@ function renderBlock(block, popup, releaseMedia, preview = false) {
     if (block.type === 'text') {
         const paragraph = node('p');
         paragraph.className = 'instruction-text';
+        paragraph.dataset.textAlign = ['left', 'center', 'right'].includes(block.text_align) ? block.text_align : 'left';
+        paragraph.dataset.verticalAlign = ['top', 'center', 'bottom'].includes(block.vertical_align) ? block.vertical_align : 'top';
         paragraph.append(node('span', block.text));
         if (block.color) paragraph.style.color = block.color;
         if (block.background) paragraph.style.setProperty('--blink-normal', block.background);
@@ -109,7 +111,7 @@ export function createInstructionPopup(tags, canRespond, {preview = false} = {})
         dialog.style.removeProperty('--popup-width');
         dialog.style.removeProperty('--popup-height');
         content.replaceChildren();
-        body.classList.remove('attention');
+        body.classList.remove('attention', 'positioned-text');
         for (const key of ['--blink-period', '--blink-normal', '--blink-highlight']) body.style.removeProperty(key);
         current = undefined;
     }
@@ -164,6 +166,7 @@ export function createInstructionPopup(tags, canRespond, {preview = false} = {})
         title.textContent = popup.title || 'Untitled popup';
         $('popupIdentifier').textContent = 'Popup ID ' + popup.id + (popup.trigger === 'step' ? '   ·   Step ' + popup.value : '');
         const blocks = configuredContent(popup);
+        body.classList.toggle('positioned-text', blocks.some(block => block.type === 'text' && ['center','bottom'].includes(block.vertical_align)));
         content.replaceChildren(...blocks.map(block => renderBlock(block, popup, current.releaseMedia, preview)));
         // The first enabled text block also controls the popup body background.
         // Header, readings, response buttons and media retain their normal styling.

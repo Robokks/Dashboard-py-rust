@@ -1,5 +1,5 @@
 import {$, api, applyTheme, node} from '../common.js';
-import {createInstructionPopup} from '../instruction-popup.js?v=11';
+import {createInstructionPopup} from '../instruction-popup.js?v=12';
 
 applyTheme();
 window.addEventListener('storage', applyTheme);
@@ -74,6 +74,7 @@ function contentRows(popup) {
         if (item.type === 'text') {
             if (item.blink) properties.push(item.blink_ms ? `Background blink every ${item.blink_ms} ms` : 'Background blink');
             if (item.font_size) properties.push(`${item.font_size} px`);
+            properties.push((item.vertical_align || 'top') + ' / ' + (item.text_align || 'left'));
             if (item.color) properties.push('Text ' + item.color);
             if (item.background) properties.push('Background ' + item.background);
             if (item.blink && item.blink_background) properties.push('Blink background ' + item.blink_background);
@@ -296,7 +297,7 @@ function openItem(group,index){
     const p=current();if(!p)return;
     const edit=index>=0;
     if(group==='content'){
-        const item=edit?p.content[index]:{type:'text',text:'',path:'',blink:false,blink_ms:500,font_size:18,color:'',background:'',blink_background:'',autoplay:false,loop:false,audio:false};
+        const item=edit?p.content[index]:{type:'text',text:'',path:'',blink:false,blink_ms:500,font_size:18,text_align:'left',vertical_align:'top',color:'',background:'',blink_background:'',autoplay:false,loop:false,audio:false};
         openEditor(edit?'Edit instruction content':'Add instruction content',()=>{
             const kind=field('type','Content type',item.type,{choices:optionList(['text','image','video'])});
             field('text','Instruction text',item.text,{multiline:true,wide:true});
@@ -324,11 +325,13 @@ function openItem(group,index){
             field('blink','Blink background',item.blink,{type:'checkbox'});
             field('blink_ms','Blink ON / OFF interval (ms, minimum 500)',Math.max(500,Number(item.blink_ms)||500),{type:'number',min:500,max:60000});
             field('font_size','Font size (px)',item.font_size,{type:'number',min:8,max:192});
+            field('text_align','Horizontal alignment',item.text_align||'left',{choices:[['left','Left'],['center','Centre'],['right','Right']]});
+            field('vertical_align','Vertical alignment',item.vertical_align||'top',{choices:[['top','Top'],['center','Middle'],['bottom','Bottom']]});
             field('color','Text colour (name or hex)',item.color);
             field('background','Normal background colour (name or hex)',item.background);
             field('blink_background','Blink background colour (blank = automatic)',item.blink_background);
             for(const [key,label] of [['autoplay','Autoplay video'],['loop','Loop video'],['audio','Enable audio']])field(key,label,item[key],{type:'checkbox'});
-            function change(){for(const k of ['text','path','blink','blink_ms','font_size','color','background','blink_background','autoplay','loop','audio']){
+            function change(){for(const k of ['text','path','blink','blink_ms','font_size','text_align','vertical_align','color','background','blink_background','autoplay','loop','audio']){
                 const e=$('edit-'+k),visible=k==='path'?kind.value!=='text':['autoplay','loop','audio'].includes(k)?kind.value==='video':kind.value==='text';
                 e.closest('label').hidden=!visible;e.disabled=!visible;
             }}

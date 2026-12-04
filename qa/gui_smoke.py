@@ -245,6 +245,8 @@ def main():
                         # Persist a new popup with a modified instruction, not only an existing title.
                         child.locator('[data-group="content"]').get_by_role("button",name="Edit",exact=True).first.click()
                         child.locator("#edit-text").fill("QA saved blinking instruction")
+                        child.locator("#edit-text_align").select_option("center")
+                        child.locator("#edit-vertical_align").select_option("bottom")
                         child.locator("#edit-blink").check()
                         child.locator("#edit-blink_ms").fill("750")
                         child.locator("#edit-background").fill("#ffffff")
@@ -258,6 +260,15 @@ def main():
                         child.locator("#previewPopup").click()
                         child.locator("#instruction").wait_for(state="visible")
                         assert "QA saved blinking instruction" in child.locator("#popupMessage").inner_text()
+                        alignment = child.locator("#popupMessage .instruction-text").first.evaluate("""el => {
+                            const style = getComputedStyle(el), box = el.getBoundingClientRect(),
+                                  text = el.querySelector('span').getBoundingClientRect();
+                            return {horizontal:style.textAlign, vertical:style.justifyContent,
+                                    spare:box.height-text.height,
+                                    bottomGap:box.bottom-text.bottom};
+                        }""")
+                        assert alignment["horizontal"] == "center" and alignment["vertical"] == "flex-end", alignment
+                        assert alignment["spare"] > 0 and alignment["bottomGap"] <= 20, alignment
                         assert_popup_size(child, 720, 480)
                         assert child.locator("#popupMessage .attention").first.evaluate("el => el.style.getPropertyValue('--blink-highlight')") == "#ffe3a3"
                         assert_background_blink(child)

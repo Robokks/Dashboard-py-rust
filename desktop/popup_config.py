@@ -101,6 +101,13 @@ def _color(value):
     return value
 
 
+def _alignment(value, field, allowed, default):
+    result = str(value or default).strip().lower()
+    if result not in allowed:
+        raise ValueError(f"{field} must be one of {', '.join(allowed)}")
+    return result
+
+
 def _content(item, popup_id, index):
     kind = plain_text(item.get("type"), "Content type").lower()
     if kind not in ("text", *MEDIA_TYPES):
@@ -112,6 +119,8 @@ def _content(item, popup_id, index):
         "font_size": integer(item.get("font_size", 18), "Font size", 8, 192),
         "color": _color(item.get("color")), "background": _color(item.get("background")),
         "blink_background": _color(item.get("blink_background")),
+        "text_align": _alignment(item.get("text_align"), "Text alignment", ("left", "center", "right"), "left"),
+        "vertical_align": _alignment(item.get("vertical_align"), "Vertical alignment", ("top", "center", "bottom"), "top"),
         "autoplay": flag(item.get("autoplay"), "Video autoplay"),
         "loop": flag(item.get("loop"), "Video loop"),
         "audio": flag(item.get("audio"), "Audio enable"),

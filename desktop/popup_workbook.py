@@ -38,6 +38,8 @@ COLUMNS = {
     "blink": ("Blink", "Blink enable", "Blink enabled"),
     "blink_ms": ("Blink interval", "Blink interval ms", "Blink ms", "Interval", "Interval ms"),
     "font_size": ("Font size", "Font size px", "Font"),
+    "text_align": ("Text alignment", "Horizontal alignment", "Text align"),
+    "vertical_align": ("Vertical alignment", "Vertical align"),
     "color": ("Text colour", "Text color", "Colour", "Color"),
     "background": ("Background colour", "Background color", "Background"),
     "blink_background": ("Blink background colour", "Blink background color", "Blink background"),
@@ -219,7 +221,7 @@ def _definition(ident, row):
 
 
 def _styles(row):
-    return {key: row[key] for key in ("blink", "blink_ms", "font_size", "color", "background", "blink_background",
+    return {key: row[key] for key in ("blink", "blink_ms", "font_size", "text_align", "vertical_align", "color", "background", "blink_background",
                                        "autoplay", "loop", "audio") if key in row}
 
 
@@ -315,7 +317,7 @@ def import_popups(data, filename):
 
 def template_csv():
     columns = ["record", "id", "order", "trigger", "value", "title", "enabled", "popup_type", "width_px", "height_px",
-               "content_type", "payload", "blink", "blink_ms", "font_size", "color", "background", "blink_background",
+               "content_type", "payload", "blink", "blink_ms", "font_size", "text_align", "vertical_align", "color", "background", "blink_background",
                "autoplay", "loop", "audio", "tag", "alias", "unit", "precision", "min", "max",
                "label", "write", "address", "data_type", "write_value"]
     rows = [
@@ -336,7 +338,7 @@ def template_csv():
 def export_popups(popups):
     """Export the saved master with stable order and all editable fields."""
     columns=["record","id","order","trigger","value","title","enabled","popup_type","width_px","height_px",
-             "content_type","payload","blink","blink_ms","font_size","color","background","blink_background",
+             "content_type","payload","blink","blink_ms","font_size","text_align","vertical_align","color","background","blink_background",
              "autoplay","loop","audio","tag","alias","unit","precision","min","max",
              "label","display_label","write","address","destination_tag","data_type","write_value"]
     rows=[]
@@ -347,7 +349,7 @@ def export_popups(popups):
         for j,c in enumerate(p["content"]):
             rows.append(dict(record="Content",id=p["id"],order=j,content_type=c["type"],
                              payload=c["text"] if c["type"]=="text" else c["path"],
-                             **{k:c.get(k, "") if k == "blink_background" else c[k] for k in ("blink","blink_ms","font_size","color","background","blink_background","autoplay","loop","audio")}))
+                             **{k:c.get(k, "") if k in ("blink_background", "text_align", "vertical_align") else c[k] for k in ("blink","blink_ms","font_size","text_align","vertical_align","color","background","blink_background","autoplay","loop","audio")}))
         for j,t in enumerate(p["parameters"]):
             rows.append(dict(record="Parameter",id=p["id"],order=j,tag=t,**p["parameter_options"].get(t,{})))
         for j,b in enumerate(p["buttons"]):

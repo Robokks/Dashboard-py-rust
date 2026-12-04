@@ -218,6 +218,7 @@ def test_popup_master_api(tmp_path, monkeypatch):
         new_popup={"id":900,"trigger":"popup_id","value":900,"title":"New instruction",
                    "enabled":True,"popup_type":"information","width_px":720,"height_px":480,"content":[{"type":"text",
                    "text":"Verify mounting","blink":True,"blink_ms":750,"font_size":32,
+                    "text_align":"center","vertical_align":"bottom",
                    "color":"red","background":"#ffffff","blink_background":"#ffe3a3"}],"parameters":[],"parameter_options":{},"buttons":[]}
         created=client.post("/api/popup-config/save",json={"popups":imported["popups"]+[new_popup],"previous":imported["popups"]})
         assert created.status_code==200,created.text
@@ -225,6 +226,8 @@ def test_popup_master_api(tmp_path, monkeypatch):
         assert persisted["popups"]==created.json()["popups"]
         assert (persisted["popups"][-1]["width_px"], persisted["popups"][-1]["height_px"]) == (720, 480)
         assert persisted["popups"][-1]["content"][0]["blink"] is True
+        assert persisted["popups"][-1]["content"][0]["text_align"] == "center"
+        assert persisted["popups"][-1]["content"][0]["vertical_align"] == "bottom"
         assert persisted["popups"][-1]["content"][0]["blink_ms"]==750
         assert persisted["popups"][-1]["content"][0]["blink_background"]=="#ffe3a3"
         from desktop.popup_workbook import export_popups
@@ -303,3 +306,20 @@ def test_popup_dimensions_are_optional_validated_and_round_trip():
                        ("height_px", 2161), ("width_px", 640.5), ("height_px", "bad")):
         with pytest.raises(ValueError, match="Popup (width|height)"):
             normalize_popups([{**original, key: value}])
+
+
+def test_popup_text_alignment_defaults_validation_and_csv_round_trip():
+    from desktop.popup_config import normalize_popups, operator_popup
+    from desktop.popup_workbook import export_popups
+    popup = import_popups(template_csv(), "master.csv")[0]
+    block = popup["content"][0]
+    assert (block["text_align"], block["vertical_align"]) == ("left", "top")
+    for horizontal in ("left", "center", "right"):
+        for vertical in ("top", "center", "bottom"):
+            sized = normalize_popups([{**popup, "content": [{**block, "text_align": horizontal, "vertical_align": vertical}]}])
+            assert import_popups(export_popups(sized), "master.csv") == sized
+            rendered = operator_popup(sized[0])["content"][0]
+            assert (rendered["text_align"], rendered["vertical_align"]) == (horizontal, vertical)
+    for key, value in (("text_align", "invalid"), ("vertical_align", "invalid")):
+        with pytest.raises(ValueError, match="[Aa]lignment"):
+            normalize_popups([{**popup, "content": [{**block, key: value}]}])

@@ -46,8 +46,22 @@
   font-weight: 600;
   line-height: 1.4;
   overflow-wrap: anywhere;
-  white-space: pre-wrap;
+  white-space: pre-line;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  text-align: left;
 }
+.instruction-text[data-text-align="center"] { text-align: center; }
+.instruction-text[data-text-align="right"] { text-align: right; }
+.instruction-text[data-vertical-align="center"] { justify-content: center; }
+.instruction-text[data-vertical-align="bottom"] { justify-content: flex-end; }
+/* Allocate spare body height only to explicitly positioned text, leaving media
+   and live readings at their natural size. Overflow remains scrollable. */
+.instruction-body.positioned-text { display: flex; flex-direction: column; }
+.positioned-text .instruction-content { flex: 1 0 auto; display: flex; flex-direction: column; }
+.positioned-text .instruction-text:is([data-vertical-align="center"], [data-vertical-align="bottom"]) { flex: 1 0 auto; }
+.positioned-text .instruction-readings { flex: none; }
 .instruction-text.attention { border-color: #c18410; }
 .instruction-dialog { --attention-bg: #58431d; }
 .light .instruction-dialog { --attention-bg: #ffe3a3; }
