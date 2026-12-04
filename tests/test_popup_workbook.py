@@ -218,13 +218,16 @@ def test_popup_master_api(tmp_path, monkeypatch):
         new_popup={"id":900,"trigger":"popup_id","value":900,"title":"New instruction",
                    "enabled":True,"popup_type":"information","content":[{"type":"text",
                    "text":"Verify mounting","blink":True,"blink_ms":750,"font_size":32,
-                   "color":"red","background":"#ffffff"}],"parameters":[],"parameter_options":{},"buttons":[]}
+                   "color":"red","background":"#ffffff","blink_background":"#ffe3a3"}],"parameters":[],"parameter_options":{},"buttons":[]}
         created=client.post("/api/popup-config/save",json={"popups":imported["popups"]+[new_popup],"previous":imported["popups"]})
         assert created.status_code==200,created.text
         persisted=json.loads(app.state.runtime.settings.path.read_text(encoding="utf8"))
         assert persisted["popups"]==created.json()["popups"]
         assert persisted["popups"][-1]["content"][0]["blink"] is True
         assert persisted["popups"][-1]["content"][0]["blink_ms"]==750
+        assert persisted["popups"][-1]["content"][0]["blink_background"]=="#ffe3a3"
+        from desktop.popup_workbook import export_popups
+        assert import_popups(export_popups(created.json()["popups"]), "master.csv")[-1]["content"][0]["blink_background"]=="#ffe3a3"
         invalid={**new_popup,"parameters":["not_a_mapped_tag"]}
         rejected=client.post("/api/popup-config/save",json={"popups":imported["popups"]+[invalid],"previous":created.json()["popups"]})
         assert rejected.status_code==400 and "not_a_mapped_tag" in rejected.text

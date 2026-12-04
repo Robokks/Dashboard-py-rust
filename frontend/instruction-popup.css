@@ -35,7 +35,7 @@
 .instruction-text {
   margin: 0;
   padding: 15px 18px;
-  background: var(--raised);
+  background-color: var(--blink-normal, var(--raised));
   color: var(--fg);
   border-inline-start: 4px solid var(--accent);
   font-size: 21px;
@@ -45,9 +45,22 @@
   white-space: pre-wrap;
 }
 .instruction-text.attention { border-color: #c18410; }
-.instruction-text.attention > span { animation: instruction-blink var(--blink-period, 1.5s) steps(1, end) infinite; }
-@keyframes instruction-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .instruction-text.attention > span { animation: none; } }
+.instruction-dialog { --attention-bg: #58431d; }
+.light .instruction-dialog { --attention-bg: #ffe3a3; }
+.instruction-body { background-color: var(--blink-normal, var(--panel)); }
+.instruction-dialog[open] .instruction-text.attention,
+.instruction-dialog[open] .instruction-body.attention {
+  animation: instruction-background-blink var(--blink-period, 1s) steps(1, end) infinite;
+}
+@keyframes instruction-background-blink {
+  0%, 100% { background-color: var(--blink-normal, var(--raised)); }
+  50% { background-color: var(--blink-highlight, var(--attention-bg)); }
+}
+.instruction-body.attention { --blink-normal: var(--panel); }
+@media (prefers-reduced-motion: reduce) {
+  .instruction-dialog[open] .instruction-text.attention,
+  .instruction-dialog[open] .instruction-body.attention { animation: none; }
+}
 .instruction-media { margin: 0; }
 .instruction-media img, .instruction-media video {
   display: block;

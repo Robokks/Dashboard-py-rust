@@ -108,9 +108,10 @@ def _content(item, popup_id, index):
     result = {
         "type": kind, "text": "", "path": "",
         "blink": flag(item.get("blink"), "Blink"),
-        "blink_ms": integer(item.get("blink_ms", 750), "Blink interval", 100, 60000),
+        "blink_ms": integer(item.get("blink_ms", 500), "Blink interval", 100, 60000),
         "font_size": integer(item.get("font_size", 18), "Font size", 8, 192),
         "color": _color(item.get("color")), "background": _color(item.get("background")),
+        "blink_background": _color(item.get("blink_background")),
         "autoplay": flag(item.get("autoplay"), "Video autoplay"),
         "loop": flag(item.get("loop"), "Video loop"),
         "audio": flag(item.get("audio"), "Audio enable"),

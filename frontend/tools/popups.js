@@ -1,5 +1,5 @@
 import {$, api, applyTheme, node} from '../common.js';
-import {createInstructionPopup} from '../instruction-popup.js?v=9';
+import {createInstructionPopup} from '../instruction-popup.js?v=10';
 
 applyTheme();
 window.addEventListener('storage', applyTheme);
@@ -72,10 +72,11 @@ function contentRows(popup) {
     const rows = content.map(item => {
         const properties = [];
         if (item.type === 'text') {
-            if (item.blink) properties.push(item.blink_ms ? `Blink every ${item.blink_ms} ms` : 'Blink');
+            if (item.blink) properties.push(item.blink_ms ? `Background blink every ${item.blink_ms} ms` : 'Background blink');
             if (item.font_size) properties.push(`${item.font_size} px`);
             if (item.color) properties.push('Text ' + item.color);
             if (item.background) properties.push('Background ' + item.background);
+            if (item.blink && item.blink_background) properties.push('Blink background ' + item.blink_background);
         } else if (item.type === 'video') {
             properties.push(item.autoplay ? 'Autoplay' : 'Play manually');
             if (item.loop) properties.push('Loop');
@@ -292,7 +293,7 @@ function openItem(group,index){
     const p=current();if(!p)return;
     const edit=index>=0;
     if(group==='content'){
-        const item=edit?p.content[index]:{type:'text',text:'',path:'',blink:false,blink_ms:750,font_size:18,color:'',background:'',autoplay:false,loop:false,audio:false};
+        const item=edit?p.content[index]:{type:'text',text:'',path:'',blink:false,blink_ms:500,font_size:18,color:'',background:'',blink_background:'',autoplay:false,loop:false,audio:false};
         openEditor(edit?'Edit instruction content':'Add instruction content',()=>{
             const kind=field('type','Content type',item.type,{choices:optionList(['text','image','video'])});
             field('text','Instruction text',item.text,{multiline:true,wide:true});
@@ -317,20 +318,21 @@ function openItem(group,index){
                 // Qt intercepts this local navigation before any HTTP request or page change.
                 window.location.assign('/desktop/popup-browse?'+new URLSearchParams({kind:kind.value,path:path.value}));
             };
-            field('blink','Blink text',item.blink,{type:'checkbox'});
-            field('blink_ms','Blink ON / OFF interval (ms, minimum 500)',Math.max(500,Number(item.blink_ms)||750),{type:'number',min:500,max:60000});
+            field('blink','Blink background',item.blink,{type:'checkbox'});
+            field('blink_ms','Blink ON / OFF interval (ms, minimum 500)',Math.max(500,Number(item.blink_ms)||500),{type:'number',min:500,max:60000});
             field('font_size','Font size (px)',item.font_size,{type:'number',min:8,max:192});
             field('color','Text colour (name or hex)',item.color);
-            field('background','Background colour (name or hex)',item.background);
+            field('background','Normal background colour (name or hex)',item.background);
+            field('blink_background','Blink background colour (blank = automatic)',item.blink_background);
             for(const [key,label] of [['autoplay','Autoplay video'],['loop','Loop video'],['audio','Enable audio']])field(key,label,item[key],{type:'checkbox'});
-            function change(){for(const k of ['text','path','blink','blink_ms','font_size','color','background','autoplay','loop','audio']){
+            function change(){for(const k of ['text','path','blink','blink_ms','font_size','color','background','blink_background','autoplay','loop','audio']){
                 const e=$('edit-'+k),visible=k==='path'?kind.value!=='text':['autoplay','loop','audio'].includes(k)?kind.value==='video':kind.value==='text';
                 e.closest('label').hidden=!visible;e.disabled=!visible;
             }}
             kind.onchange=change;change();
         },v=>{
             if(!(v.type==='text'?v.text:v.path)?.trim())throw Error('Enter instruction text or a media file path.');
-            const next={...item,...v,blink_ms:Number(v.blink_ms||item.blink_ms||750),font_size:Number(v.font_size||item.font_size||18)};
+            const next={...item,...v,blink_ms:Number(v.blink_ms||item.blink_ms||500),font_size:Number(v.font_size||item.font_size||18)};
             if(edit)p.content[index]=next;else p.content.push(next);
         });
     }else if(group==='parameters'){

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="popup-root"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Popup configuration | Dashboard</title><link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/tools/popups.css?v=7"><link rel="stylesheet" href="/assets/instruction-popup.css?v=9"></head>
+<html lang="en" class="popup-root"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Popup configuration | Dashboard</title><link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/tools/popups.css?v=7"><link rel="stylesheet" href="/assets/instruction-popup.css?v=10"></head>
 <body class="tool-window popup-config">
 <header class="popup-command-bar"><div class="popup-commands"><button id="savePopups" class="primary" disabled>Save</button><button id="openImport" disabled>Import</button><button id="exportPopups" disabled>Export</button></div><h1>POPUP CONFIGURATION</h1><div class="popup-exit"><button id="closeTool">Exit</button></div></header>
 <main class="popup-workspace">
@@ -12,7 +12,7 @@
         <p>Use the following worksheet names in Excel. In CSV, use the template headers and set <strong>Record type</strong> on each row. Link related rows using the same <strong>Popup ID</strong>.</p>
         <dl class="format-guide">
           <dt>Popup configuration · Popup</dt><dd>Popup ID, trigger type (Popup ID or Step), trigger value and title. Optionally set the popup type and enable flag.</dd>
-          <dt>Text and media configuration · Content</dt><dd>Text, image or video and its text or file location. Text supports blinking, colours and font size. Video supports autoplay, loop and audio.</dd>
+          <dt>Text and media configuration · Content</dt><dd>Text, image or video and its text or file location. Text supports background blinking, normal and blink colours, and font size. Text remains visible. Video supports autoplay, loop and audio.</dd>
           <dt>Live parameter configuration · Parameter</dt><dd>Telegram tag with optional alias, unit, precision and minimum or maximum limits.</dd>
           <dt>Button configuration · Button</dt><dd>Button name and PLC write flag. Each write needs its permitted address, data type and value.</dd>
         </dl>
@@ -39,4 +39,4 @@
   </footer>
 </dialog>
 <dialog id="saveErrorDialog" class="popup-config-dialog" aria-labelledby="saveErrorTitle"><div class="popup-dialog-header"><h2 id="saveErrorTitle">Unable to save popup configuration</h2></div><div class="popup-dialog-content"><p id="saveErrorMessage" role="alert"></p><p>Your unsaved changes are still available. Correct the reported issue, then select Save again.</p></div><div class="popup-dialog-footer"><button id="closeSaveError" class="primary" autofocus>Return to configuration</button></div></dialog>
-<script type="module" src="/assets/tools/popups.js?v=10"></script></body></html>
+<script type="module" src="/assets/tools/popups.js?v=11"></script></body></html>

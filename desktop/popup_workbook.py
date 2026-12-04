@@ -38,6 +38,7 @@ COLUMNS = {
     "font_size": ("Font size", "Font size px", "Font"),
     "color": ("Text colour", "Text color", "Colour", "Color"),
     "background": ("Background colour", "Background color", "Background"),
+    "blink_background": ("Blink background colour", "Blink background color", "Blink background"),
     "autoplay": ("Video autoplay", "Autoplay"),
     "loop": ("Video loop", "Loop"),
     "audio": ("Audio enable", "Audio enabled", "Audio"),
@@ -215,7 +216,7 @@ def _definition(ident, row):
 
 
 def _styles(row):
-    return {key: row[key] for key in ("blink", "blink_ms", "font_size", "color", "background",
+    return {key: row[key] for key in ("blink", "blink_ms", "font_size", "color", "background", "blink_background",
                                        "autoplay", "loop", "audio") if key in row}
 
 
@@ -311,14 +312,14 @@ def import_popups(data, filename):
 
 def template_csv():
     columns = ["record", "id", "order", "trigger", "value", "title", "enabled", "popup_type",
-               "content_type", "payload", "blink", "blink_ms", "font_size", "color", "background",
+               "content_type", "payload", "blink", "blink_ms", "font_size", "color", "background", "blink_background",
                "autoplay", "loop", "audio", "tag", "alias", "unit", "precision", "min", "max",
                "label", "write", "address", "data_type", "write_value"]
     rows = [
         {"record": "Popup", "trigger": "Popup ID", "value": 105, "title": "Component inspection",
          "enabled": "Yes", "popup_type": "Inspection"},
         {"record": "Content", "content_type": "Text", "payload": "Verify the component mounting",
-         "blink": "Yes", "blink_ms": 750, "font_size": 22},
+         "blink": "Yes", "blink_ms": 500, "font_size": 22},
         {"record": "Parameter", "tag": "pressure", "alias": "Pressure", "unit": "bar", "precision": 2},
         {"record": "Button", "label": "OK", "write": "Yes", "address": "SIM.OK", "data_type": "BOOL", "write_value": "True"},
         {"record": "Button", "label": "Reject", "write": "Yes", "address": "SIM.REJECT", "data_type": "BOOL", "write_value": "True"},
@@ -332,7 +333,7 @@ def template_csv():
 def export_popups(popups):
     """Export the saved master with stable order and all editable fields."""
     columns=["record","id","order","trigger","value","title","enabled","popup_type",
-             "content_type","payload","blink","blink_ms","font_size","color","background",
+             "content_type","payload","blink","blink_ms","font_size","color","background","blink_background",
              "autoplay","loop","audio","tag","alias","unit","precision","min","max",
              "label","display_label","write","address","destination_tag","data_type","write_value"]
     rows=[]
@@ -342,7 +343,7 @@ def export_popups(popups):
         for j,c in enumerate(p["content"]):
             rows.append(dict(record="Content",id=p["id"],order=j,content_type=c["type"],
                              payload=c["text"] if c["type"]=="text" else c["path"],
-                             **{k:c[k] for k in ("blink","blink_ms","font_size","color","background","autoplay","loop","audio")}))
+                             **{k:c.get(k, "") if k == "blink_background" else c[k] for k in ("blink","blink_ms","font_size","color","background","blink_background","autoplay","loop","audio")}))
         for j,t in enumerate(p["parameters"]):
             rows.append(dict(record="Parameter",id=p["id"],order=j,tag=t,**p["parameter_options"].get(t,{})))
         for j,b in enumerate(p["buttons"]):

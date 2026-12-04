@@ -9,6 +9,28 @@ import urllib.request
 from playwright.sync_api import sync_playwright
 
 
+def assert_background_blink(page):
+    page.emulate_media(reduced_motion="no-preference")
+    for selector in ("#popupMessage .attention", "#instruction .instruction-body.attention"):
+        states = page.locator(selector).first.evaluate("""element => {
+            const animation = element.getAnimations()[0];
+            if (!animation) throw Error('Missing background animation');
+            const duration = animation.effect.getComputedTiming().duration;
+            animation.pause();
+            const sample = time => {
+                animation.currentTime = time;
+                return {background: getComputedStyle(element).backgroundColor,
+                        opacity: getComputedStyle(element).opacity,
+                        textOpacity: getComputedStyle(element.querySelector('span')).opacity};
+            };
+            const result = [sample(0), sample(duration * .75)];
+            animation.play();
+            return result;
+        }""")
+        assert states[0]["background"] != states[1]["background"], states
+        assert all(s["opacity"] == "1" and s["textOpacity"] == "1" for s in states), states
+
+
 def main():
     output = Path("qa-results")
     output.mkdir(exist_ok=True)
@@ -184,10 +206,8 @@ def main():
                         child.locator("#previewPopup").click()
                         child.locator("#instruction").wait_for(state="visible")
                         assert child.locator("#popupTitle").inner_text() == "QA copy"
-                        # Confirm the configured text actually switches fully off and back on.
-                        child.emulate_media(reduced_motion="no-preference")
-                        child.wait_for_function("getComputedStyle(document.querySelector('#popupMessage .attention > span')).opacity === '0'")
-                        child.wait_for_function("getComputedStyle(document.querySelector('#popupMessage .attention > span')).opacity === '1'")
+                        # Both background phases must differ without hiding text.
+                        assert_background_blink(child)
                         assert child.locator("#popupValues > div").count() == 2
                         child.locator("#popupButtons button").first.click()
                         assert "No PLC write" in child.locator("#popupStatus").inner_text()
@@ -205,6 +225,8 @@ def main():
                         child.locator("#edit-text").fill("QA saved blinking instruction")
                         child.locator("#edit-blink").check()
                         child.locator("#edit-blink_ms").fill("750")
+                        child.locator("#edit-background").fill("#ffffff")
+                        child.locator("#edit-blink_background").fill("#ffe3a3")
                         child.locator("#applyDefinition").click()
                         child.locator("#savePopups").click()
                         child.wait_for_function("document.getElementById('importStatus').dataset.state === 'ok'")
@@ -214,6 +236,8 @@ def main():
                         child.locator("#previewPopup").click()
                         child.locator("#instruction").wait_for(state="visible")
                         assert "QA saved blinking instruction" in child.locator("#popupMessage").inner_text()
+                        assert child.locator("#popupMessage .attention").first.evaluate("el => el.style.getPropertyValue('--blink-highlight')") == "#ffe3a3"
+                        assert_background_blink(child)
                         child.locator("#closePreview").click()
                         child.locator("#deletePopup").click()
                         child.locator("#confirmAction").click()
@@ -416,9 +440,11 @@ def main():
                 page.locator("#operatorScreen").select_option("main")
                 click_action("#popupTest")
                 page.locator("#instruction").wait_for(state="visible")
+                assert_background_blink(page)
                 page.screenshot(path=str(output / "instruction.png"))
                 click_action("#popupClear")
                 page.locator("#instruction").wait_for(state="hidden")
+                assert page.locator("#instruction .instruction-body.attention").count() == 0
                 click_action('[data-act="request"][data-command="6"]')
                 click_action('[data-act="datalog"]')
                 click_action("#inject")

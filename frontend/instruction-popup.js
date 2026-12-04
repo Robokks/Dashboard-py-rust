@@ -13,21 +13,24 @@ function configuredContent(popup) {
     return blocks;
 }
 
+function applyBackgroundBlink(element, block) {
+    element.classList.add('attention');
+    // One interval per background phase; legacy fast settings are bounded.
+    const interval = Math.max(500, Math.min(60000, Number(block.blink_ms) || 500));
+    element.style.setProperty('--blink-period', (2 * interval) + 'ms');
+    if (block.background) element.style.setProperty('--blink-normal', block.background);
+    if (block.blink_background) element.style.setProperty('--blink-highlight', block.blink_background);
+}
+
 function renderBlock(block, popup, releaseMedia, preview = false) {
     if (block.type === 'text') {
         const paragraph = node('p');
         paragraph.className = 'instruction-text';
         paragraph.append(node('span', block.text));
         if (block.color) paragraph.style.color = block.color;
-        if (block.background) paragraph.style.backgroundColor = block.background;
+        if (block.background) paragraph.style.setProperty('--blink-normal', block.background);
         if (block.font_size) paragraph.style.fontSize = block.font_size + 'px';
-        if (block.blink) {
-            paragraph.classList.add('attention');
-            // The configured interval is the duration of each visible/hidden phase.
-            // Bound legacy fast settings to avoid rapid flashing.
-            const interval = Math.max(500, Math.min(60000, Number(block.blink_ms) || 750));
-            paragraph.style.setProperty('--blink-period', (2 * interval) + 'ms');
-        }
+        if (block.blink) applyBackgroundBlink(paragraph, block);
         return paragraph;
     }
     const figure = node('figure');
@@ -86,6 +89,7 @@ export function createInstructionPopup(tags, canRespond, {preview = false} = {})
     const dialog = $('instruction');
     const title = $('popupTitle');
     const content = $('popupMessage');
+    const body = dialog.querySelector('.instruction-body');
     const buttons = $('popupButtons');
     const status = $('popupStatus');
     const tagsById = new Map(tags.map(tag => [tag.id, tag]));
@@ -103,6 +107,8 @@ export function createInstructionPopup(tags, canRespond, {preview = false} = {})
         }
         if (dialog.open) dialog.close();
         content.replaceChildren();
+        body.classList.remove('attention');
+        for (const key of ['--blink-period', '--blink-normal', '--blink-highlight']) body.style.removeProperty(key);
         current = undefined;
     }
 
@@ -148,7 +154,12 @@ export function createInstructionPopup(tags, canRespond, {preview = false} = {})
         current = {popup, triggerLabel, busy: false, response: '', readings: [], releaseMedia: []};
         title.textContent = popup.title || 'Untitled popup';
         $('popupIdentifier').textContent = 'Popup ID ' + popup.id + (popup.trigger === 'step' ? '   ·   Step ' + popup.value : '');
-        content.replaceChildren(...configuredContent(popup).map(block => renderBlock(block, popup, current.releaseMedia, preview)));
+        const blocks = configuredContent(popup);
+        content.replaceChildren(...blocks.map(block => renderBlock(block, popup, current.releaseMedia, preview)));
+        // The first enabled text block also controls the popup body background.
+        // Header, readings, response buttons and media retain their normal styling.
+        const attention = blocks.find(block => block.type === 'text' && block.blink);
+        if (attention) applyBackgroundBlink(body, attention);
         if(preview && !content.childElementCount)content.append(node('p','No instruction content configured. Add text, an image or a video.'));
 
         const values = $('popupValues');
