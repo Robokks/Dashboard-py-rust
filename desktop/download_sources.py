@@ -1,33 +1,63 @@
 """Admin-configured local file sources; parse without executing formulas or macros."""
 import json
+import csv
+from io import StringIO
 from pathlib import Path
 from zipfile import ZipFile
 from io import BytesIO
 from openpyxl import load_workbook
 
 GROUPS=("calibration","setup","profile","trip_limits")
+SOURCE_GROUPS=(*GROUPS,"setup_trip")
 LIMIT=4*1024*1024
 
 def validate_sources(value, recipes):
     if not isinstance(value,dict) or set(value)-set(recipes):
         raise ValueError("Unknown profile in source configuration")
     for name,groups in value.items():
-        if not isinstance(groups,dict) or set(groups)-set(GROUPS):
+        if not isinstance(groups,dict) or set(groups)-set(SOURCE_GROUPS):
             raise ValueError("Unknown source group")
         for path in groups.values():
             if not isinstance(path,str) or len(path)>2048 or "\x00" in path:
                 raise ValueError("Invalid source path")
-            if path and (not Path(path).is_absolute() or Path(path).suffix.lower() not in (".json",".xlsx")):
-                raise ValueError("Use an absolute PC path to a JSON or XLSX file")
+            if path and (not Path(path).is_absolute() or Path(path).suffix.lower() not in (".json",".xlsx",".csv")):
+                raise ValueError("Use an absolute PC path to a CSV, JSON or XLSX file")
+        if groups.get("setup_trip") and (groups.get("setup") or groups.get("trip_limits")):
+            raise ValueError("Use either combined setup/trip source or legacy separate sources")
     return value
 
 def load_sources(path,recipes):
-    return validate_sources(json.loads(path.read_text(encoding="utf8")),recipes) if path.exists() else {}
+    csv_path=path.with_suffix(".csv")
+    if csv_path.exists():
+        value={}
+        with csv_path.open(encoding="utf-8-sig",newline="") as stream:
+            reader=csv.DictReader(stream)
+            if reader.fieldnames!=["profile","group","path"]:raise ValueError("Invalid source configuration CSV")
+            for row in reader:
+                if None in row or any(v is None for v in row.values()):raise ValueError("Invalid source configuration row")
+                name,group,source=(row[k] for k in reader.fieldnames)
+                # Escaped spreadsheet-sensitive profile names are stored reversibly.
+                if name.startswith("'"):name=name[1:]
+                groups=value.setdefault(name,{})
+                if group in groups:raise ValueError("Duplicate source configuration row")
+                groups[group]=source
+    elif path.exists():
+        value=json.loads(path.read_text(encoding="utf8"))
+    else:return {}
+    # Obsolete empty legacy rows carry no source and must not break profile deletion.
+    value={name:groups for name,groups in value.items() if name in recipes or any(groups.values())}
+    return validate_sources(value,recipes)
 
 def save_sources(path,value,recipes):
     validate_sources(value,recipes)
-    temp=path.with_suffix(".tmp")
-    temp.write_text(json.dumps(value,indent=2),encoding="utf8");temp.replace(path)
+    csv_path=path.with_suffix(".csv")
+    temp=csv_path.with_suffix(".tmp")
+    with temp.open("w",encoding="utf-8-sig",newline="") as stream:
+        writer=csv.writer(stream);writer.writerow(["profile","group","path"])
+        for name,groups in value.items():
+            for group,source in groups.items():
+                writer.writerow(["'"+name if name.startswith(("=","+","-","@","'")) else name,group,source])
+    temp.replace(csv_path)
     return value
 
 def read_source(path):
@@ -37,6 +67,22 @@ def read_source(path):
     if len(data)>LIMIT:raise ValueError("Source file exceeds 4 MB")
     if p.suffix.lower()==".json":
         value=json.loads(data.decode("utf-8-sig"))
+    elif p.suffix.lower()==".csv":
+        reader=csv.DictReader(StringIO(data.decode("utf-8-sig"),newline=""))
+        if reader.fieldnames not in (["source","value_json"],["group","source","value_json"]):
+            raise ValueError("Expected source,value_json or group,source,value_json columns")
+        value={}
+        for row in reader:
+            if None in row or any(v is None for v in row.values()):raise ValueError("Invalid source row")
+            key=row["source"]
+            if not key.strip():raise ValueError("Empty source")
+            target=value
+            if "group" in row:
+                group=row["group"]
+                if group not in ("setup","trip_limits"):raise ValueError("Unknown combined source group")
+                target=value.setdefault(group,{})
+            if key in target:raise ValueError("Duplicate source: "+key)
+            target[key]=json.loads(row["value_json"])
     else:
         with ZipFile(BytesIO(data)) as z:
             if len(z.infolist())>100 or sum(i.file_size for i in z.infolist())>32*1024*1024:
@@ -61,8 +107,18 @@ def read_source(path):
 
 def retrieve(recipe,paths,groups):
     result=dict(recipe)
+    combined=None
+    if paths.get("setup_trip") and any(g in ("setup","trip_limits") for g in groups):
+        try:
+            combined=read_source(paths["setup_trip"])
+            if not isinstance(combined,dict) or not {"setup","trip_limits"}<=set(combined):
+                raise ValueError("Combined file requires setup and trip_limits sections")
+        except Exception as exc:raise ValueError(f"Cannot retrieve combined setup/trip file: {exc}") from exc
     for group in groups:
         if group not in GROUPS:raise ValueError("Unknown download group")
+        if combined is not None and group in ("setup","trip_limits"):
+            result[group]=combined[group]
+            continue
         path=paths.get(group)
         if path:
             try:result[group]=read_source(path)

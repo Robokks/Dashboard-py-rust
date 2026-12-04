@@ -1,41 +1,16 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Download window | Dashboard</title>
-  <link rel="stylesheet" href="/assets/style.css">
-</head>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Download window | Dashboard</title><link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/download-window.css"></head>
 <body class="tool-window engineering-window download-window">
-  <header class="tool-header">
-    <h1>Download window</h1>
-    <button type="button" id="configureSources">File path configuration</button><button type="button" id="closeTool">Close window</button>
-  </header>
-  <main>
-    <div class="download-layout">
-      <section class="card" aria-labelledby="downloadGroupsTitle">
-        <h2 id="downloadGroupsTitle">Download selection</h2>
-        <div class="download-groups">
-          <label class="download-group"><input type="checkbox" id="dlCalibration"><strong>Calibration<small id="dlCalibrationPath" style="display:block;overflow-wrap:anywhere;font-weight:400">Internal recipe data</small></strong><span class="diag-status" id="dlCalibrationStatus">Not sent</span></label>
-          <label class="download-group"><input type="checkbox" id="dlSetup"><strong>System setup<small id="dlSetupPath" style="display:block;overflow-wrap:anywhere;font-weight:400">Internal recipe data</small></strong><span class="diag-status" id="dlSetupStatus">Not sent</span></label>
-          <label class="download-group"><input type="checkbox" id="dlProfile" checked><strong>Profile<small id="dlProfilePath" style="display:block;overflow-wrap:anywhere;font-weight:400">Internal recipe data</small></strong><span class="diag-status" id="dlProfileStatus">Not sent</span></label>
-          <label class="download-group" id="tripOption" hidden><input type="checkbox" id="dlTrip"><strong>Trip limits<small id="dlTripPath" style="display:block;overflow-wrap:anywhere;font-weight:400">Internal recipe data</small></strong><span class="diag-status" id="dlTripStatus">Not sent</span></label>
-        </div>
-      </section>
-      <section class="card" aria-labelledby="downloadLogTitle">
-        <label for="recipeName">Profile / recipe</label>
-        <select id="recipeName"></select>
-        <h2 id="downloadLogTitle">Download status</h2>
-        <div id="downloadLog" class="download-log" role="log" aria-live="polite" aria-labelledby="downloadLogTitle" tabindex="0">Select a profile and groups to download.</div>
-      </section>
-    </div>
-    <footer class="engineering-toolbar">
-      <button type="button" id="downloadRecipe" class="primary" disabled>Download selected</button>
-      <span class="muted" id="downloadHealth">Waiting for simulator connection</span>
-    </footer>
-    <p id="error" role="status"></p>
-  </main>
-  <dialog id="sourceDialog" style="width:min(720px,94vw)"><form id="sourceForm"><h2>Download file paths</h2><p>Profile: <strong id="sourceProfile"></strong></p><p>Absolute paths on this PC. JSON values or XLSX Values sheet with source and value_json columns. Blank uses internal recipe data.</p><label>Calibration<input id="source_calibration" placeholder="D:\\PLC\\Calibration.xlsx"></label><label>System setup<input id="source_setup"></label><label>Profile<input id="source_profile"></label><label>Trip limits<input id="source_trip_limits"></label><p id="sourceError" role="status"></p><button type="button" id="cancelSources">Cancel</button><button type="submit" class="primary">Save paths</button></form></dialog>
-  <script type="module" src="/assets/tools/download.js?v=3"></script>
-</body>
-</html>
+<header class="tool-header"><div><h1>Download</h1><small>Transfer selected configuration to PLC</small></div><div class="download-actions"><button id="configureSources">File configuration</button><button id="closeTool">Exit</button></div></header>
+<main><section class="card download-profile-select"><label for="recipeName">Select profile</label><select id="recipeName"></select><span id="downloadHealth" class="diag-status" role="status">Waiting for PLC connection</span></section>
+<div class="download-layout"><section class="card" aria-labelledby="downloadGroupsTitle"><h2 id="downloadGroupsTitle">Download selection</h2><div class="download-groups">
+<label class="download-group"><input type="checkbox" id="dlCalibration"><strong>Calibration<small id="dlCalibrationPath"></small></strong><span class="diag-status" id="dlCalibrationStatus">Not sent</span></label>
+<label class="download-group"><input type="checkbox" id="dlSetup"><strong>System Setup &amp; Trip Limits<small id="dlSetupPath"></small></strong><span class="diag-status" id="dlSetupStatus">Not sent</span></label>
+<label class="download-group"><input type="checkbox" id="dlProfile" checked><strong>Profile<small id="dlProfilePath"></small></strong><span class="diag-status" id="dlProfileStatus">Not sent</span></label>
+</div></section><section class="card" aria-labelledby="downloadLogTitle"><h2 id="downloadLogTitle">Transfer status</h2><div id="downloadLog" class="download-log" role="log" aria-live="polite" tabindex="0">Select a profile and groups to download.</div></section></div>
+<footer class="engineering-toolbar"><p id="error" role="status"></p><button id="downloadRecipe" class="primary" disabled>Download selected</button></footer></main>
+<dialog id="sourceDialog"><form id="sourceForm"><div class="panel-heading"><h2>File configuration</h2><span id="sourceProfile"></span></div><p class="muted">Calibration is separate. System Setup and Trip Limits use one combined file. Profile parameters are managed in the Profile window.</p>
+<label for="source_calibration">Calibration file</label><div class="source-row"><input id="source_calibration" placeholder="Select calibration CSV, JSON or XLSX"><button type="button" data-browse="calibration">Browse…</button></div>
+<label for="source_setup_trip">System Setup &amp; Trip Limits file</label><div class="source-row"><input id="source_setup_trip" placeholder="Select combined file"><button type="button" data-browse="setup_trip">Browse…</button></div>
+<div id="legacySources" hidden><p class="source-warning">Legacy external paths exist. Leave unchanged or explicitly clear them to use the saved Profile values / combined source.</p><label>Legacy setup<input id="source_setup"></label><label>Legacy trip limits<input id="source_trip_limits"></label><label>Legacy external profile<input id="source_profile"></label></div>
+<p class="muted">Paths are saved in download-sources.csv. Combined CSV columns: group, source, value_json. Blank uses existing internal group data, if available.</p><p id="sourceError" role="alert"></p><div class="download-actions"><button type="button" id="cancelSources">Cancel</button><button type="submit" id="saveSources" class="primary">Save configuration</button></div></form></dialog>
+<script type="module" src="/assets/tools/download.js?v=4"></script></body></html>

@@ -26,7 +26,7 @@ def dashboard_icon():
 
 
 TOOL_WINDOW_SIZES = {
-    "/tools/download": (720, 440),
+    "/tools/download": (920, 560),
     "/tools/settings": (960, 480),
     "/tools/barcode": (960, 640),
     "/tools/profiles": (960, 640),
@@ -69,6 +69,13 @@ class LocalPage(QWebEnginePage):
         )
         if local and is_main_frame and url.path() == "/desktop/exit":
             QTimer.singleShot(0, self.owner.close)
+            return False
+        if local and is_main_frame and url.path()=="/desktop/download-source-browse":
+            if self.url().path()=="/tools/download":
+                query=parse_qs(url.query(QUrl.ComponentFormattingOption.FullyEncoded),keep_blank_values=True)
+                kind=query.get("kind",[""])[0]
+                path=query.get("path",[""])[0]
+                QTimer.singleShot(0,lambda:self.owner.browse_download_source(kind,path))
             return False
         if local and is_main_frame and url.path() in ("/desktop/popup-browse", "/desktop/popup-video-preview"):
             # The native command is not an HTTP endpoint and must never navigate the page.
@@ -151,6 +158,18 @@ class DesktopWindow(QWebEngineView):
         self.root.children_windows.append(child)
         request.openIn(child.page())
         child.show()
+
+    def browse_download_source(self,kind,current):
+        if self.url().path()!="/tools/download" or kind not in ("calibration","setup_trip"):return
+        initial=self.last_media_folder
+        try:
+            p=Path(current)
+            if p.is_absolute() and p.parent.is_dir():initial=str(p.parent)
+        except (OSError,ValueError):pass
+        chosen,_=QFileDialog.getOpenFileName(self,"Select configuration file",initial,"Configuration files (*.csv *.json *.xlsx)")
+        if chosen and self.url().path()=="/tools/download":
+            self.last_media_folder=str(Path(chosen).parent)
+            self.page().runJavaScript("window.dispatchEvent(new CustomEvent('dashboard-download-source-selected',{detail:"+json.dumps({"kind":kind,"path":chosen})+"}))")
 
     def browse_popup_media(self, kind, current):
         from desktop.popup_config import MEDIA_TYPES, media_path

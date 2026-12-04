@@ -1,6 +1,6 @@
 import {$,api,node,applyTheme} from '../common.js';
 applyTheme();window.addEventListener('storage',applyTheme);
-let profiles=[],baseline='',revision='',bindings={},active=-1,busy=false,loaded=false,duplicate=false;
+let profiles=[],baseline='[]',revision='',bindings={},active=-1,busy=false,loaded=false,duplicate=false;
 const snapshot=()=>JSON.stringify(profiles);
 const dirty=()=>snapshot()!==baseline;
 const current=()=>profiles[active];
@@ -16,7 +16,7 @@ $('addProfile').onclick=()=>openName(false);$('duplicateProfile').onclick=()=>op
 $('deleteProfile').onclick=()=>{if(current()&&profiles.length>1&&confirm('Delete profile '+current().name+'? Changes take effect after saving.')){profiles.splice(active,1);active=Math.min(active,profiles.length-1);render()}};
 function loadData(data,preferred){profiles=data.profiles;revision=data.revision;bindings=data.bindings;baseline=snapshot();active=Math.max(0,profiles.findIndex(p=>p.name===preferred));$('tagNames').replaceChildren(...Object.keys(bindings).map(k=>new Option(k)));loaded=true;render()}
 async function reload(){busy=true;buttons();try{loadData(await api('/api/profile-catalog'),current()?.name);status('All changes saved.')}catch(e){status(e.message,true)}finally{busy=false;buttons()}}
-$('reloadProfiles').onclick=()=>{if(!dirty()||confirm('Discard unsaved profile changes?'))reload()};$('closeTool').onclick=()=>{if(!dirty()||confirm('Discard unsaved changes and exit?'))window.close()};
+$('reloadProfiles').onclick=()=>{if(!dirty()||confirm('Discard unsaved profile changes?'))reload()};$('closeTool').onclick=()=>{if(!dirty()||confirm('Discard unsaved changes and exit?')){baseline=snapshot();window.close()}};
 window.addEventListener('beforeunload',e=>{if(dirty()&&!busy){e.preventDefault();e.returnValue=''}});
 $('saveProfiles').onclick=async()=>{if(busy||!dirty())return;busy=true;buttons();try{loadData(await api('/api/profile-catalog','PUT',{revision,profiles}),current()?.name);localStorage.setItem('profile-catalog-changed',String(Date.now()));status('Profiles saved. Download and barcode mapping updated.')}catch(e){status(e.message,true)}finally{busy=false;buttons()}};
 async function exportFile(kind){if(dirty()){status('Save changes before exporting.',true);return}try{const response=await fetch('/api/profile-catalog/export?kind='+kind);if(!response.ok)throw Error((await response.json()).detail);const url=URL.createObjectURL(await response.blob());const a=node('a');a.href=url;a.download='Profiles.'+kind;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(e){status(e.message,true)}}
