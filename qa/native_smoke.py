@@ -275,7 +275,8 @@ def check_settings(view, output):
     close_tool(view, child)
     for tool, selector in (("barcode", "#barcodeFields"), ("profiles", "#mappingFields")):
         child = open_tool(view, tool)
-        wait_until(lambda: evaluate(child, "document.getElementById('saveSettings')?.disabled === false"), "Configuration did not initialize")
+        ready_id = "addMapping" if tool == "profiles" else "saveSettings"
+        wait_until(lambda: evaluate(child, f"document.getElementById('{ready_id}')?.disabled === false"), "Configuration did not initialize")
         assert evaluate(child, f"!!document.querySelector('{selector}') && !document.getElementById('configFields')")
         assert evaluate(child, "!!document.getElementById('mappingFields')") == (tool == "profiles")
         assert evaluate(child, "!document.getElementById('settingsJson')")

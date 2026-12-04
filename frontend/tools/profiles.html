@@ -1,16 +1,21 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Profile configuration | Dashboard</title><link rel="stylesheet" href="/assets/style.css"></head>
-<body class="tool-window settings-window" data-settings-section="recipes">
-<header class="tool-header"><div><h1>Profile configuration</h1><p>Changes can be saved when the test and logging are idle.</p></div><button type="button" id="closeTool">Close window</button></header>
-<form id="settings" novalidate><main class="settings-content"><fieldset id="settingsFields" aria-label="Profile configuration" disabled><section id="recipesPanel">
-          <section class="card settings-card mapping-card">
-            <div class="panel-heading">
-              <h2>Barcode-to-profile mapping</h2>
-              <button type="button" id="addMapping">Add mapping</button>
-            </div>
-            <p class="muted">Assign a part number or extracted serial number to a configured profile. Scanner settings are managed separately.</p>
-            <p class="muted" id="emptyMappings">No barcode mappings configured.</p>
-            <div id="mappingFields"></div>
-          </section>
-        </section></fieldset></main>
-<footer class="settings-footer"><p id="error" role="status">Loading configuration…</p><div class="settings-actions"><button type="submit" class="primary" id="saveSettings" disabled>Save configuration</button></div></footer></form><script type="module" src="/assets/tools/settings.js"></script></body></html>
+<body class="tool-window mapping-window">
+<header class="tool-header"><div><h1>Profile configuration</h1><p>Assign a barcode or part number to an existing test profile.</p></div><button id="closeTool" type="button">Close window</button></header>
+<main class="mapping-workspace">
+  <div class="mapping-summary"><div><strong id="mappingTotal">—</strong><span>Mappings</span></div><div><strong id="profileTotal">—</strong><span>Available profiles</span></div><span id="mappingDirty" role="status">Loading…</span></div>
+  <section class="card mapping-card" aria-labelledby="mappingTitle">
+    <div class="panel-heading"><h2 id="mappingTitle">Barcode-to-profile mapping</h2><div class="mapping-actions"><button id="addMapping" class="primary" disabled>＋ Add mapping</button><button id="editMapping" disabled>Edit</button><button id="deleteMapping" class="danger-outline" disabled>Delete</button></div></div>
+    <div class="mapping-filters"><input id="mappingSearch" type="search" placeholder="Search barcode or profile" aria-label="Search mappings" disabled><select id="mappingFilter" aria-label="Filter by profile" disabled><option value="">All profiles</option></select><button id="clearMappingFilters" disabled>Clear</button></div>
+    <div class="mapping-table-wrap"><table class="engineering-table mapping-table"><thead><tr><th scope="col">Select</th><th scope="col">S.No.</th><th scope="col">Barcode / part number</th><th scope="col">Profile</th></tr></thead><tbody id="mappingFields"></tbody></table><p id="emptyMappings" class="muted" hidden></p></div>
+    <div class="mapping-table-footer"><span id="mappingCount">0 mappings</span><span id="mappingSelection">Select a mapping to edit or delete.</span></div>
+  </section>
+</main>
+<footer class="settings-footer"><p id="error" role="status">Loading configuration…</p><div class="settings-actions"><button id="reloadMapping" disabled>Reload</button><button id="saveSettings" class="primary" disabled>Save configuration</button></div></footer>
+<dialog id="mappingEditor" class="mapping-dialog" aria-labelledby="mappingEditorTitle"><form id="mappingForm">
+  <div class="mapping-dialog-head"><h2 id="mappingEditorTitle">Add mapping</h2><button type="button" id="cancelMappingEditor" aria-label="Close editor">×</button></div>
+  <div class="mapping-dialog-body"><label for="mappingMatch">Barcode / part number</label><input id="mappingMatch" required autocomplete="off" placeholder="Enter barcode match"><label for="mappingProfile">Test profile</label><select id="mappingProfile" required></select><p class="muted">Use the exact part number or extracted serial value configured for barcode capture.</p><p id="mappingEditorError" role="alert"></p></div>
+  <div class="mapping-dialog-footer"><button type="button" id="cancelMapping">Cancel</button><button type="submit" id="applyMapping" class="primary">Add mapping</button></div>
+</form></dialog>
+<dialog id="mappingConfirm" class="mapping-dialog" aria-labelledby="mappingConfirmTitle"><div class="mapping-dialog-head"><h2 id="mappingConfirmTitle"></h2></div><div class="mapping-dialog-body"><p id="mappingConfirmText"></p></div><div class="mapping-dialog-footer"><button id="cancelMappingConfirm" autofocus>Cancel</button><button id="confirmMappingAction" class="danger-button">Confirm</button></div></dialog>
+<script type="module" src="/assets/tools/profiles.js"></script></body></html>

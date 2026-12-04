@@ -108,15 +108,40 @@ def main():
                         assert child.locator("#configFields, #settingsJson").count() == 0
                         assert child.locator("#mappingFields").count() == 0
                     if name == "profiles":
-                        child.locator("#addMapping").wait_for()
                         assert child.locator("#configFields, #barcodeFields, #settingsJson, textarea").count() == 0
-                        child.locator("#saveSettings").wait_for()
                         child.locator("#addMapping").click()
-                        child.locator("#mappingFields input").nth(0).fill("QA-MAP")
-                        child.locator("#mappingFields select").first.select_option("DEMO")
+                        child.locator("#mappingMatch").fill("QA-MAP")
+                        child.locator("#mappingProfile").select_option("DEMO")
+                        child.screenshot(path=str(output / "profile-add-mapping.png"))
+                        child.locator("#applyMapping").click()
+                        child.locator("#mappingEditor").wait_for(state="hidden")
+                        child.locator("#addMapping").click()
+                        child.locator("#mappingMatch").fill("QA-MAP")
+                        child.locator("#mappingProfile").select_option("DEMO")
+                        child.locator("#applyMapping").click()
+                        assert "already" in child.locator("#mappingEditorError").inner_text()
+                        child.locator("#cancelMapping").click()
+                        child.locator("#editMapping").click()
+                        child.locator("#mappingMatch").fill("QA-MAP-EDIT")
+                        child.locator("#applyMapping").click()
+                        child.locator("#mappingSearch").fill("NO-MATCH")
+                        assert child.locator("#mappingFields tr").count() == 0
+                        child.locator("#clearMappingFilters").click()
+                        child.get_by_role("radio",name="Select QA-MAP-EDIT",exact=True).check()
+                        child.locator("#deleteMapping").click()
+                        child.locator("#cancelMappingConfirm").click()
+                        assert child.locator("#mappingFields .mapping-key").first.inner_text() == "QA-MAP-EDIT"
                         child.locator("#saveSettings").click()
                         child.wait_for_function("document.getElementById('error').dataset.state === 'ok'")
-                        assert child.locator("#mappingFields input").nth(0).input_value() == "QA-MAP"
+                        child.locator("#reloadMapping").click()
+                        child.wait_for_function("document.getElementById('addMapping').disabled === false")
+                        assert child.locator("#mappingFields .mapping-key").first.inner_text() == "QA-MAP-EDIT"
+                        child.get_by_role("radio",name="Select QA-MAP-EDIT",exact=True).check()
+                        child.locator("#deleteMapping").click()
+                        child.locator("#confirmMappingAction").click()
+                        child.locator("#saveSettings").click()
+                        child.wait_for_function("document.getElementById('error').dataset.state === 'ok'")
+                        assert child.locator("#mappingFields tr").count() == 0
                     if name == "popups":
                         child.locator("#popupList option").first.wait_for(state="attached")
                         assert child.locator("#definitionTitle").inner_text() == "Component inspection"
