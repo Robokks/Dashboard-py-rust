@@ -88,7 +88,8 @@ class BlockPlan:
 
 class PlcReadPlan:
     """Two contiguous reads per poll; decode locally, publish only complete pairs."""
-    def __init__(self, config):
+    def __init__(self, config, digital=None):
+        self.digital = digital
         self.telegram = BlockPlan.compile(config["telegram"])
         self.fault = BlockPlan.compile(config["fault"])
         if len(self.fault.fields) != 1 or self.fault.fields[0] != Field("faults", 0, "int16", self.fault.count, self.fault.fields[0].word_order):
@@ -106,3 +107,13 @@ class PlcReadPlan:
         telegram = await read_words(self.telegram.start, self.telegram.count)
         faults = await read_words(self.fault.start, self.fault.count)
         return self.decode(telegram, faults)
+
+    async def read_cycle(self, adapter):
+        """Complete read-only Telegram, Fault, DI and DO cycle over one adapter."""
+        telegram = await adapter.read_block(self.telegram.start, self.telegram.count)
+        faults = await adapter.read_block(self.fault.start, self.fault.count)
+        result = self.decode(telegram, faults)
+        cached = {("D", address(self.telegram.start)+i): word for i, word in enumerate(telegram)}
+        cached.update({("D", address(self.fault.start)+i): word for i, word in enumerate(faults)})
+        result["digital_io"] = await self.digital.read(adapter.read_block, cached) if self.digital else {"DI": [], "DO": []}
+        return result

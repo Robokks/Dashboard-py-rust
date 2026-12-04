@@ -1,27 +1,29 @@
 import {$,api,node,warn,download,applyTheme} from '../common.js';
 applyTheme();window.addEventListener('storage',applyTheme);
-const groups=[['Calibration','Calibration'],['SystemSetup','System setup'],['TripLimits','Trip limits'],['Recipe','Profile / recipe'],['PCWrite','PLC write'],['Telegram','Telegram'],['Report','Report'],['Fault','Fault array']];
+const groups=[['Calibration','Calibration'],['SystemSetup','System setup'],['TripLimits','Trip limits'],['Recipe','Profile / recipe'],['PCWrite','PLC write'],['Telegram','Telegram'],['DI','Digital inputs (DI)'],['DO','Digital outputs (DO)'],['Report','Report'],['Fault','Fault array']];
 const simTypes=['real','integer','boolean','string'], slmpTypes=['real32','int16','uint16','int32','uint32','int64','uint64','boolean','string'];
 let state=null,mode='simulator',group='Calibration',dirty=false,busy=false;
 const rows=()=>mode==='simulator'?state.simulator:state.slmp.rows;
+const digital=()=>mode==='slmp'&&['DI','DO'].includes(group);
 const block=()=>mode==='slmp'&&['Telegram','Fault'].includes(group)?state.slmp.blocks[group.toLowerCase()]:null;
 function changed(){dirty=true;$('applySimulator').disabled=true;$('saveTags').disabled=busy;$('tagSummary').textContent=rows().length+' tags • Unsaved changes'}
 function field(row,key,kind='text'){
   const el=node(kind==='select'?'select':'input');
   el.setAttribute('aria-label',key==='count'?'Array count':key==='type'?'Data type':key==='index'?'Local word index':key);
-  if(kind==='select'){for(const t of (mode==='simulator'?simTypes:block()?slmpTypes.filter(t=>!['boolean','string'].includes(t)):slmpTypes))el.append(new Option(t,t));}
+  if(kind==='select'){for(const t of (mode==='simulator'?simTypes:digital()?['boolean']:block()?slmpTypes.filter(t=>!['boolean','string'].includes(t)):slmpTypes))el.append(new Option(t,t));}
   else {el.type=kind;if(kind==='number'){el.min=key==='index'?0:1;el.max=10000;}}
   el.value=row[key]??'';el.oninput=()=>{row[key]=kind==='number'?(el.value===''?null:Number(el.value)):el.value;changed()};return el;
 }
 function render(){
   $('applySimulator').hidden=mode!=='slmp';$('applySimulator').disabled=busy||dirty;
   $('tagGroups').replaceChildren();
-  for(const [id,label] of groups.filter(([id])=>mode==='slmp'||id!=='TripLimits')){
+  for(const [id,label] of groups.filter(([id])=>mode==='slmp'||!['TripLimits','DI','DO'].includes(id))){
     const b=node('button',label);b.dataset.group=id;b.setAttribute('aria-current',id===group?'true':'false');
     b.onclick=()=>{group=id;render()};$('tagGroups').append(b);
   }
   $('groupTitle').textContent=groups.find(([id])=>id===group)[1];
   $('mappingNote').textContent=mode==='simulator'?'Virtual simulator address namespace: SIM.*. Count = 1 for a scalar; greater than 1 for an array.':'SLMP engineering map. Save the draft, then Apply to simulator while idle. No physical PLC connection. All demo addresses are synthetic.';
+  if(digital()) $('mappingNote').textContent='Read-only digital feedback. Enter exact dashboard channel name and M bit, D flag, or D word.bit (decimal 0–15). Count 1. Save and Apply to simulator. No output writes.';
   const b=block();$('blockConfig').hidden=!b;
   $('tagAddressHeading').textContent=b?'Local word index':'PLC address';
   $('localMappingNote').hidden=!b;
@@ -51,7 +53,7 @@ async function allowDiscard(){
 $('closeTool').onclick=async()=>{if(!busy&&await allowDiscard()){dirty=false;window.close()}};
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
 $('mappingMode').onchange=async()=>{if(!state||busy||!(await allowDiscard())){$('mappingMode').value=mode;return}const next=$('mappingMode').value;try{state=await api('/api/tags/editor');mode=next;dirty=false;group='Calibration';render()}catch(e){$('mappingMode').value=mode;warn(e)}};
-$('addTag').onclick=()=>{rows().push({sheet:group,name:'',...(block()?{index:0}:{address:mode==='simulator'?'SIM.':'D'}),type:mode==='simulator'?'real':'real32',count:1,source:''});changed();render();$('tagRows').lastElementChild.querySelector('input').focus()};
+$('addTag').onclick=()=>{rows().push({sheet:group,name:'',...(block()?{index:0}:{address:mode==='simulator'?'SIM.':'D'}),type:mode==='simulator'?'real':digital()?'boolean':'real32',count:1,source:''});changed();render();$('tagRows').lastElementChild.querySelector('input').focus()};
 $('saveTags').onclick=async()=>{busy=true;$('saveTags').disabled=true;$('addTag').disabled=true;$('mappingMode').disabled=true;try{await api('/api/tags/editor','PUT',{mode,value:mode==='simulator'?state.simulator:state.slmp});await load();$('error').textContent='Configuration saved'}catch(e){warn(e)}finally{busy=false;$('mappingMode').disabled=false;render()}};
 $('applySimulator').onclick=async()=>{if(dirty||busy)return;busy=true;render();try{await api('/api/tags/apply-simulator','POST',{});await load();$('error').textContent='Array mapping applied to simulator'}catch(e){warn(e)}finally{busy=false;render()}};
 $('exportTags').onclick=()=>download('/api/tags/workbook');

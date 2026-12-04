@@ -3,8 +3,9 @@ from copy import deepcopy
 import json
 import re
 from .plc_blocks import PlcReadPlan, address, WIDTHS
+from .digital_acquisition import DigitalReadPlan
 
-GROUPS = ("Calibration", "SystemSetup", "TripLimits", "Recipe", "PCWrite", "Telegram", "Report", "Fault")
+GROUPS = ("Calibration", "SystemSetup", "TripLimits", "Recipe", "PCWrite", "Telegram", "Report", "Fault", "DI", "DO")
 KINDS = ("real32", "int16", "uint16", "int32", "uint32", "int64", "uint64", "boolean", "string")
 
 def default_map(profile):
@@ -77,13 +78,16 @@ def compile_map(value):
             if kind not in WIDTHS or type(idx) is not int or not 0 <= idx < b["count"]:
                 raise ValueError("Invalid local word index or data type")
             b["fields"].append({"name":name,"address":f'D{address(b["start"])+idx}',"type":kind,"count":count})
+        elif group in ("DI", "DO"):
+            # Validated as a read-only digital channel below, never as a write field.
+            pass
         else:
             addr = row["address"]
             if not isinstance(addr, str) or not re.fullmatch(r"[DM][0-9]{1,7}", addr):
                 raise ValueError("Use D word or M bit addresses in this draft")
             if addr.startswith("M") and kind != "boolean":
                 raise ValueError("M bit addresses require Boolean type")
-    return PlcReadPlan(compiled)
+    return PlcReadPlan(compiled, digital=DigitalReadPlan(rows))
 
 def validate_map(value):
     compile_map(value)

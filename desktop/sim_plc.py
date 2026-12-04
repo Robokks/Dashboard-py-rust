@@ -70,6 +70,7 @@ class SimPLC:
                 if (address(t.start)+field.offset,field.kind,field.count,field.word_order)!=(1600+offset,kind,1,"low_first"):
                     raise ValueError("Invalid reserved simulator control mapping")
         self.memory={} if memory is None else dict(memory)
+        self.digital_cache=self.plan.digital.decode({}, False)
         self.last_transfers=[]
         self.report_plans=self.compile_reports()
         self.validate_write_ranges()
@@ -134,6 +135,8 @@ class SimPLC:
                 decoded[name]=bool(decoded[name])
             if name in snapshot and decoded[name]!=snapshot[name]:
                 raise ValueError("Raw simulator control value mismatch")
+        # Publish DI/DO from the same acquired snapshot, never from a GUI request.
+        self.digital_cache=self.plan.digital.simulator_snapshot(snapshot,self.memory)
         # An unassigned process signal is unavailable, not a fabricated zero.
         return {**snapshot,**{name:None for name in SIGNALS},**decoded,"mapped_tags":decoded}
 

@@ -112,4 +112,12 @@ class IODiagnostics:
                             if math.isfinite(scaled):value=scaled
                     quality="good" if value is not None else "invalid"
             groups[g].append({**r,"raw":raw,"value":value,"quality":quality})
+        # The active PLC tag map takes precedence for configured DI/DO groups.
+        # Keep the legacy diagnostics configuration for groups without active tags.
+        digital = getattr(sim_plc, "digital_cache", {})
+        for group in ("DI", "DO"):
+            if digital.get(group):
+                groups[group] = deepcopy(digital[group]) if good else [
+                    {**row, "raw": None, "value": None, "quality": "stale"} for row in digital[group]
+                ]
         return groups
