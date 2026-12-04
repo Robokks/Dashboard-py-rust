@@ -27,6 +27,7 @@ from .display_config import DisplayConfig
 from .io_diagnostics import IODiagnostics
 from .tag_workbook import import_tags, export_tags, validate_tags
 from .tag_editor import MappingDraft
+from .download_sources import load_sources, save_sources, retrieve
 from .plc_engineering import load_connection, save_connection, export_plc_map, import_plc_map
 from .sim_plc import SimPLC, demo_map
 from .fault_catalog import FaultCatalog, import_catalog
@@ -39,6 +40,7 @@ class Runtime:
     def __init__(self):
         self.transport=Transport();self.probes=Probes();self.lock=asyncio.Lock()
         self.dbpool=ThreadPoolExecutor(max_workers=1);self.session=uuid.uuid4().hex
+        self.last_good_read=None;self.heartbeat_due=0.0;self.pc_heartbeat=False;self.heartbeat_status="waiting"
         self.telegram={};self.test=None;self.barcode=None;self.faults=set();self.error=None
         self.popup_manager = PopupManager()
         self.barcode_occurrence = None
@@ -59,6 +61,7 @@ class Runtime:
         self.recipe=None;self.sim_writes={}
         self.mapping_file=MappingDraft(data/'sim-active-map.json',self.profile)
         self.sim_plc=SimPLC(self.mapping_file.load() if self.mapping_file.path.exists() else demo_map(self.profile))
+        self.sim_plc.write_guard=self.require_healthy_read
         self.io_diagnostics=IODiagnostics(data/"io-diagnostics.json",self.sim_plc,self.profile)
         self.transfer_receipts=[];self.pending_ack=None
         self.auto_commands=os.getenv("DASHBOARD_AUTO_COMMANDS","1")!="0"
@@ -77,11 +80,25 @@ class Runtime:
         self.scan_fields={};self.scan_key=None;self.fault_tasks=set();self.fault_pending=set();self.db_error=None;self.last_poll=None;self.poll_overruns=0;self.poll_interval=0
         self.task=asyncio.create_task(self.poll());self.resource_task=asyncio.create_task(self.monitor())
         self.command_task=asyncio.create_task(self.process_commands())
+    def read_healthy(self):
+        return bool(self.last_good_read is not None and self.telegram.get("connected") and not self.error and not self.transport.broken and monotonic()-self.last_good_read<=max(0.5,3*self.profile["poll_ms"]/1000))
+
+    def require_healthy_read(self):
+        if not self.read_healthy():raise ValueError("PLC read communication unhealthy; PC writes inhibited")
+
+    async def selected_recipe(self,name,groups):
+        recipe=self.settings.value["recipes"].get(name)
+        if recipe is None:raise ValueError("Unknown profile")
+        paths=load_sources(self.data/"download-sources.json",self.settings.value["recipes"]).get(name,{})
+        return await asyncio.to_thread(retrieve,recipe,paths,groups)
+
     async def exchange(self,action):
         """Capture telemetry at a named probe point; store only complete responses."""
         with self.probes.measure("PLC","PLC."+action["action"].upper(),self.key()):
             snapshot=await self.transport.exchange(action)
             self.telegram=self.sim_plc.decode(snapshot)
+            if not self.telegram.get("connected"):self.last_good_read=None
+            elif action["action"]=="poll":self.last_good_read=monotonic();self.error=None
             self.observe_prompts(self.telegram)
         return self.telegram
     def observe_prompts(self, telegram):
@@ -107,7 +124,8 @@ class Runtime:
             old=self.test
             self.test=None;self.barcode=None;self.recipe=None;self.sequence_actor=None
             self.session=uuid.uuid4().hex;self.scanner.generation=None
-            self.sim_plc=SimPLC(self.sim_plc.mapping);self.transfer_receipts=[];self.sim_writes={};self.pending_ack=None
+            self.last_good_read=None;self.heartbeat_due=0.0;self.heartbeat_status="waiting"
+            self.sim_plc=SimPLC(self.sim_plc.mapping);self.sim_plc.write_guard=self.require_healthy_read;self.transfer_receipts=[];self.sim_writes={};self.pending_ack=None
             self.scan_fields={};self.scan_key=None;self.faults.clear()
             self.logger.submit({**self.telegram,"sequence_on":False,"connected":False},old)
             if old:
@@ -161,6 +179,16 @@ class Runtime:
             try:
                 # Transport serializes individual PLC transactions; database operations do not own it.
                 s=await self.exchange({"action":"poll","dt_ms":self.profile["poll_ms"]})
+                if not self.read_healthy():self.heartbeat_status="blocked"
+                elif monotonic()>=self.heartbeat_due and not self.lock.locked():
+                    async with self.lock:
+                        if self.read_healthy():
+                            try:
+                                next_value=not self.pc_heartbeat
+                                if await self.sim_plc.heartbeat(next_value):self.pc_heartbeat=next_value;self.heartbeat_status="writing"
+                                else:self.heartbeat_status="unmapped"
+                            except (ValueError,RuntimeError):self.heartbeat_status="write failed"
+                            self.heartbeat_due=monotonic()+0.5
                 if s["connected"]:
                     active={x for x in s["faults"] if x!=-1}
                     self.faults.intersection_update(active)
@@ -179,7 +207,7 @@ class Runtime:
                 self.error=None
             except asyncio.CancelledError:raise
             except Exception as e:
-                self.error=str(e)
+                self.error=str(e);self.last_good_read=None;self.heartbeat_status="blocked"
                 self.observe_prompts({})
                 if self.transport.broken:
                     await asyncio.sleep(.5)
@@ -194,6 +222,7 @@ class Runtime:
             name=a.get("action")
             s=self.telegram
             if name in {"barcode","timestamp","datalog"}:
+                self.require_healthy_read()
                 expected={"barcode":1,"timestamp":2,"datalog":6}[name]
                 if self.error or not sequence_available(s) or s.get("pc_command")!=expected:raise ValueError("No matching active request")
                 scan_occurrence = self.barcode_occurrence if name == "barcode" else None
@@ -209,7 +238,7 @@ class Runtime:
                         component=(serial,str(a.get("part","")),str(a.get("model","")))
                         if any(len(x)>100 for x in component):raise ValueError("Component identifier too long")
                         recipe_name=choose_recipe(self.settings.value,serial,component[1])
-                        recipe=self.settings.value["recipes"][recipe_name]
+                        recipe=await self.selected_recipe(recipe_name,["profile"])
                         self.transfer_receipts=await self.sim_plc.download(
                             recipe,["profile"],{"serial":component[0],"part":component[1],"model":component[2]},
                             before_commit=lambda: self.require_barcode_occurrence(scan_occurrence))
@@ -250,7 +279,10 @@ class Runtime:
                 await self.respond_to_popup(a, actor)
             elif name=="download":
                 if s.get("sequence_on") or not s.get("connected"):raise ValueError("Download requires connected idle simulator")
-                recipe=self.settings.value["recipes"].get(a.get("recipe"));groups=a.get("groups",[])
+                self.require_healthy_read()
+                groups=a.get("groups",[])
+                if not isinstance(groups,list) or not groups:raise ValueError("Select download groups")
+                recipe=await self.selected_recipe(a.get("recipe"),groups)
                 if not recipe or not groups or any(g not in recipe for g in groups):raise ValueError("Invalid download selection")
                 self.transfer_receipts=await self.sim_plc.download(recipe,groups)
                 self.sim_writes.update({g:recipe[g] for g in groups});self.audit.add(actor,name,groups)
@@ -285,6 +317,7 @@ class Runtime:
                     "simulated": True, "address": button.get("address"), "value": button.get("value"),
                     "type": button.get("type")}
         if write:
+            self.require_healthy_read()
             if not button["address"].startswith("SIM."):
                 source = binding["source"] or binding["name"]
                 operations = self.sim_plc.prepare_events({source: button["value"]})
@@ -302,6 +335,7 @@ class Runtime:
         before_commit = (lambda: self.require_barcode_occurrence(scan_occurrence)) if scan_occurrence else None
         self.transfer_receipts+=await self.sim_plc.events({"pc_ack":command}, before_commit=before_commit)
         for attempt in range(5):
+            self.require_healthy_read()
             if not self.telegram.get("connected") or self.telegram.get("request_id")!=request_id or not self.telegram.get("sequence_on") or self.telegram.get("bench_status")==2:raise ValueError("Obsolete acknowledgement")
             if self.telegram.get("pc_command")==0 and self.telegram.get("pc_ack")==command:return
             if scan_occurrence:self.require_barcode_occurrence(scan_occurrence)
@@ -314,7 +348,7 @@ class Runtime:
                 await asyncio.sleep(.1)
         raise RuntimeError("Acknowledgement verification failed")
     def state(self):
-        return {"mode":"SIMULATION ONLY","ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":self.telegram,"active_fault_details":self.fault_catalog.active(self.telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
+        return {"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":500},"mode":"SIMULATION ONLY","ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":self.telegram,"active_fault_details":self.fault_catalog.active(self.telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
         """Release every started resource, including after partial startup failure."""
         errors=[]
@@ -448,7 +482,7 @@ async def save_fault_catalog(request:Request,kind:str="csv",user=Depends(require
 @app.get("/api/io")
 async def read_io(user=Depends(require("view"))):
     r=app.state.runtime
-    good=bool(r.telegram.get("connected") and r.telegram.get("revision") and not r.error)
+    good=r.read_healthy()
     return {"connected":good,"mode":"SIMULATION ONLY","groups":r.io_diagnostics.read(r.sim_plc,r.telegram,good)}
 
 @app.get("/api/io/config")
@@ -628,6 +662,21 @@ async def put_settings_section(section:str,a:dict,user=Depends(require("configur
         except (ValueError,KeyError,TypeError,AttributeError) as e:raise HTTPException(400,str(e))
         r.audit.add(user["name"],"configuration saved",section);return result
 
+@app.get("/api/download-sources")
+async def get_download_sources(user=Depends(require("configure"))):
+    r=app.state.runtime
+    return load_sources(r.data/"download-sources.json",r.settings.value["recipes"])
+
+@app.put("/api/download-sources")
+async def put_download_sources(a:dict,user=Depends(require("configure"))):
+    r=app.state.runtime
+    async with r.lock:
+        if r.telegram.get("sequence_on"):raise HTTPException(409,"Stop the sequence first")
+        try:value=save_sources(r.data/"download-sources.json",a,r.settings.value["recipes"])
+        except (ValueError,TypeError,KeyError) as exc:raise HTTPException(400,str(exc))
+        r.audit.add(user["name"],"Download source paths saved",list(value))
+        return value
+
 @app.get("/api/plc/connection")
 async def plc_connection(user=Depends(require("configure"))):
     r=app.state.runtime
@@ -695,6 +744,8 @@ async def apply_simulator_mapping(user=Depends(require("configure"))):
             r.mapping_file.save(candidate.mapping)
         except (ValueError,KeyError,TypeError) as exc:
             raise HTTPException(400,str(exc))
+        candidate.write_guard=r.require_healthy_read
+        r.heartbeat_due=0.0;r.heartbeat_status="waiting"
         r.sim_plc=candidate;r.telegram=snapshot;r.transfer_receipts=[];r.sim_writes={};r.pending_ack=None
         r.audit.add(user["name"],"simulator array map applied")
         return {"ok":True}

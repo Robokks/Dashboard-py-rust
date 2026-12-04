@@ -30,6 +30,7 @@ function render(){
   }
   $('groupTitle').textContent=groups.find(([id])=>id===group)[1];
   $('mappingNote').textContent=mode==='simulator'?'Virtual simulator address namespace: SIM.*. Count = 1 for a scalar; greater than 1 for an array.':'SLMP engineering map. Save the draft, then Apply to simulator while idle. No physical PLC connection. All demo addresses are synthetic.';
+  if(mode==='slmp'&&group==='PCWrite')$('mappingNote').textContent='PC heartbeat: source pc_heartbeat, count 1, M Boolean or D uint16. Toggles every 500 ms only when continuous PLC reads are healthy.';
   if(digital()) $('mappingNote').textContent=legacyDigital()?'Legacy individual addresses. Use Convert to array to consolidate compatible addresses. No output writes.':'Read the complete DI/DO array once per cycle; map each named signal to a zero-based bit index. Save and Apply to simulator.';
   const b=block(), useArray=arrayMode();$('blockConfig').hidden=!useArray;
   $('convertDigital').hidden=!legacyDigital();

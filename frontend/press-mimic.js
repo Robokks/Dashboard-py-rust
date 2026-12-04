@@ -28,7 +28,7 @@ export function createPressMimic(doc,config){
         towerState=state;
         for(const lamp of lamps)lamp.setAttribute('aria-current',String(lamp.dataset.lamp===state));
         const active=lamps.find(lamp=>lamp.dataset.lamp===state);
-        towerFeedback.textContent=active?active.textContent.trim():state==='stale'?'Feedback stale':'Status unavailable';
+        towerFeedback.textContent=active?active.textContent.trim():state==='stale'?'Communication disconnected':'Status unavailable';
         towerFeedback.classList.toggle('tower-feedback-announcement',!!active);
     }
     function stale(){

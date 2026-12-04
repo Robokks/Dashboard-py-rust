@@ -1,12 +1,17 @@
 import {$,api,node,warn,fill,applyTheme,subscribe} from '../common.js';
 applyTheme();window.addEventListener('storage',applyTheme);$('closeTool').onclick=()=>window.close();
 const pairs=[['dlCalibration','calibration'],['dlSetup','setup'],['dlProfile','profile'],['dlTrip','trip_limits']];
-let config=null,ready=false,busy=false;
+let config=null,ready=false,busy=false,sources={};
 function mark(id,text,state='neutral'){const s=$(id+'Status');s.textContent=text;s.dataset.state=state}
 function reset(){for(const [id] of pairs)mark(id,'Not sent');$('downloadLog').textContent='Select groups and download.'}
 function enable(){$('downloadRecipe').disabled=busy||!ready||!config||!pairs.some(([id])=>$(id).checked&&!$(id).closest('label').hidden)}
 function log(text){const p=node('p',text);$('downloadLog').append(p);$('downloadLog').scrollTop=$('downloadLog').scrollHeight}
-try{config=await api('/api/settings');fill('recipeName',Object.keys(config.recipes));const update=()=>{$('tripOption').hidden=!Object.hasOwn(config.recipes[$('recipeName').value]||{},'trip_limits');$('dlTrip').checked=false;reset();enable()};$('recipeName').onchange=update;update()}catch(e){warn(e)}
+try{config=await api('/api/settings');sources=await api('/api/download-sources');fill('recipeName',Object.keys(config.recipes));const update=()=>{$('tripOption').hidden=!Object.hasOwn(config.recipes[$('recipeName').value]||{},'trip_limits')&&!sources[$('recipeName').value]?.trip_limits;$('dlTrip').checked=false;reset();showSources();enable()};$('recipeName').onchange=update;update()}catch(e){warn(e)}
 for(const [id] of pairs)$(id).onchange=()=>{mark(id,'Not sent');enable()};
-subscribe(d=>{ready=!!d.telegram?.connected&&!d.telegram?.sequence_on&&!d.error;$('downloadHealth').textContent=ready?'Simulator connected · idle':'Download requires connected, idle simulator';enable()},()=>{ready=false;$('downloadHealth').textContent='Simulator connection lost';enable()});
+subscribe(d=>{ready=d.read_healthy===true&&!d.telegram?.sequence_on;$('downloadHealth').textContent=ready?'Simulator connected · idle':'Download requires connected, idle simulator';enable()},()=>{ready=false;$('downloadHealth').textContent='Simulator connection lost';enable()});
 $('downloadRecipe').onclick=async()=>{if(!ready||busy)return;const selected=pairs.filter(([id])=>$(id).checked&&!$(id).closest('label').hidden);if(!selected.length)return;busy=true;enable();$('recipeName').disabled=true;for(const [id] of pairs)$(id).disabled=true;reset();$('downloadLog').textContent='';for(const [id,g] of selected){mark(id,'Transferring');log('Requested '+g)}try{const d=await api('/api/sim','POST',{action:'download',recipe:$('recipeName').value,groups:selected.map(x=>x[1])});for(const [id,g] of selected){const receipts=(d.transfer_receipts??[]).filter(r=>r.group===g);const verified=receipts.length>0&&receipts.every(r=>r.verified===true);mark(id,verified?'Verified':'Not verified',verified?'ok':'error');log(g+': '+(verified?'Simulator readback verified':'No complete readback receipt'));for(const r of receipts)log(r.address+' · '+r.count+' values')} }catch(e){for(const [id] of selected)mark(id,'Not confirmed','error');log(e.message);warn(e)}finally{busy=false;$('recipeName').disabled=false;for(const [id] of pairs)$(id).disabled=false;enable()}};
+
+function showSources(){const chosen=sources[$('recipeName').value]||{};for(const [id,g] of pairs)$(id+'Path').textContent=chosen[g]||'Internal recipe data';}
+$('configureSources').onclick=()=>{const name=$('recipeName').value;if(!name)return;const chosen=sources[name]||{};$('sourceProfile').textContent=name;for(const [,g] of pairs)$('source_'+g).value=chosen[g]||'';$('sourceError').textContent='';$('sourceDialog').showModal()};
+$('cancelSources').onclick=()=>$('sourceDialog').close();
+$('sourceForm').onsubmit=async e=>{e.preventDefault();try{const name=$('recipeName').value;const next={...sources,[name]:Object.fromEntries(pairs.map(([,g])=>[g,$('source_'+g).value.trim()]))};sources=await api('/api/download-sources','PUT',next);$('sourceDialog').close();$('recipeName').onchange();showSources()}catch(e){$('sourceError').textContent=e.message}};

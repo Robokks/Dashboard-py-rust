@@ -23,6 +23,7 @@ DEMO_ROWS = [
     ("PCWrite","timestamp","D2550","string",32,"timestamp"),
     ("PCWrite","pc_ack","D2566","uint16",1,"pc_ack"),
     ("PCWrite","fault_reset","M250","boolean",1,"fault_reset"),
+    ("PCWrite","pc_heartbeat","M251","boolean",1,"pc_heartbeat"),
 ]
 SIGNALS = {"lh_servo_position","lh_servo_velocity","rh_servo_position","rh_servo_velocity","speed","torque","pressure","temperature","power"}
 # Synthetic Rust memory schema. Control fields may be decoded only at their
@@ -76,6 +77,7 @@ class SimPLC:
                 if (address(t.start)+field.offset,field.kind,field.count,field.word_order)!=(1600+offset,kind,1,"low_first"):
                     raise ValueError("Invalid reserved simulator control mapping")
         self.memory={} if memory is None else dict(memory)
+        self.write_guard=None
         self.digital_cache=self.plan.digital.decode({}, False)
         self.digital_overrides={}
         # No fabricated feedback: unmapped/unset simulation bits remain unavailable.
@@ -98,6 +100,8 @@ class SimPLC:
                 raise ValueError("Write field exceeds block limit; segment explicitly")
             if row["sheet"]=="PCWrite":
                 key=row["source"] or row["name"]
+                if key=="pc_heartbeat" and (n!=1 or (device,kind) not in (("M","boolean"),("D","uint16"))):
+                    raise ValueError("PC heartbeat requires scalar M Boolean or D uint16")
                 if key in event_sources:raise ValueError("Duplicate event binding")
                 event_sources.add(key)
             if len(occupied)+length>100000:raise ValueError("Simulator mapping exceeds memory budget")
@@ -202,6 +206,14 @@ class SimPLC:
             operations.append((name,plan_writes([row],{row["name"]:value},event=True)))
         return operations
 
+    async def heartbeat(self,value):
+        field=next((r for r in self.mapping["rows"] if r["sheet"]=="PCWrite" and (r["source"] or r["name"])=="pc_heartbeat"),None)
+        if field is None:return False
+        previous=self.last_transfers
+        try:await self.events({"pc_heartbeat":bool(value) if field["type"]=="boolean" else int(value)})
+        finally:self.last_transfers=previous
+        return True
+
     async def download(self,recipe,groups,events=None,*,before_commit=None):
         operations=self.prepare(recipe,groups)+self.prepare_events(events or {})
         return await self.execute(operations, before_commit=before_commit)
@@ -210,10 +222,12 @@ class SimPLC:
         return await self.execute(self.prepare_events(values), before_commit=before_commit)
 
     async def execute(self,operations,*,before_commit=None):
+        if self.write_guard:self.write_guard()
         # All operations are prevalidated before any simulated write.
         stage=dict(self.memory)
         receipts=[]
         async def write(addr,payload):
+            if self.write_guard:self.write_guard()
             device,start=split_address(addr)
             stage.update({(device,start+i):v for i,v in enumerate(payload)})
         async def read(addr,count):
@@ -224,6 +238,7 @@ class SimPLC:
             receipts.extend({"group":group,"address":t.address,"count":len(t.payload),"verified":True} for t in transfers)
         if before_commit:
             before_commit()
+        if self.write_guard:self.write_guard()
         self.memory=stage
         self.last_transfers=receipts
         return receipts
