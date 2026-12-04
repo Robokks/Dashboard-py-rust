@@ -12,7 +12,7 @@ TAG_HEADERS = ("name","address","index","type","count","source")
 
 def validate_connection(value):
     if isinstance(value,dict) and "engine" not in value:value={**value,"engine":"internal"}
-    if not isinstance(value,dict) or set(value)!=set(DEFAULT) or value["protocol"] not in ("slmp","s7") or value["engine"] not in ("internal","virtual_slmp"):
+    if not isinstance(value,dict) or set(value)!=set(DEFAULT) or value["protocol"] not in ("slmp","s7") or value["engine"] not in ("internal","virtual_slmp","real_slmp"):
         raise ValueError("Invalid PLC communication configuration")
     for protocol, keys in (("slmp",{"ip","port"}),("s7",{"ip","port","rack","slot"})):
         cfg=value[protocol]
@@ -30,6 +30,10 @@ def validate_connection(value):
             raise ValueError("Invalid polling interval or timeout")
     if value["engine"]=="virtual_slmp" and (value["protocol"]!="slmp" or value["slmp"]["ip"]!="127.0.0.1"):
         raise ValueError("Virtual SLMP requires protocol SLMP and 127.0.0.1")
+    if value["engine"]=="real_slmp":
+        if value["protocol"]!="slmp" or not value["slmp"]["ip"]:raise ValueError("Real PLC requires SLMP and PLC IPv4 address")
+        ip=ipaddress.IPv4Address(value["slmp"]["ip"])
+        if ip.is_loopback or ip.is_unspecified or ip.is_multicast or int(ip)==0xffffffff:raise ValueError("Enter the real PLC unicast IPv4 address")
     return value
 
 def load_connection(path):

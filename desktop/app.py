@@ -31,6 +31,8 @@ from .download_sources import load_sources, save_sources, retrieve
 from .plc_engineering import load_connection, save_connection, export_plc_map, import_plc_map
 from .sim_plc import SimPLC, demo_map, next_heartbeat
 from .virtual_slmp import VirtualTransport
+from .real_slmp import RealPLC,RealTransport
+from .plc_engineering import validate_connection
 from .fault_catalog import FaultCatalog, import_catalog
 from .popup_workbook import MAX_BYTES as POPUP_MAX_BYTES, import_popups, template_csv, export_popups
 from .project_lock import ProjectLock
@@ -55,20 +57,25 @@ class Runtime:
         data=Path(os.getenv("DASHBOARD_DATA",str(Path.home()/".dashboard-sim")));data.mkdir(parents=True,exist_ok=True)
         data=data/self.profile["id"];data.mkdir(parents=True,exist_ok=True)
         self.data=data
-        self.virtual=False;self.operator_actor=None
+        self.virtual=False;self.real=False;self.operator_actor=None
         self.project_lock=ProjectLock(data);self.project_lock.acquire()
         self.settings=Settings(data);self.accounts=Accounts(data);self.audit=Audit(data)
         self.display_config=DisplayConfig(data,self.profile)
         self.fault_catalog=FaultCatalog(data,self.profile.get("faults",{}))
         self.recipe=None;self.sim_writes={}
         self.mapping_file=MappingDraft(data/'sim-active-map.json',self.profile)
-        self.sim_plc=SimPLC(self.mapping_file.load() if self.mapping_file.path.exists() else demo_map(self.profile))
-        self.sim_plc.write_guard=self.require_healthy_read
         connection=load_connection(data/"plc-connection.json")
-        self.virtual=connection["engine"]=="virtual_slmp" or os.getenv("DASHBOARD_VIRTUAL_PLC")=="1"
+        self.real=connection["engine"]=="real_slmp"
+        self.virtual=self.real or connection["engine"]=="virtual_slmp" or os.getenv("DASHBOARD_VIRTUAL_PLC")=="1"
+        if self.real:
+            approved=MappingDraft(data/"real-active-map.json",self.profile)
+            if not approved.path.exists():raise ValueError("Confirm and save a real PLC map before starting hardware mode")
+            self.sim_plc=RealPLC(approved.load())
+        else:self.sim_plc=SimPLC(self.mapping_file.load() if self.mapping_file.path.exists() else demo_map(self.profile))
+        self.sim_plc.write_guard=self.require_healthy_read
         if self.virtual:
             port=connection["slmp"]["port"]
-            self.transport=VirtualTransport("127.0.0.1",port,connection["timeout_ms"]/1000)
+            self.transport=RealTransport(connection["slmp"]["ip"],port,connection["timeout_ms"]/1000) if self.real else VirtualTransport("127.0.0.1",port,connection["timeout_ms"]/1000)
             self.sim_plc.wire=self.transport.client
             self.sim_plc.wire_failure=self.invalidate_read
             self.profile={**self.profile,"poll_ms":connection["poll_ms"]}
@@ -93,11 +100,18 @@ class Runtime:
     def read_healthy(self):
         return bool(self.last_good_read is not None and self.telegram.get("connected") and not self.error and not self.transport.broken and monotonic()-self.last_good_read<=max(0.5,3*self.profile["poll_ms"]/1000))
 
+    def writes_enabled(self):
+        return not self.real or self.transport.client.allow_write
+
     def invalidate_read(self):
         self.last_good_read=None;self.heartbeat_status="blocked"
+        if self.real:self.transport.client.allow_write=False
 
     def require_healthy_read(self):
-        if not self.read_healthy():raise ValueError("PLC read communication unhealthy; PC writes inhibited")
+        if not self.read_healthy():
+            if self.real:self.invalidate_read()
+            raise ValueError("PLC read communication unhealthy; PC writes inhibited")
+        if not self.writes_enabled():raise ValueError("Real PLC is read-only; commissioning enable required")
 
     async def selected_recipe(self,name,groups):
         recipe=self.settings.value["recipes"].get(name)
@@ -112,7 +126,7 @@ class Runtime:
             else:
                 snapshot=await self.transport.exchange(action)
                 self.telegram=self.sim_plc.decode(snapshot)
-            if not self.telegram.get("connected"):self.last_good_read=None
+            if not self.telegram.get("connected"):self.invalidate_read()
             elif action["action"]=="poll":self.last_good_read=monotonic();self.error=None
             self.observe_prompts(self.telegram)
         return self.telegram
@@ -155,7 +169,7 @@ class Runtime:
         prior=None;attempts=0
         while True:
             await asyncio.sleep(.1)
-            if not self.auto_commands or not self.sequence_actor:continue
+            if not self.auto_commands or not self.sequence_actor or not self.writes_enabled():continue
             s=self.telegram
             if not s.get("connected") or not s.get("sequence_on") or s.get("bench_status")==2:continue
             cmd=s.get("pc_command",0)
@@ -202,7 +216,8 @@ class Runtime:
                             self.logger.submit(s,self.test)
                             if self.test:await self.db(self.store.end,self.test["id"])
                             self.test=None;self.barcode=None;self.pending_ack=None;self.sequence_actor=None
-                if not self.read_healthy():self.heartbeat_status="blocked"
+                if not self.read_healthy():self.invalidate_read()
+                elif not self.writes_enabled():self.heartbeat_status="read-only"
                 elif not self.lock.locked():
                     async with self.lock:
                         if self.read_healthy():
@@ -229,7 +244,7 @@ class Runtime:
                 self.error=None
             except asyncio.CancelledError:raise
             except Exception as e:
-                self.error=str(e);self.last_good_read=None;self.heartbeat_status="blocked"
+                self.error=str(e);self.invalidate_read()
                 self.observe_prompts({})
                 if self.transport.broken:
                     await asyncio.sleep(.5)
@@ -243,7 +258,7 @@ class Runtime:
         async with self.lock:
             name=a.get("action")
             if self.virtual and name in {"start","stop","fault","clear_fault","connect","request","popup","interlock","inject_ack_failure","clear_popup"}:
-                raise ValueError("Use the separate Virtual PLC application")
+                raise ValueError("Machine control belongs to the connected PLC")
             if self.virtual and name=="barcode":self.sequence_actor=actor
             s=self.telegram
             if name in {"barcode","timestamp","datalog"}:
@@ -363,9 +378,13 @@ class Runtime:
         if self.virtual and not self.sim_plc.prepare_events({"pc_ack":command}):raise ValueError("PC acknowledgement is not mapped")
         self.transfer_receipts+=await self.sim_plc.events({"pc_ack":command}, before_commit=before_commit)
         if self.virtual:
-            s=await self.exchange({"action":"ack","command":command,"request_id":request_id})
-            if s["request_id"]==request_id and s["pc_ack"]==command and s["pc_command"]==0:return
-            raise RuntimeError("Virtual PLC did not acknowledge PC write")
+            for _ in range(5 if self.real else 1):
+                s=await self.exchange({"action":"ack","command":command,"request_id":request_id})
+                if s["request_id"]==request_id and s["pc_ack"]==command and s["pc_command"]==0:return
+                if s["request_id"]!=request_id or not s["connected"] or not s["sequence_on"]:break
+                await asyncio.sleep(.05)
+            if self.real:self.invalidate_read()
+            raise RuntimeError("PLC did not confirm acknowledgement; inspect before retrying")
         for attempt in range(5):
             self.require_healthy_read()
             if not self.telegram.get("connected") or self.telegram.get("request_id")!=request_id or not self.telegram.get("sequence_on") or self.telegram.get("bench_status")==2:raise ValueError("Obsolete acknowledgement")
@@ -380,7 +399,7 @@ class Runtime:
                 await asyncio.sleep(.1)
         raise RuntimeError("Acknowledgement verification failed")
     def state(self):
-        return {"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":{**self.telegram,"io":self.io_diagnostics.read(self.sim_plc,self.telegram,self.read_healthy())},"active_fault_details":self.fault_catalog.active(self.telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
+        return {"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":{**self.telegram,"io":self.io_diagnostics.read(self.sim_plc,self.telegram,self.read_healthy())},"active_fault_details":self.fault_catalog.active(self.telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
         """Release every started resource, including after partial startup failure."""
         errors=[]
@@ -714,17 +733,45 @@ async def put_download_sources(a:dict,user=Depends(require("configure"))):
 @app.get("/api/plc/connection")
 async def plc_connection(user=Depends(require("configure"))):
     r=app.state.runtime
-    return {"configuration":load_connection(r.data/"plc-connection.json"),"active_mode":"virtual_slmp" if r.virtual else "simulator","hardware_enabled":False}
+    return {"configuration":load_connection(r.data/"plc-connection.json"),"active_mode":"real_slmp" if r.real else "virtual_slmp" if r.virtual else "simulator","hardware_enabled":r.real,"writes_enabled":r.writes_enabled(),"commissioning_errors":r.sim_plc.commissioning_errors() if r.real else []}
 
 @app.put("/api/plc/connection")
 async def update_plc_connection(a:dict,user=Depends(require("configure"))):
     r=app.state.runtime
     async with r.lock:
         if r.telegram.get("sequence_on"):raise HTTPException(409,"Stop the sequence first")
-        try:result=save_connection(r.data/"plc-connection.json",a)
+        try:
+            a=dict(a);confirmed=a.pop("confirm_real_map",False)
+            checked=validate_connection(a)
+            if checked["engine"]=="real_slmp":
+                if user["role"]!="Admin":raise HTTPException(403,"Administrator approval required for real PLC mode")
+                draft=MappingDraft(r.data/"slmp-map-draft.json",r.profile)
+                if confirmed is not True or not draft.path.exists():raise ValueError("Save your actual PLC tag map and confirm addresses before selecting Real PLC")
+                candidate=RealPLC(draft.load())
+                MappingDraft(r.data/"real-active-map.json",r.profile).save(candidate.mapping)
+            if r.real:r.invalidate_read()
+            result=save_connection(r.data/"plc-connection.json",checked)
         except (ValueError,TypeError,KeyError) as e:raise HTTPException(400,str(e))
         r.audit.add(user["name"],"PLC communication draft saved",result["protocol"])
-        return {"configuration":result,"active_mode":"virtual_slmp" if r.virtual else "simulator","hardware_enabled":False}
+        return {"configuration":result,"active_mode":"real_slmp" if r.real else "virtual_slmp" if r.virtual else "simulator","hardware_enabled":r.real,"writes_enabled":r.writes_enabled()}
+
+@app.put("/api/plc/write-enable")
+async def plc_write_enable(a:dict,user=Depends(require("configure"))):
+    r=app.state.runtime
+    if user["role"]!="Admin":raise HTTPException(403,"Administrator approval required")
+    if not r.real:raise HTTPException(409,"Real PLC mode is not active")
+    async with r.lock:
+        if a=={"enable":False}:
+            r.transport.client.allow_write=False;r.heartbeat_status="read-only"
+        elif a=={"enable":True,"confirmed":True}:
+            if not r.read_healthy() or r.telegram.get("sequence_on") is not False or r.telegram.get("bench_status")!=0 or r.telegram.get("pc_command")!=0 or any(x!=-1 for x in r.telegram.get("faults",[])):
+                raise HTTPException(409,"Healthy, idle, fault-free PLC with no pending command required")
+            issues=r.sim_plc.commissioning_errors()
+            if issues:raise HTTPException(409,"; ".join(issues))
+            r.pending_ack=None;r.pc_heartbeat=None;r.transport.client.allow_write=True
+        else:raise HTTPException(400,"Explicit write enable confirmation required")
+        r.audit.add(user["name"],"Real PLC write enable changed",r.writes_enabled())
+        return {"writes_enabled":r.writes_enabled()}
 
 @app.get("/api/sim/digital")
 async def sim_digital(user=Depends(require("simulate"))):
@@ -745,6 +792,7 @@ async def set_sim_digital(a:dict,user=Depends(require("simulate"))):
 
 @app.get("/api/tags/demo-io")
 async def demo_io_map(user=Depends(require("configure"))):
+    if app.state.runtime.real:raise HTTPException(403,"Demo addresses disabled in real PLC mode")
     mapping=demo_map(app.state.runtime.profile)
     return {"blocks":{k:v for k,v in mapping["blocks"].items() if k in ("di","do","ai","ao")},"rows":[r for r in mapping["rows"] if r["sheet"] in ("DI","DO","AI","AO")]}
 
@@ -752,7 +800,7 @@ async def demo_io_map(user=Depends(require("configure"))):
 async def tag_editor(user=Depends(require("configure"))):
     r=app.state.runtime
     draft=MappingDraft(r.settings.path.with_name("slmp-map-draft.json"),r.profile)
-    return {"simulator":r.settings.value["tags"],"slmp":draft.load() if draft.path.exists() else demo_map(r.profile),"active":r.sim_plc.mapping}
+    return {"simulator":r.settings.value["tags"],"slmp":draft.load() if draft.path.exists() else demo_map(r.profile),"active":r.sim_plc.mapping,"real":r.real}
 
 @app.put("/api/tags/editor")
 async def save_tag_editor(a:dict,user=Depends(require("configure"))):
@@ -775,6 +823,7 @@ async def save_tag_editor(a:dict,user=Depends(require("configure"))):
 @app.post("/api/tags/apply-simulator")
 async def apply_simulator_mapping(user=Depends(require("configure"))):
     r=app.state.runtime
+    if r.real:raise HTTPException(409,"Real PLC map changes require explicit confirmation and restart")
     async with r.lock:
         if not r.telegram.get("connected") or r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":
             raise HTTPException(409,"Connected idle simulator required")

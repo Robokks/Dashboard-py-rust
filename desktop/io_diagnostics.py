@@ -82,7 +82,7 @@ class IODiagnostics:
 
     def read(self,sim_plc,telegram,good):
         groups={g:[] for g in GROUPS}
-        for r in self.mapping(sim_plc):
+        for r in ([] if getattr(sim_plc,"real",False) else self.mapping(sim_plc)):
             g,kind=r["group"],r["type"]
             dev,start=split_address(r["address"])
             n=WIDTHS.get(kind,1)

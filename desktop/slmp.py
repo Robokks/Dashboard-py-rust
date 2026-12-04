@@ -1,7 +1,7 @@
 """SLMP binary 3E block adapter for software-in-the-loop qualification.
 
 Supports Q-compatible 24-bit D/M addressing, direct CPU route, TCP only.
-This adapter is restricted to loopback until physical commissioning is approved.
+Non-loopback endpoints require explicit physical mode. Writes default to disabled.
 No automatic write retry: a timed-out write has an unknown outcome.
 """
 import asyncio
@@ -41,8 +41,11 @@ def request(address,count,payload=None):
     return b"\x50\x00"+ROUTE+struct.pack("<H",len(body))+body
 
 class SLMP3E:
-    def __init__(self,host,port,timeout=2.0,*,allow_write=False):
-        if not ipaddress.ip_address(host).is_loopback:
+    def __init__(self,host,port,timeout=2.0,*,allow_write=False,physical=False):
+        endpoint=ipaddress.ip_address(host)
+        if physical and (endpoint.version!=4 or endpoint.is_unspecified or endpoint.is_multicast or endpoint.is_loopback or int(endpoint)==0xffffffff):
+            raise ValueError("Real PLC requires a unicast non-loopback IPv4 address")
+        if not physical and not endpoint.is_loopback:
             raise ValueError("Hardware connection disabled; use loopback SIL server")
         if type(port) is not int or not 1<=port<=65535 or not 0<timeout<=10:
             raise ValueError("Invalid SLMP endpoint or timeout")
