@@ -508,7 +508,7 @@ def main():
                     page.locator("#faultReset").click()
                 assert reset.value.ok
                 page.wait_for_function("document.getElementById('faultResetStatus').textContent.includes('pulse sent')")
-                assert page.locator("#status").inner_text() == "MACHINE FAULT"
+                assert page.locator("#status").inner_text() == "FAULT STATUS"
                 click_action("#clear")
                 page.wait_for_function("document.getElementById('faultReset').disabled")
                 click_action('[data-act="stop"]')

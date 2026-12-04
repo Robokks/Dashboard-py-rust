@@ -193,7 +193,7 @@ def check_main_controls(view):
     evaluate(view, "document.getElementById('exit').click();document.getElementById('faultReset').click();true")
     wait_until(lambda: evaluate(view, "document.getElementById('faultResetStatus').textContent.includes('pulse sent')"),
                "Fault Reset pulse was not confirmed")
-    assert evaluate(view, "document.getElementById('status').textContent") == "MACHINE FAULT"
+    assert evaluate(view, "document.getElementById('status').textContent") == "FAULT STATUS"
     simulate("clear_fault", index=0)
     wait_until(lambda: evaluate(view, "document.getElementById('faultReset').disabled"),
                "Fault Reset must disable after fault feedback clears")
