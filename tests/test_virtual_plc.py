@@ -35,3 +35,70 @@ def test_live_tcp_and_ack_and_disconnect():
         finally:await transport.close()
     try:asyncio.run(run())
     finally:server.shutdown();server.server_close();worker.join()
+
+def test_dashboard_lifecycle_over_real_slmp(tmp_path,monkeypatch):
+    import time
+    from copy import deepcopy
+    from fastapi.testclient import TestClient
+    from desktop.app import app
+    from desktop.plc_engineering import DEFAULT,save_connection
+    profile=load_profile(Path(__file__).resolve().parents[1],"seal-press-demo")
+    mapping=demo_map(profile);memory=Memory(mapping);server=Server(0,memory)
+    worker=threading.Thread(target=server.serve_forever,daemon=True);worker.start()
+    data=tmp_path/profile["id"];data.mkdir()
+    config=deepcopy(DEFAULT);config.update(engine="virtual_slmp");config["slmp"]={"ip":"127.0.0.1","port":server.server_address[1]}
+    save_connection(data/"plc-connection.json",config)
+    monkeypatch.setenv("DASHBOARD_DATA",str(tmp_path))
+    monkeypatch.setenv("DASHBOARD_PROFILE","seal-press-demo")
+    monkeypatch.setenv("DASHBOARD_BOOTSTRAP_PASSWORD","virtual-test-password")
+    monkeypatch.setenv("DASHBOARD_AUTO_COMMANDS","0")
+    monkeypatch.setenv("DASHBOARD_DB_BACKEND","sqlite")
+    def wait(c,predicate):
+        deadline=time.monotonic()+8
+        while time.monotonic()<deadline:
+            s=c.get("/api/state").json()
+            if predicate(s):return s
+            time.sleep(.05)
+        raise AssertionError(str(s.get("error"))+" / "+str(s.get("telegram",{}).get("pc_command")))
+    try:
+        with TestClient(app) as c:
+            assert c.post("/api/login",json={"name":"admin","password":"virtual-test-password"}).status_code==200
+            wait(c,lambda s:s["read_healthy"])
+            assert c.get("/tools/sim").status_code==403
+            assert c.post("/api/sim",json={"action":"start"}).status_code==409
+            def send(action,**kw):
+                r=c.post("/api/sim",json={"action":action,**kw})
+                assert r.status_code==200,r.text
+                return r.json()
+            send("download",recipe="DEMO",groups=["profile","setup","calibration","trip_limits"])
+            assert memory.read("D",2000,4)==(1000,0,200,0)
+            memory.edit("Telegram","lh_servo_position",31.5)
+            memory.edit("DI","LH SERVO HOME",True)
+            wait(c,lambda s:s["telegram"].get("lh_servo_position")==31.5)
+            assert any(r["value"] for r in c.get("/api/io").json()["groups"]["DI"] if r["name"]=="LH SERVO HOME")
+            memory.machine(True);memory.request(1)
+            s=wait(c,lambda s:s["telegram"].get("pc_command")==1 and s["barcode_occurrence"])
+            send("barcode",serial="VIRTUAL-001",part="P",model="M",occurrence=s["barcode_occurrence"])
+            assert memory.control("pc_ack")==1
+            memory.request(2);wait(c,lambda s:s["telegram"].get("pc_command")==2)
+            uid=send("timestamp")["test"]["id"]
+            memory.request(6);wait(c,lambda s:s["telegram"].get("pc_command")==6)
+            send("datalog")
+            assert memory.control("pc_ack")==6
+            assert len(c.get("/api/reports/"+uid).json()["report"])==1
+            memory.fault(0,205);wait(c,lambda s:s["telegram"].get("bench_status")==2)
+            send("fault_ack");assert memory.read("D",1500,1)==(205,)
+            memory.fault(0,-1);memory.machine(False)
+            wait(c,lambda s:s["test"] is None and not s["telegram"].get("sequence_on"))
+            assert c.get("/api/reports/"+uid).json()["general"]["ended"]
+            memory.online=False;wait(c,lambda s:not s["read_healthy"])
+            before=memory.writes
+            assert c.post("/api/sim",json={"action":"download","recipe":"DEMO","groups":["profile"]}).status_code==409
+            time.sleep(.15);assert memory.writes==before
+            memory.online=True;wait(c,lambda s:s["read_healthy"])
+            assert c.post("/api/users",json={"name":"operator1","password":"operator-password","role":"Operator","permissions":["view","simulate"]}).status_code==200
+            assert c.post("/api/login",json={"name":"operator1","password":"operator-password"}).status_code==200
+            assert c.get("/tools/tags").status_code==403
+            assert c.get("/tools/sim").status_code==403
+            assert c.post("/api/sim",json={"action":"fault","index":0,"id":205}).status_code==403
+    finally:server.shutdown();server.server_close();worker.join()

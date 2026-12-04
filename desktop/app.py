@@ -70,6 +70,7 @@ class Runtime:
             port=connection["slmp"]["port"]
             self.transport=VirtualTransport("127.0.0.1",port,connection["timeout_ms"]/1000)
             self.sim_plc.wire=self.transport.client
+            self.sim_plc.wire_failure=self.invalidate_read
             self.profile={**self.profile,"poll_ms":connection["poll_ms"]}
         self.io_diagnostics=IODiagnostics(data/"io-diagnostics.json",self.sim_plc,self.profile)
         self.transfer_receipts=[];self.pending_ack=None
@@ -91,6 +92,9 @@ class Runtime:
         self.command_task=asyncio.create_task(self.process_commands())
     def read_healthy(self):
         return bool(self.last_good_read is not None and self.telegram.get("connected") and not self.error and not self.transport.broken and monotonic()-self.last_good_read<=max(0.5,3*self.profile["poll_ms"]/1000))
+
+    def invalidate_read(self):
+        self.last_good_read=None;self.heartbeat_status="blocked"
 
     def require_healthy_read(self):
         if not self.read_healthy():raise ValueError("PLC read communication unhealthy; PC writes inhibited")
@@ -339,6 +343,8 @@ class Runtime:
                     "type": button.get("type")}
         if write:
             self.require_healthy_read()
+            if self.virtual and button["address"].startswith("SIM."):
+                raise ValueError("Map popup response to a PCWrite SLMP tag in virtual PLC mode")
             if not button["address"].startswith("SIM."):
                 source = binding["source"] or binding["name"]
                 operations = self.sim_plc.prepare_events({source: button["value"]})
@@ -354,7 +360,12 @@ class Runtime:
         """Retry only ACK, never the committed database operation."""
         # The isolated event is staged once per ACK invocation; Rust owns consumption.
         before_commit = (lambda: self.require_barcode_occurrence(scan_occurrence)) if scan_occurrence else None
+        if self.virtual and not self.sim_plc.prepare_events({"pc_ack":command}):raise ValueError("PC acknowledgement is not mapped")
         self.transfer_receipts+=await self.sim_plc.events({"pc_ack":command}, before_commit=before_commit)
+        if self.virtual:
+            s=await self.exchange({"action":"ack","command":command,"request_id":request_id})
+            if s["request_id"]==request_id and s["pc_ack"]==command and s["pc_command"]==0:return
+            raise RuntimeError("Virtual PLC did not acknowledge PC write")
         for attempt in range(5):
             self.require_healthy_read()
             if not self.telegram.get("connected") or self.telegram.get("request_id")!=request_id or not self.telegram.get("sequence_on") or self.telegram.get("bench_status")==2:raise ValueError("Obsolete acknowledgement")
@@ -775,7 +786,8 @@ async def apply_simulator_mapping(user=Depends(require("configure"))):
         except (ValueError,KeyError,TypeError) as exc:
             raise HTTPException(400,str(exc))
         candidate.write_guard=r.require_healthy_read
-        if r.virtual:candidate.wire=r.transport.client
+        if r.virtual:
+            candidate.wire=r.transport.client;candidate.wire_failure=r.invalidate_read
         r.heartbeat_due=0.0;r.pc_heartbeat=None;r.heartbeat_status="waiting"
         r.sim_plc=candidate;r.telegram=snapshot;r.transfer_receipts=[];r.sim_writes={};r.pending_ack=None
         r.audit.add(user["name"],"simulator array map applied")

@@ -88,6 +88,7 @@ class SimPLC:
         self.memory={} if memory is None else dict(memory)
         self.write_guard=None
         self.wire=None
+        self.wire_failure=None
         self.digital_cache=self.plan.digital.decode({}, False)
         self.analog_cache=self.plan.analog.decode({},False)
         self.digital_overrides={}
@@ -249,7 +250,10 @@ class SimPLC:
                 if before_commit:before_commit()
                 await self.wire.write_block(addr,payload)
             for group,transfers in operations:
-                await write_verified(transfers,wire_write,self.wire.read_block)
+                try:await write_verified(transfers,wire_write,self.wire.read_block)
+                except Exception:
+                    if self.wire_failure:self.wire_failure()
+                    raise
                 receipts.extend({"group":group,"address":t.address,"count":len(t.payload),"verified":True} for t in transfers)
             self.last_transfers=receipts
             return receipts

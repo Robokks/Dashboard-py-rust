@@ -408,6 +408,16 @@
           "name": "cycle_time_ms",
           "address": "D1656",
           "type": "uint64"
+        },
+        {
+          "name": "lh_servo_press_load",
+          "address": "D1660",
+          "type": "real32"
+        },
+        {
+          "name": "rh_servo_press_load",
+          "address": "D1662",
+          "type": "real32"
         }
       ]
     },
