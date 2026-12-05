@@ -36,3 +36,23 @@ def test_real_read_uses_configured_blocks_not_demo_addresses():
     assert plc.commissioning_errors()
     m["rows"].append(dict(sheet="PCWrite",name="Bad",address="D4000",type="uint16",count=1,source="pc_heartbeat"))
     with pytest.raises(ValueError,match="overlaps"):RealPLC(m)
+
+
+def test_real_tcp_without_map_never_reads_or_writes():
+    plc=RealPLC({"blocks":{},"rows":[]});t=RealTransport("192.168.5.1",5015,1);calls=[]
+    async def connect():calls.append("connect")
+    async def unexpected(*args):raise AssertionError("No address configured")
+    t.client=SimpleNamespace(connect=connect,read_block=unexpected,allow_write=False)
+    result=asyncio.run(t.exchange({"action":"poll"},plc))
+    assert calls==["connect"] and result["tcp_connected"] and not result["data_available"]
+    assert not result["faults_available"] and result["sequence_on"] is None
+    assert plc.commissioning_errors()
+
+def test_partial_real_map_reads_only_configured_telegram():
+    m={"blocks":{"telegram":{"array_address":"D4000[2]","word_order":"low_first"}},"rows":[dict(sheet="Telegram",name="Step",index=0,type="uint16",count=1,source="step")]}
+    plc=RealPLC(m);t=RealTransport("192.168.5.1",5015,1);calls=[]
+    async def read(addr,count):calls.append((addr,count));return (12,0)
+    t.client=SimpleNamespace(read_block=read,allow_write=False)
+    result=asyncio.run(t.exchange({"action":"poll"},plc))
+    assert calls==[("D4000",2)] and result["step"]==12 and result["data_available"]
+    assert not result["faults_available"] and plc.commissioning_errors()

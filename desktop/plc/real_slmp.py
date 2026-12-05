@@ -13,7 +13,7 @@ EVENTS={"pc_heartbeat","pc_ack","serial","part","model","timestamp","fault_reset
 class RealPLC(SimPLC):
     real=True
     def __init__(self,mapping):
-        self.mapping=deepcopy(mapping);self.plan=compile_map(mapping)
+        self.mapping=deepcopy(mapping);self.plan=compile_map(mapping,partial=True)
         self.memory={};self.write_guard=None;self.wire=None;self.wire_failure=None
         self.digital_cache=self.plan.digital.decode({},False);self.analog_cache=self.plan.analog.decode({},False)
         self.last_transfers=[];self.report_plans=self.compile_reports();self.aliases={}
@@ -27,6 +27,7 @@ class RealPLC(SimPLC):
     def validate_write_ranges(self):
         read_points=set(self.plan.analog.points)
         for p in (self.plan.telegram,self.plan.fault,*self.report_plans):
+            if p is None:continue
             read_points.update(("D",address(p.start)+i) for i in range(p.count))
         for c in self.plan.digital.channels:read_points.add((c.device,c.point))
         for dev,start,count in self.plan.digital.arrays.values():read_points.update((dev,start+i) for i in range(count))
@@ -48,6 +49,7 @@ class RealPLC(SimPLC):
     def commissioning_errors(self):
         missing=REQUIRED-set(self.aliases)
         errors=["Missing Telegram bindings: "+", ".join(sorted(missing))] if missing else []
+        if self.plan.fault is None:errors.append("Fault array is not configured")
         fields={r["source"] or r["name"]:r for r in self.mapping["rows"] if r["sheet"]=="PCWrite"}
         absent=EVENTS-set(fields)
         if absent:errors.append("Missing PCWrite bindings: "+", ".join(sorted(absent)))
@@ -78,11 +80,12 @@ class RealTransport:
         if action["action"] not in ("poll","ack","fault_ack"):raise ValueError("Machine control is owned by physical PLC")
         async with self.lock:
             plan=plc.plan
-            words=await self.client.read_block(plan.telegram.start,plan.telegram.count)
-            faults=await self.client.read_block(plan.fault.start,plan.fault.count)
+            words=await self.client.read_block(plan.telegram.start,plan.telegram.count) if plan.telegram else ()
+            faults=await self.client.read_block(plan.fault.start,plan.fault.count) if plan.fault else ()
             decoded=plan.decode(words,faults)
-            cache={("D",address(plan.telegram.start)+i):v for i,v in enumerate(words)}
-            cache.update({("D",address(plan.fault.start)+i):v for i,v in enumerate(faults)})
+            cache={}
+            for block,raw in ((plan.telegram,words),(plan.fault,faults)):
+                if block:cache.update({("D",address(block.start)+i):v for i,v in enumerate(raw)})
             points=set(plan.analog.points)
             for p in plc.report_plans:points.update(("D",address(p.start)+i) for i in range(p.count))
             cache=await plan.digital.acquire_cache(self.client.read_block,cache,points)
@@ -91,11 +94,15 @@ class RealTransport:
                 if k in values:
                     if type(values[k]) is not int or values[k] not in (0,1):raise ValueError("Invalid PLC Boolean flag: "+k)
                     values[k]=bool(values[k])
+            # No configured reads: establish TCP only, without probing an invented register.
+            data_available=bool(cache)
+            if not data_available:await self.client.connect()
             connected=values.get("connected",True)
             self.revision+=1;plc.memory=cache
             plc.digital_cache=plan.digital.decode(cache,connected)
             plc.analog_cache=plan.analog.decode(cache,connected)
             return {**{k:None for k in SIGNALS|CONTROL.keys()},**values,
-                    "connected":connected,"revision":self.revision,"telegram_words":list(words),"fault_words":list(faults),
+                    "connected":connected,"tcp_connected":True,"data_available":data_available,
+                    "faults_available":plan.fault is not None,"revision":self.revision,"telegram_words":list(words),"fault_words":list(faults),
                     "mapped_tags":values,"digital_io":plc.digital_cache,"analog_io":plc.analog_cache,
                     "io":{**plc.digital_cache,**plc.analog_cache}}

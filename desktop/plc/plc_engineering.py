@@ -46,8 +46,8 @@ def save_connection(path,value):
     tmp.replace(path)
     return checked
 
-def export_plc_map(mapping):
-    mapping=validate_map(mapping)
+def export_plc_map(mapping,*,partial=False):
+    mapping=validate_map(mapping,partial=partial)
     book=Workbook()
     ws=book.active;ws.title="ReadBlocks";ws.append(BLOCK_HEADERS)
     for key,block in mapping["blocks"].items():
@@ -68,7 +68,7 @@ def export_plc_map(mapping):
             ws.column_dimensions[col].width=width
     out=BytesIO();book.save(out);book.close();return out.getvalue()
 
-def import_plc_map(data):
+def import_plc_map(data,*,partial=False):
     if len(data)>4*1024*1024:raise ValueError("Workbook exceeds 4 MB")
     with ZipFile(BytesIO(data)) as z:
         if len(z.infolist())>100 or sum(i.file_size for i in z.infolist())>32*1024*1024:
@@ -99,5 +99,5 @@ def import_plc_map(data):
                 local=group.lower() in result["blocks"] and group in ("Telegram","Fault","DI","DO","AI","AO")
                 if row["address" if local else "index"] is not None:raise ValueError("Use address or local index, not both")
                 result["rows"].append({"sheet":group,"name":row["name"],"type":row["type"],"count":row["count"],"source":row["source"] or "",("index" if local else "address"):row["index" if local else "address"]})
-        return validate_map(result)
+        return validate_map(result,partial=partial)
     finally:book.close()

@@ -77,8 +77,7 @@ class Runtime:
         self.real=connection["engine"]=="real_slmp"
         self.virtual=self.real or connection["engine"]=="virtual_slmp" or os.getenv("DASHBOARD_VIRTUAL_PLC")=="1"
         if self.real:
-            approved=MappingDraft(folder("plc")/"real-active-map.json",self.profile)
-            if not approved.path.exists():raise ValueError("Confirm and save a real PLC map before starting hardware mode")
+            approved=MappingDraft(folder("plc")/"real-active-map.json",self.profile,partial=True)
             self.sim_plc=RealPLC(approved.load())
         else:self.sim_plc=SimPLC(self.mapping_file.load() if self.mapping_file.path.exists() else demo_map(self.profile))
         self.sim_plc.write_guard=self.require_healthy_read
@@ -112,7 +111,7 @@ class Runtime:
         if pending:database_connection.activate(config_root,pending)
         self.command_task=asyncio.create_task(self.process_commands())
     def read_healthy(self):
-        return bool(self.last_good_read is not None and self.telegram.get("connected") and not self.error and not self.transport.broken and monotonic()-self.last_good_read<=max(0.5,3*self.profile["poll_ms"]/1000))
+        return bool(self.last_good_read is not None and self.telegram.get("connected") and self.telegram.get("data_available",True) and not self.error and not self.transport.broken and monotonic()-self.last_good_read<=max(0.5,3*self.profile["poll_ms"]/1000))
 
     def writes_enabled(self):
         return not self.real or self.transport.client.allow_write
@@ -147,7 +146,7 @@ class Runtime:
                 self.telegram=self.sim_plc.decode(snapshot)
             if not self.telegram.get("connected"):self.invalidate_read()
             elif action["action"]=="poll":self.last_good_read=monotonic();self.error=None
-            self.observe_prompts(self.telegram)
+            self.observe_prompts(self.telegram if not self.real or self.telegram.get("faults_available") and not self.sim_plc.commissioning_errors() else {})
         return self.telegram
     def observe_prompts(self, telegram):
         self.popup_manager.observe(self.settings.value, telegram)
@@ -230,7 +229,7 @@ class Runtime:
                 s=await self.exchange({"action":"poll","dt_ms":self.profile["poll_ms"]})
                 if self.virtual and s["connected"]:
                     if s["sequence_on"] and not self.sequence_actor:self.sequence_actor=self.operator_actor
-                    if was_running and not s["sequence_on"]:
+                    if was_running and s["sequence_on"] is False:
                         async with self.lock:
                             self.logger.submit(s,self.test)
                             if self.test:await self.db(self.store.end,self.test["id"])
@@ -245,7 +244,7 @@ class Runtime:
                                 if await self.sim_plc.heartbeat(next_value):self.pc_heartbeat=next_value;self.heartbeat_status="writing"
                                 else:self.heartbeat_status="unmapped"
                             except (ValueError,RuntimeError) as exc:self.heartbeat_status=str(exc)
-                if s["connected"]:
+                if s["connected"] and s.get("faults_available",True):
                     active={x for x in s["faults"] if x!=-1}
                     self.faults.intersection_update(active)
                     for fid in active-self.faults-self.fault_pending:
@@ -259,7 +258,8 @@ class Runtime:
                         field="part" if self.settings.value["barcode"]["scan_order"]=="part_serial" and "part" not in self.scan_fields else "serial"
                         if field not in self.scan_fields:self.scan_fields[field]=value
                     event=self.scanner.take()
-                self.logger.submit(s,self.test)
+                if not self.real or (s.get("data_available") and s.get("sequence_on") is not None):
+                    self.logger.submit(s,self.test)
                 self.error=None
             except asyncio.CancelledError:raise
             except Exception as e:
@@ -418,7 +418,7 @@ class Runtime:
                 await asyncio.sleep(.1)
         raise RuntimeError("Acknowledgement verification failed")
     def state(self):
-        return {"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":{**self.telegram,"io":self.io_diagnostics.read(self.sim_plc,self.telegram,self.read_healthy())},"active_fault_details":self.fault_catalog.active(self.telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
+        return {"tcp_connected":bool(self.telegram.get("tcp_connected",self.telegram.get("connected")) and not self.error),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":{**self.telegram,"io":self.io_diagnostics.read(self.sim_plc,self.telegram,self.read_healthy())},"active_fault_details":self.fault_catalog.active(self.telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
         """Release every started resource, including after partial startup failure."""
         errors=[]
@@ -865,8 +865,8 @@ async def plc_connection(user=Depends(require("configure"))):
     draft=load_connection(draft_path) if draft_path.exists() else None
     return {"configuration":configured,
             "draft":draft if draft!=configured else None,
-            "map_saved":(folder/"slmp-map-draft.json").is_file(),
-            "connection_api_revision":2,
+            "map_saved":(folder/"real-active-map.json").is_file(),
+            "connection_api_revision":3,
             "active_mode":"real_slmp" if r.real else "virtual_slmp" if r.virtual else "simulator",
             "hardware_enabled":r.real,"writes_enabled":r.writes_enabled(),
             "commissioning_errors":r.sim_plc.commissioning_errors() if r.real else []}
@@ -893,14 +893,12 @@ async def update_plc_connection(a:dict,user=Depends(require("configure"))):
         if r.telegram.get("sequence_on") or r.test or r.pending_ack or r.logger.status()["state"]=="recording":
             raise HTTPException(409,"Finish the test, pending handshake and logging before applying communication settings")
         try:
-            a=dict(a);confirmed=a.pop("confirm_real_map",False)
+            a=dict(a);a.pop("confirm_real_map",None)
             checked=validate_connection(a)
             if checked["engine"]=="real_slmp":
                 if user["role"]!="Admin":raise HTTPException(403,"Administrator approval required for real PLC mode")
-                draft=MappingDraft(r.layout.folder("plc")/"slmp-map-draft.json",r.profile)
-                if confirmed is not True or not draft.path.exists():raise ValueError("Save your actual PLC tag map and confirm addresses before selecting Real PLC")
-                candidate=RealPLC(draft.load())
-                MappingDraft(r.layout.folder("plc")/"real-active-map.json",r.profile).save(candidate.mapping)
+                # Network configuration is independent of the hardware tag map.
+                # RealTransport always starts with writes disabled.
             if r.real:r.invalidate_read()
             result=save_connection(r.layout.folder("plc")/"plc-connection.json",checked)
             # Draft cleanup is optional; failure must not undo successful activation.
@@ -955,7 +953,7 @@ async def demo_io_map(user=Depends(require("configure"))):
 async def tag_editor(user=Depends(require("configure"))):
     r=app.state.runtime
     draft=MappingDraft(r.layout.folder("plc")/"slmp-map-draft.json",r.profile)
-    return {"simulator":r.settings.value["tags"],"slmp":draft.load() if draft.path.exists() else demo_map(r.profile),"slmp_saved":draft.path.exists(),"active":r.sim_plc.mapping,"real":r.real}
+    return {"simulator":r.settings.value["tags"],"slmp":draft.load() if draft.path.exists() else demo_map(r.profile),"slmp_saved":draft.path.exists(),"hardware":MappingDraft(r.layout.folder("plc")/"real-active-map.json",r.profile,partial=True).load(),"active":r.sim_plc.mapping,"real":r.real}
 
 @app.put("/api/tags/editor")
 async def save_tag_editor(a:dict,user=Depends(require("configure"))):
@@ -970,6 +968,11 @@ async def save_tag_editor(a:dict,user=Depends(require("configure"))):
             elif a["mode"]=="slmp":
                 draft=MappingDraft(r.layout.folder("plc")/"slmp-map-draft.json",r.profile)
                 draft.save(a["value"])
+            elif a["mode"]=="hardware":
+                if user["role"]!="Admin":raise HTTPException(403,"Administrator required")
+                candidate=RealPLC(a["value"])
+                MappingDraft(r.layout.folder("plc")/"real-active-map.json",r.profile,partial=True).save(candidate.mapping)
+                if r.real:r.invalidate_read()
             else:raise ValueError("Unknown mapping mode")
         except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
         r.audit.add(user["name"],"tag mapping saved",a["mode"])
@@ -1004,6 +1007,9 @@ async def tags_export(mode:str="simulator",user=Depends(require("configure"))):
         draft=MappingDraft(r.layout.folder("plc")/"slmp-map-draft.json",r.profile)
         content=await asyncio.to_thread(export_plc_map,draft.load() if draft.path.exists() else demo_map(r.profile))
         name="PLC_SLMP_Tags.xlsx"
+    elif mode=="hardware":
+        draft=MappingDraft(r.layout.folder("plc")/"real-active-map.json",r.profile,partial=True)
+        content=await asyncio.to_thread(partial(export_plc_map,partial=True),draft.load());name="PLC_Real_Tags.xlsx"
     elif mode=="simulator":
         content=await asyncio.to_thread(export_tags,r.settings.value["tags"]);name="PLC_Tags.xlsx"
     else:raise HTTPException(400,"Unknown workbook mode")
@@ -1016,14 +1022,22 @@ async def tags_import(request:Request,mode:str="simulator",user=Depends(require(
     async for chunk in request.stream():
         data.extend(chunk)
         if len(data)>4*1024*1024:raise HTTPException(413,"Workbook too large")
-    if mode not in ("simulator","slmp"):raise HTTPException(400,"Unknown workbook mode")
-    try:rows=await asyncio.to_thread(import_plc_map if mode=="slmp" else import_tags,bytes(data))
+    if mode not in ("simulator","slmp","hardware"):raise HTTPException(400,"Unknown workbook mode")
+    if mode=="hardware" and user["role"]!="Admin":raise HTTPException(403,"Administrator required")
+    parser=partial(import_plc_map,partial=True) if mode=="hardware" else import_plc_map if mode=="slmp" else import_tags
+    try:
+        rows=await asyncio.to_thread(parser,bytes(data))
+        if mode=="hardware":RealPLC(rows)
     except ValueError as e:raise HTTPException(400,str(e))
     except Exception:raise HTTPException(400,"Invalid tag workbook")
     async with r.lock:
         if r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":raise HTTPException(409,"Finish active logging first")
         if mode=="slmp":
             MappingDraft(r.layout.folder("plc")/"slmp-map-draft.json",r.profile).save(rows)
+            count=len(rows["rows"])
+        elif mode=="hardware":
+            MappingDraft(r.layout.folder("plc")/"real-active-map.json",r.profile,partial=True).save(rows)
+            if r.real:r.invalidate_read()
             count=len(rows["rows"])
         else:
             r.settings.save({**r.settings.value,"tags":rows});count=len(rows)

@@ -3,12 +3,13 @@ applyTheme();window.addEventListener('storage',applyTheme);
 const groups=[['Calibration','Calibration'],['SystemSetup','System setup'],['TripLimits','Trip limits'],['Recipe','Profile / recipe'],['PCWrite','PLC write'],['Telegram','Telegram'],['DI','Digital inputs (DI)'],['DO','Digital outputs (DO)'],['AI','Analog inputs (AI)'],['AO','Analog outputs (AO)'],['Report','Report'],['Fault','Fault array']];
 const simTypes=['real','integer','boolean','string'], slmpTypes=['real32','int16','uint16','int32','uint32','int64','uint64','boolean','string'];
 let state=null,mode='simulator',group='Calibration',dirty=false,busy=false;
-const rows=()=>mode==='simulator'?state.simulator:state.slmp.rows;
-const digital=()=>mode==='slmp'&&['DI','DO'].includes(group);
-const analog=()=>mode==='slmp'&&['AI','AO'].includes(group);
-const block=()=>mode==='slmp'&&['Telegram','Fault','DI','DO','AI','AO'].includes(group)?state.slmp.blocks[group.toLowerCase()]:null;
+const currentMap=()=>mode==='hardware'?state.hardware:state.slmp;
+const rows=()=>mode==='simulator'?state.simulator:currentMap().rows;
+const digital=()=>mode!=='simulator'&&['DI','DO'].includes(group);
+const analog=()=>mode!=='simulator'&&['AI','AO'].includes(group);
+const block=()=>mode!=='simulator'&&['Telegram','Fault','DI','DO','AI','AO'].includes(group)?currentMap().blocks[group.toLowerCase()]:null;
 const legacyDigital=()=>digital()&&!block()&&rows().some(r=>r.sheet===group&&'address' in r);
-const arrayMode=()=>Boolean(block())||(digital()&&!legacyDigital())||(analog()&&!rows().some(r=>r.sheet===group&&'address' in r));
+const arrayMode=()=>Boolean(block())||(mode==='hardware'&&['Telegram','Fault'].includes(group))||(digital()&&!legacyDigital())||(analog()&&!rows().some(r=>r.sheet===group&&'address' in r));
 function digitalArrayInfo(value){
   const m=/^([DM])([0-9]{1,7})\[([1-9][0-9]{0,2})\]$/.exec(value);
   if(!m||Number(m[3])>960)return null;
@@ -25,13 +26,13 @@ function field(row,key,kind='text'){
 function render(){
   $('demoIO').hidden=mode!=='slmp'||state.real;$('applySimulator').hidden=mode!=='slmp'||state.real;$('applySimulator').disabled=busy||dirty;
   $('tagGroups').replaceChildren();
-  for(const [id,label] of groups.filter(([id])=>mode==='slmp'||!['TripLimits','DI','DO','AI','AO'].includes(id))){
+  for(const [id,label] of groups.filter(([id])=>mode!=='simulator'||!['TripLimits','DI','DO','AI','AO'].includes(id))){
     const b=node('button',label);b.dataset.group=id;b.setAttribute('aria-current',id===group?'true':'false');
     b.onclick=()=>{group=id;render()};$('tagGroups').append(b);
   }
   $('groupTitle').textContent=groups.find(([id])=>id===group)[1];
-  $('mappingNote').textContent=mode==='simulator'?'Virtual simulator address namespace: SIM.*. Count = 1 for a scalar; greater than 1 for an array.':'SLMP engineering map. Save your actual addresses before configuring Real PLC. Simulator demo addresses are synthetic.';
-  if(mode==='slmp'&&group==='PCWrite')$('mappingNote').textContent='PC heartbeat: source pc_heartbeat, count 1, D uint16. Counts 0–1000 and repeats on healthy acquisition cycles. Replace legacy M Boolean mapping with verified D register.';
+  $('mappingNote').textContent=mode==='simulator'?'Virtual simulator address namespace: SIM.*. Count = 1 for a scalar; greater than 1 for an array.':mode==='hardware'?'Actual PLC map. Add only the groups and addresses you need. Save, then restart to acquire them.':'Virtual SLMP draft. Demo addresses are synthetic and never used automatically for real PLC.';
+  if(mode!=='simulator'&&group==='PCWrite')$('mappingNote').textContent='PC heartbeat: source pc_heartbeat, count 1, D uint16. Counts 0–1000 and repeats on healthy acquisition cycles. Replace legacy M Boolean mapping with verified D register.';
   if(analog()) $('mappingNote').textContent='Read-only numeric feedback. Map AI/AO to a D-word array or existing D address; Source can identify the Telegram tag for units. No output writes.';
   if(digital()) $('mappingNote').textContent=legacyDigital()?'Legacy individual addresses. Use Convert to array to consolidate compatible addresses. No output writes.':'Read the complete DI/DO array once per cycle; map each named signal to a zero-based bit index. Save and Apply to simulator.';
   const b=block(), useArray=arrayMode();$('blockConfig').hidden=!useArray;
@@ -46,7 +47,7 @@ function render(){
     arr.placeholder=digital()?'M100[64] or D1700[4]':'D1600[200]';
     const showLength=()=>{const info=digital()?digitalArrayInfo(arr.value):null;const match=/^D[0-9]{1,7}\[([1-9][0-9]{0,2})\]$/.exec(arr.value);$('arrayLength').value=digital()?(info?.capacity??'Invalid array'):(match&&Number(match[1])<=960?match[1]:'Invalid array')};
     arr.value=b?.array_address??'';order.value=b?.word_order??'low_first';showLength();
-    arr.oninput=()=>{if(digital()){if(!arr.value&&!rows().some(r=>r.sheet===group))delete state.slmp.blocks[group.toLowerCase()];else state.slmp.blocks[group.toLowerCase()]={array_address:arr.value}}else if(analog()){if(!arr.value&&!rows().some(r=>r.sheet===group))delete state.slmp.blocks[group.toLowerCase()];else state.slmp.blocks[group.toLowerCase()]={array_address:arr.value,word_order:order.value}}else b.array_address=arr.value;showLength();changed()};
+    arr.oninput=()=>{if(digital()){if(!arr.value&&!rows().some(r=>r.sheet===group))delete currentMap().blocks[group.toLowerCase()];else currentMap().blocks[group.toLowerCase()]={array_address:arr.value}}else if(analog()){if(!arr.value&&!rows().some(r=>r.sheet===group))delete currentMap().blocks[group.toLowerCase()];else currentMap().blocks[group.toLowerCase()]={array_address:arr.value,word_order:order.value}}else if(!arr.value&&!rows().some(r=>r.sheet===group)&&mode==='hardware')delete currentMap().blocks[group.toLowerCase()];else currentMap().blocks[group.toLowerCase()]={array_address:arr.value,word_order:order.value};showLength();changed()};
     order.oninput=()=>{if(!digital()&&block()){block().word_order=order.value;changed()}};
   }
   const list=rows().filter(r=>r.sheet===group);
@@ -55,7 +56,7 @@ function render(){
     for(const [key,type] of [['name','text'],[useArray?'index':'address',useArray?'number':'text'],['type','select'],['count','number'],['source','text']]){const td=node('td');td.append(field(r,key,type));tr.append(td)}
     const td=node('td'),del=node('button','Remove');del.setAttribute('aria-label','Remove row '+(i+1));del.onclick=()=>{rows().splice(rows().indexOf(r),1);changed();render()};td.append(del);tr.append(td);$('tagRows').append(tr);
   });
-  $('tagEmpty').hidden=list.length>0;$('tagSummary').textContent=rows().length+' tags'+(dirty?' • Unsaved changes':mode==='slmp'&&state.slmp_saved===false?' • Demo preview — not saved':' • Saved');
+  $('tagEmpty').hidden=list.length>0;$('tagSummary').textContent=rows().length+' tags'+(dirty?' • Unsaved changes':mode!=='simulator'&&state.slmp_saved===false?' • Demo preview — not saved':' • Saved');
   $('workbookActions').hidden=false;$('saveTags').disabled=busy||!dirty;$('addTag').disabled=busy;
 }
 async function load(){state=await api('/api/tags/editor');dirty=false;render()}
@@ -68,17 +69,17 @@ async function allowDiscard(){
 $('closeTool').onclick=async()=>{if(!busy&&await allowDiscard()){dirty=false;window.close()}};
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
 $('mappingMode').onchange=async()=>{if(!state||busy||!(await allowDiscard())){$('mappingMode').value=mode;return}const next=$('mappingMode').value;try{state=await api('/api/tags/editor');mode=next;dirty=false;group='Calibration';render()}catch(e){$('mappingMode').value=mode;warn(e)}};
-$('addTag').onclick=()=>{const local=arrayMode();if(digital()&&local&&!block())state.slmp.blocks[group.toLowerCase()]={array_address:''};if(analog()&&local&&!block())state.slmp.blocks[group.toLowerCase()]={array_address:'',word_order:'low_first'};const used=new Set(rows().filter(r=>r.sheet===group).map(r=>r.index));let index=0;while(digital()&&used.has(index))index++;rows().push({sheet:group,name:'',...(local?{index}:{address:mode==='simulator'?'SIM.':'D'}),type:mode==='simulator'?'real':digital()?'boolean':'real32',count:1,source:''});changed();render();$('tagRows').lastElementChild.querySelector('input').focus()};
+$('addTag').onclick=()=>{const local=arrayMode();if(digital()&&local&&!block())currentMap().blocks[group.toLowerCase()]={array_address:''};if((analog()||['Telegram','Fault'].includes(group))&&local&&!block())currentMap().blocks[group.toLowerCase()]={array_address:'',word_order:'low_first'};const used=new Set(rows().filter(r=>r.sheet===group).map(r=>r.index));let index=0;while(digital()&&used.has(index))index++;rows().push({sheet:group,name:'',...(local?{index}:{address:mode==='simulator'?'SIM.':'D'}),type:mode==='simulator'?'real':digital()?'boolean':'real32',count:1,source:''});changed();render();$('tagRows').lastElementChild.querySelector('input').focus()};
 $('convertDigital').onclick=()=>{
   if(!legacyDigital()||busy)return;
   const list=rows().filter(r=>r.sheet===group), parsed=list.map(r=>/^([DM])([0-9]+)(?:\.([0-9]+))?$/.exec(r.address));
   if(parsed.some(m=>!m)||!parsed.every(m=>m[1]===parsed[0][1]&&(m[1]==='M'?m[3]===undefined:m[3]!==undefined))){$('error').textContent='Cannot safely convert mixed devices or D 0/1 words. Recreate those mappings using an explicit packed array.';return;}
   const dev=parsed[0][1],start=Math.min(...parsed.map(m=>Number(m[2]))),count=Math.max(...parsed.map(m=>Number(m[2])))-start+1;
   if(count>960){$('error').textContent='Existing channels span more than 960 points. Keep the legacy map or reassign in the PLC.';return;}
-  state.slmp.blocks[group.toLowerCase()]={array_address:dev+start+'['+count+']'};
+  currentMap().blocks[group.toLowerCase()]={array_address:dev+start+'['+count+']'};
   list.forEach((r,i)=>{const m=parsed[i];r.index=(Number(m[2])-start)*(dev==='D'?16:1)+(dev==='D'?Number(m[3]):0);delete r.address});changed();render();$('error').textContent='Array created; verify start, length and indexes before saving.';
 };
-$('saveTags').onclick=async()=>{busy=true;$('saveTags').disabled=true;$('addTag').disabled=true;$('mappingMode').disabled=true;try{await api('/api/tags/editor','PUT',{mode,value:mode==='simulator'?state.simulator:state.slmp});await load();$('error').textContent='Configuration saved'}catch(e){warn(e)}finally{busy=false;$('mappingMode').disabled=false;render()}};
+$('saveTags').onclick=async()=>{busy=true;$('saveTags').disabled=true;$('addTag').disabled=true;$('mappingMode').disabled=true;try{await api('/api/tags/editor','PUT',{mode,value:mode==='simulator'?state.simulator:currentMap()});await load();$('error').textContent=mode==='hardware'?'Real PLC tags saved. Restart to acquire the updated map.':'Configuration saved'}catch(e){warn(e)}finally{busy=false;$('mappingMode').disabled=false;render()}};
 $('applySimulator').onclick=async()=>{if(dirty||busy)return;busy=true;render();try{await api('/api/tags/apply-simulator','POST',{});await load();$('error').textContent='Array mapping applied to simulator'}catch(e){warn(e)}finally{busy=false;render()}};
 $('exportTags').onclick=()=>{if(dirty){warn('Save configuration before exporting');return}download('/api/tags/workbook?mode='+mode)};
 $('importTags').onclick=async()=>{try{if(busy||!(await allowDiscard()))return;const f=$('tagFile').files[0];if(!f)throw Error('Select workbook');if(!window.confirm('Replace the saved '+mode.toUpperCase()+' mapping with this workbook?'))return;const r=await fetch('/api/tags/workbook?mode='+mode,{method:'PUT',body:f});if(!r.ok)throw Error((await r.json()).detail);await load();$('error').textContent='Workbook imported'}catch(e){warn(e)}};
@@ -89,29 +90,28 @@ const restartMessage='Backend version does not support offline PLC settings. Clo
 function connectionFields(){
   const isS7=$('plcProtocol').value==='s7',real=$('plcEngine').value==='real_slmp';
   $('slmpFields').hidden=isS7;$('s7Fields').hidden=!isS7;
-  $('confirmRealRow').hidden=!real||!mapSaved;$('confirmReal').required=false;
+  $('confirmRealRow').hidden=true;$('confirmReal').required=false;
   $('mapRequirement').hidden=!real;
-  $('mapRequirement').textContent=mapSaved?'SLMP map saved. Verify the actual addresses before applying.':'No SLMP map saved. Save connection settings now, then configure actual PLC addresses before applying.';
+  $('mapRequirement').textContent='Connection is independent of the tag map. Configured real PLC tags are read; no tags means TCP connection only.';
   $('openSlmpMap').hidden=!real;
-  $('applyConnection').disabled=connectionBusy||!connectionCompatible||(real&&(!mapSaved||!$('confirmReal').checked));
+  $('applyConnection').disabled=connectionBusy||!connectionCompatible;
   $('saveConnectionDraft').disabled=connectionBusy||!connectionCompatible;
 }
 $('confirmReal').onchange=connectionFields;
 $('plcEngine').onchange=()=>{if($('plcEngine').value==='virtual_slmp'){$('plcProtocol').value='slmp';$('slmp_ip').value='127.0.0.1'}if($('plcEngine').value==='real_slmp'){$('plcProtocol').value='slmp';if($('slmp_ip').value==='127.0.0.1')$('slmp_ip').value=''}$('confirmReal').checked=false;connectionFields()};
 $('plcProtocol').onchange=connectionFields;
-$('plcCommunication').onclick=async()=>{try{const response=await api('/api/plc/connection');connection=response.draft||response.configuration;mapSaved=response.map_saved===true;connectionCompatible=response.connection_api_revision===2||(Object.hasOwn(response,'draft')&&Object.hasOwn(response,'map_saved'));$('realWritePanel').hidden=response.active_mode!=='real_slmp';$('realWriteStatus').textContent=response.writes_enabled?'PC writes enabled':'Read-only · writes inhibited';$('realWriteIssues').textContent=(response.commissioning_errors||[]).join('; ');$('confirmReal').checked=false;$('plcProtocol').value=connection.protocol;$('plcEngine').value=connection.engine||'internal';for(const protocol of ['slmp','s7'])for(const key of Object.keys(connection[protocol]))$(protocol+'_'+key).value=connection[protocol][key];$('plcPoll').value=connection.poll_ms;$('plcTimeout').value=connection.timeout_ms;connectionFields();$('connectionError').textContent=!connectionCompatible?restartMessage:response.draft?'Offline settings saved; not applied.':'';$('connectionDialog').showModal()}catch(e){warn(e)}};
+$('plcCommunication').onclick=async()=>{try{const response=await api('/api/plc/connection');connection=response.draft||response.configuration;mapSaved=response.map_saved===true;connectionCompatible=response.connection_api_revision===3;$('realWritePanel').hidden=response.active_mode!=='real_slmp';$('realWriteStatus').textContent=response.writes_enabled?'PC writes enabled':'Read-only · writes inhibited';$('realWriteIssues').textContent=(response.commissioning_errors||[]).join('; ');$('confirmReal').checked=false;$('plcProtocol').value=connection.protocol;$('plcEngine').value=connection.engine||'internal';for(const protocol of ['slmp','s7'])for(const key of Object.keys(connection[protocol]))$(protocol+'_'+key).value=connection[protocol][key];$('plcPoll').value=connection.poll_ms;$('plcTimeout').value=connection.timeout_ms;connectionFields();$('connectionError').textContent=!connectionCompatible?restartMessage:response.draft?'Offline settings saved; not applied.':'';$('connectionDialog').showModal()}catch(e){warn(e)}};
 $('cancelConnection').onclick=()=>$('connectionDialog').close();
 function connectionValues(){return {engine:$('plcEngine').value,protocol:$('plcProtocol').value,slmp:{ip:$('slmp_ip').value.trim(),port:Number($('slmp_port').value)},s7:{ip:$('s7_ip').value.trim(),port:Number($('s7_port').value),rack:Number($('s7_rack').value),slot:Number($('s7_slot').value)},poll_ms:Number($('plcPoll').value),timeout_ms:Number($('plcTimeout').value)}}
 async function saveCommunication(apply){
   if(connectionBusy||!$('connectionForm').reportValidity())return;
   if(!connectionCompatible){$('connectionError').textContent=restartMessage;return}
-  if(apply&&dirty){$('connectionError').textContent='Save tag configuration first';return}
-  if(apply&&$('plcEngine').value==='real_slmp'&&(!mapSaved||!$('confirmReal').checked))return;
+  // Unsaved tag edits do not prevent saving network settings.
   connectionBusy=true;connectionFields();
   try{
     const next=connectionValues();
     if(apply){
-      await api('/api/plc/connection','PUT',{...next,confirm_real_map:$('confirmReal').checked});
+      await api('/api/plc/connection','PUT',next);
       $('connectionDialog').close();$('error').textContent='Communication settings applied. Restart Dashboard when safely idle.';
     }else{
       await api('/api/plc/connection/draft','PUT',next);
@@ -123,15 +123,15 @@ async function saveCommunication(apply){
   }
   finally{connectionBusy=false;connectionFields()}
 }
-$('connectionForm').onsubmit=e=>{e.preventDefault();saveCommunication(false)};
-$('applyConnection').onclick=()=>saveCommunication(true);
+$('connectionForm').onsubmit=e=>{e.preventDefault();saveCommunication(true)};
+$('saveConnectionDraft').onclick=()=>saveCommunication(false);
 $('openSlmpMap').onclick=()=>{
   if(connectionBusy)return;
   $('connectionDialog').close();
-  if(mode!=='slmp'){$('mappingMode').value='slmp';$('mappingMode').dispatchEvent(new Event('change'))}
+  if(mode!=='hardware'){$('mappingMode').value='hardware';$('mappingMode').dispatchEvent(new Event('change'))}
 };
 
-$('demoIO').onclick=async()=>{if(busy||mode!=='slmp')return;try{const demo=await api('/api/tags/demo-io');if(!window.confirm('Add missing I/O groups using synthetic simulator addresses? Existing groups will not change. Never use these example addresses for hardware.'))return;let added=0;for(const g of ['DI','DO','AI','AO']){const k=g.toLowerCase();if(state.slmp.blocks[k]||rows().some(r=>r.sheet===g))continue;const list=demo.rows.filter(r=>r.sheet===g);if(demo.blocks[k])state.slmp.blocks[k]=demo.blocks[k];rows().push(...list);added+=list.length}if(added){changed();render()}$('error').textContent=added+' demo I/O channels added. Verify, save and apply to simulator.'}catch(e){warn(e)}};
+$('demoIO').onclick=async()=>{if(busy||mode!=='slmp')return;try{const demo=await api('/api/tags/demo-io');if(!window.confirm('Add missing I/O groups using synthetic simulator addresses? Existing groups will not change. Never use these example addresses for hardware.'))return;let added=0;for(const g of ['DI','DO','AI','AO']){const k=g.toLowerCase();if(currentMap().blocks[k]||rows().some(r=>r.sheet===g))continue;const list=demo.rows.filter(r=>r.sheet===g);if(demo.blocks[k])currentMap().blocks[k]=demo.blocks[k];rows().push(...list);added+=list.length}if(added){changed();render()}$('error').textContent=added+' demo I/O channels added. Verify, save and apply to simulator.'}catch(e){warn(e)}};
 
 async function setRealWrite(enable){if(enable&&!$('enableConfirm').checked){$('connectionError').textContent='Confirm isolated machine and verified map first';return}try{const result=await api('/api/plc/write-enable','PUT',enable?{enable:true,confirmed:true}:{enable:false});$('realWriteStatus').textContent=result.writes_enabled?'PC writes enabled':'Read-only · writes inhibited';$('enableConfirm').checked=false;$('connectionError').textContent=''}catch(e){$('connectionError').textContent=e.message}}
 $('enableRealWrite').onclick=()=>setRealWrite(true);$('disableRealWrite').onclick=()=>setRealWrite(false);

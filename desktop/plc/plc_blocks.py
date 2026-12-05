@@ -88,18 +88,18 @@ class BlockPlan:
 
 class PlcReadPlan:
     """Two contiguous reads per poll; decode locally, publish only complete pairs."""
-    def __init__(self, config, digital=None, analog=None):
+    def __init__(self, config, digital=None, analog=None, *, partial=False):
         self.digital = digital
         self.analog = analog
-        self.telegram = BlockPlan.compile(config["telegram"])
-        self.fault = BlockPlan.compile(config["fault"])
-        if len(self.fault.fields) != 1 or self.fault.fields[0] != Field("faults", 0, "int16", self.fault.count, self.fault.fields[0].word_order):
+        self.telegram = BlockPlan.compile(config["telegram"]) if "telegram" in config or not partial else None
+        self.fault = BlockPlan.compile(config["fault"]) if "fault" in config or not partial else None
+        if self.fault and (len(self.fault.fields) != 1 or self.fault.fields[0] != Field("faults", 0, "int16", self.fault.count, self.fault.fields[0].word_order)):
             raise ValueError("Fault block must be a complete signed array")
 
     def decode(self, telegram_words, fault_words):
-        result = self.telegram.decode(telegram_words)
-        result["faults"] = self.fault.decode(fault_words)["faults"]
-        if self.fault.count == 1:
+        result = self.telegram.decode(telegram_words) if self.telegram else {}
+        result["faults"] = self.fault.decode(fault_words)["faults"] if self.fault else []
+        if self.fault and self.fault.count == 1:
             result["faults"] = [result["faults"]]
         return result
 

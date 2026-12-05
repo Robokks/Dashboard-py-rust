@@ -74,7 +74,7 @@ def main():
                 page.locator("#slmp_port").fill("5000")
                 page.locator("#saveConnectionDraft").click()
                 page.wait_for_function("document.querySelector('#connectionError').textContent.includes('Settings saved offline')")
-                assert page.locator("#applyConnection").is_disabled()
+                assert page.locator("#applyConnection").is_enabled()
                 page.screenshot(path=str(out/"plc-connection-draft.png"))
                 page.locator("#cancelConnection").click()
                 page.locator("#plcCommunication").click()

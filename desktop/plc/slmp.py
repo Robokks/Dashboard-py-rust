@@ -64,6 +64,17 @@ class SLMP3E:
             try:await asyncio.wait_for(writer.wait_closed(),self.timeout)
             except (OSError,TimeoutError):pass
 
+    async def connect(self):
+        """Open a TCP socket without sending any PLC read/write command."""
+        async with self.lock:
+            if self.writer is not None and not self.writer.is_closing() and not self.reader.at_eof():return
+            await self._close()
+            try:
+                self.reader,self.writer=await asyncio.wait_for(asyncio.open_connection(self.host,self.port),self.timeout)
+            except BaseException:
+                await self._close()
+                raise
+
     async def _exchange(self,packet,expected):
         async with self.lock:
             try:

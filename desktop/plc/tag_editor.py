@@ -41,11 +41,11 @@ def migrate(value):
             block["array_address"] = f'{block.pop("start")}[{block.pop("count")}]'
     return value
 
-def compile_map(value):
+def compile_map(value,*,partial=False):
     if not isinstance(value, dict) or set(value) != {"blocks", "rows"}:
         raise ValueError("Invalid SLMP map")
     blocks, rows = value["blocks"], value["rows"]
-    if not isinstance(blocks, dict) or not {"telegram", "fault"} <= set(blocks) or set(blocks) - {"telegram", "fault", "di", "do", "ai", "ao"}:
+    if not isinstance(blocks, dict) or (not partial and not {"telegram", "fault"} <= set(blocks)) or set(blocks) - {"telegram", "fault", "di", "do", "ai", "ao"}:
         raise ValueError("Both read arrays are required")
     if not isinstance(rows, list) or len(rows) > 10000:
         raise ValueError("Invalid mapping size")
@@ -81,6 +81,7 @@ def compile_map(value):
         seen.add((group,name))
         if local:
             idx = row["index"]
+            if group.lower() not in compiled:raise ValueError("Configure the read array for "+group)
             b = compiled[group.lower()]
             if kind not in WIDTHS or type(idx) is not int or not 0 <= idx < b["count"]:
                 raise ValueError("Invalid local word index or data type")
@@ -98,22 +99,23 @@ def compile_map(value):
             if addr.startswith("M") and kind != "boolean":
                 raise ValueError("M bit addresses require Boolean type")
     analog=AnalogReadPlan(compiled,rows)
-    return PlcReadPlan(compiled, digital=DigitalReadPlan(rows, digital_arrays), analog=analog)
+    return PlcReadPlan(compiled, digital=DigitalReadPlan(rows, digital_arrays), analog=analog, partial=partial)
 
-def validate_map(value):
-    compile_map(value)
+def validate_map(value,*,partial=False):
+    compile_map(value,partial=partial)
     return deepcopy(value)
 
 class MappingDraft:
-    def __init__(self, path, profile):
+    def __init__(self, path, profile, *, partial=False):
         self.path = path
-        self.default = default_map(profile)
+        self.partial=partial
+        self.default = {"blocks":{},"rows":[]} if partial else default_map(profile)
 
     def load(self):
-        return validate_map(migrate(json.loads(self.path.read_text(encoding="utf8"))) if self.path.exists() else self.default)
+        return validate_map(migrate(json.loads(self.path.read_text(encoding="utf8"))) if self.path.exists() else self.default,partial=self.partial)
 
     def save(self, value):
-        checked = validate_map(value)
+        checked = validate_map(value,partial=self.partial)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(checked, indent=2), encoding="utf8")
         tmp.replace(self.path)
