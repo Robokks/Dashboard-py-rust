@@ -6,6 +6,7 @@ from .tag_editor import compile_map
 from .plc_blocks import address,WIDTHS
 from .plc_transactions import split_address
 from .slmp import SLMP3E
+from .group_quality import GroupAcquisition,compile_groups
 
 REQUIRED={"sequence_on","bench_status","machine_mode","step","heartbeat","pc_command","pc_ack","request_id","popup_id","interlock_id"}
 EVENTS={"pc_heartbeat","pc_ack","serial","part","model","timestamp","fault_reset"}
@@ -24,6 +25,7 @@ class RealPLC(SimPLC):
             if source in self.aliases:raise ValueError("Duplicate Telegram source binding: "+source)
             self.aliases[source]=name
         self.validate_write_ranges()
+        self.acquisition=GroupAcquisition(compile_groups(self))
     def validate_write_ranges(self):
         read_points=set(self.plan.analog.points)
         for p in (self.plan.telegram,self.plan.fault,*self.report_plans):
@@ -65,6 +67,8 @@ class RealPLC(SimPLC):
         if len(result)!=len(values):raise ValueError("Missing configured PC write event")
         return result
     def report(self,snapshot):
+        if self.report_plans and self.acquisition.status["Report"]["quality"]!="good":
+            raise ValueError("Report group readback unavailable")
         return {k:v for p in self.report_plans for k,v in p.decode([self.memory["D",address(p.start)+i] for i in range(p.count)]).items()}
 
 class RealTransport:
@@ -80,29 +84,33 @@ class RealTransport:
         if action["action"] not in ("poll","ack","fault_ack"):raise ValueError("Machine control is owned by physical PLC")
         async with self.lock:
             plan=plc.plan
-            words=await self.client.read_block(plan.telegram.start,plan.telegram.count) if plan.telegram else ()
-            faults=await self.client.read_block(plan.fault.start,plan.fault.count) if plan.fault else ()
-            decoded=plan.decode(words,faults)
-            cache={}
-            for block,raw in ((plan.telegram,words),(plan.fault,faults)):
-                if block:cache.update({("D",address(block.start)+i):v for i,v in enumerate(raw)})
-            points=set(plan.analog.points)
-            for p in plc.report_plans:points.update(("D",address(p.start)+i) for i in range(p.count))
-            cache=await plan.digital.acquire_cache(self.client.read_block,cache,points)
-            values={**decoded,**{k:decoded[n] for k,n in plc.aliases.items()}}
+            acquisition=plc.acquisition
+            if not any(acquisition.groups.values()):await self.client.connect()
+            cache=await acquisition.acquire(self.client)
+            status=acquisition.status
+            def raw(group,block):
+                return [cache["D",address(block.start)+i] for i in range(block.count)] if block and status[group]["quality"]=="good" else []
+            words=raw("Telegram",plan.telegram);faults=raw("Fault",plan.fault)
+            decoded=plan.telegram.decode(words) if words else {}
+            fault_values=plan.fault.decode(faults)["faults"] if faults else []
+            if faults and plan.fault.count==1:fault_values=[fault_values]
+            values={**decoded,**{k:decoded[n] for k,n in plc.aliases.items() if n in decoded}}
+            # Process-value decoding is distinct from communication quality.
             for k in FLAGS:
-                if k in values:
-                    if type(values[k]) is not int or values[k] not in (0,1):raise ValueError("Invalid PLC Boolean flag: "+k)
-                    values[k]=bool(values[k])
-            # No configured reads: establish TCP only, without probing an invented register.
-            data_available=bool(cache)
-            if not data_available:await self.client.connect()
-            connected=values.get("connected",True)
+                if k in values:values[k]=bool(values[k]) if type(values[k]) is int and values[k] in (0,1) else None
+            connected=values.get("connected",True) if words else False
+            control_valid=all(values.get(k) is not None for k in REQUIRED if k in plc.aliases)
+            control_valid=control_valid and all(values.get(k) is not None for k in FLAGS if k in plc.aliases)
             self.revision+=1;plc.memory=cache
-            plc.digital_cache=plan.digital.decode(cache,data_available)
-            plc.analog_cache=plan.analog.decode(cache,data_available)
+            plc.digital_cache=plan.digital.decode(cache)
+            plc.analog_cache=plan.analog.decode(cache)
+            for g,rows in {**plc.digital_cache,**plc.analog_cache}.items():
+                if status[g]["quality"]!="good":
+                    for row in rows:row.update(value=None,raw=None,quality=status[g]["quality"])
             return {**{k:None for k in SIGNALS|CONTROL.keys()},**values,
-                    "connected":connected,"plc_ready_flag":values.get("connected"),"tcp_connected":True,"data_available":data_available,
-                    "faults_available":plan.fault is not None,"revision":self.revision,"telegram_words":list(words),"fault_words":list(faults),
+                    "connected":connected,"plc_ready_flag":values.get("connected"),"control_values_valid":control_valid,
+                    "tcp_connected":getattr(self.client,"connected",True),"data_available":any(s["quality"]=="good" for s in status.values()),
+                    "faults_available":status["Fault"]["quality"]=="good","faults":fault_values,
+                    "revision":self.revision,"telegram_words":words,"fault_words":faults,
                     "mapped_tags":values,"digital_io":plc.digital_cache,"analog_io":plc.analog_cache,
                     "io":{**plc.digital_cache,**plc.analog_cache}}

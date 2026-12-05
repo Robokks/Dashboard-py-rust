@@ -113,14 +113,21 @@ class Runtime:
         self.task=asyncio.create_task(self.poll());self.resource_task=asyncio.create_task(self.monitor())
         if pending:database_connection.activate(config_root,pending)
         self.command_task=asyncio.create_task(self.process_commands())
+    def group_quality(self):
+        if not self.real:return None
+        return self.sim_plc.acquisition.snapshot(self.transport.client.connected,max(0.5,3*self.profile["poll_ms"]/1000))
+
     def read_healthy(self):
         # On real hardware, SLMP read freshness is independent of any mapped
         # application-ready flag. That flag remains a separate write interlock.
-        link_ok=(self.transport.client.connected and self.telegram.get("data_available",False)) if self.real else self.telegram.get("connected")
+        if self.real:
+            groups=self.group_quality()
+            link_ok=bool(self.telegram.get("data_available") and all(g["quality"] in ("good","not_configured") for g in groups.values()))
+        else:link_ok=self.telegram.get("connected")
         return bool(self.last_good_read is not None and link_ok and not self.error and not self.transport.broken and monotonic()-self.last_good_read<=max(0.5,3*self.profile["poll_ms"]/1000))
 
     def control_ready(self):
-        return self.read_healthy() and self.telegram.get("connected") is True
+        return self.read_healthy() and self.telegram.get("connected") is True and (not self.real or self.telegram.get("control_values_valid") is True)
 
     def writes_enabled(self):
         return not self.real or self.transport.client.allow_write
@@ -159,11 +166,11 @@ class Runtime:
             if self.real:
                 if not self.telegram.get("data_available"):self.invalidate_read()
                 elif action["action"]=="poll":self.last_good_read=monotonic();self.error=None
-                if self.telegram.get("connected") is not True:
+                if not self.control_ready():
                     self.transport.client.allow_write=False
             elif not self.telegram.get("connected"):self.invalidate_read()
             elif action["action"]=="poll":self.last_good_read=monotonic();self.error=None
-            self.observe_prompts(self.telegram if not self.real or self.telegram.get("faults_available") and not self.sim_plc.commissioning_errors() else {})
+            self.observe_prompts(self.telegram if not self.real or self.control_ready() and self.telegram.get("faults_available") and not self.sim_plc.commissioning_errors() else {})
         return self.telegram
     def observe_prompts(self, telegram):
         self.popup_manager.observe(self.settings.value, telegram)
@@ -263,7 +270,7 @@ class Runtime:
                                 if await self.sim_plc.heartbeat(next_value):self.pc_heartbeat=next_value;self.heartbeat_status="writing"
                                 else:self.heartbeat_status="unmapped"
                             except (ValueError,RuntimeError) as exc:self.heartbeat_status=str(exc)
-                if s["connected"] and s.get("faults_available",True):
+                if (s["connected"] if not self.real else self.group_quality()["Fault"]["quality"]=="good") and s.get("faults_available",True):
                     active={x for x in s["faults"] if x!=-1}
                     self.faults.intersection_update(active)
                     for fid in active-self.faults-self.fault_pending:
@@ -277,7 +284,7 @@ class Runtime:
                         field="part" if self.settings.value["barcode"]["scan_order"]=="part_serial" and "part" not in self.scan_fields else "serial"
                         if field not in self.scan_fields:self.scan_fields[field]=value
                     event=self.scanner.take()
-                if not self.real or (s.get("data_available") and s.get("sequence_on") is not None):
+                if not self.real or (self.read_healthy() and s.get("sequence_on") is not None):
                     self.logger.submit(s,self.test)
                 self.error=None
             except asyncio.CancelledError:raise
@@ -448,7 +455,11 @@ class Runtime:
     def state(self):
         client=getattr(self.transport,"client",None)
         tcp_connected=client.connected if self.virtual and client is not None else False
-        return {"tcp_connected":tcp_connected,"data_available":bool(self.telegram.get("data_available",self.last_good_read is not None)),"current_shift":self.shifts.current(),"slmp_data_valid":self.read_healthy(),"control_ready":self.control_ready(),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":{**self.telegram,"io":self.io_diagnostics.read(self.sim_plc,self.telegram,self.read_healthy())},"active_fault_details":self.fault_catalog.active(self.telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
+        quality=self.group_quality()
+        fault_good=quality is None or quality["Fault"]["quality"]=="good"
+        telegram={**self.telegram,"io":self.io_diagnostics.read(self.sim_plc,self.telegram,self.read_healthy(),quality)}
+        if not fault_good:telegram.update(faults_available=False,faults=[])
+        return {"group_quality":quality,"tcp_connected":tcp_connected,"data_available":bool(self.telegram.get("data_available",self.last_good_read is not None)),"current_shift":self.shifts.current(),"slmp_data_valid":self.read_healthy(),"control_ready":self.control_ready(),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":telegram,"active_fault_details":self.fault_catalog.active(telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
         """Release every started resource, including after partial startup failure."""
         errors=[]
@@ -617,11 +628,14 @@ async def save_fault_catalog(request:Request,kind:str="csv",user=Depends(require
 async def read_io(user=Depends(require("view"))):
     r=app.state.runtime
     good=r.read_healthy()
-    return {"connected":good,"mode":"SIMULATION ONLY","groups":r.io_diagnostics.read(r.sim_plc,r.telegram,good)}
+    quality=r.group_quality()
+    connected=r.transport.client.connected if r.real else good
+    return {"connected":connected,"mode":"REAL SLMP" if r.real else "VIRTUAL SLMP" if r.virtual else "SIMULATION ONLY","group_quality":quality,"groups":r.io_diagnostics.read(r.sim_plc,r.telegram,good,quality)}
 
 @app.get("/api/io/config")
 async def get_io_config(user=Depends(require("configure"))):
     r=app.state.runtime
+    if r.real:raise HTTPException(409,"Configure real I/O in the PLC tag configuration")
     return r.io_diagnostics.mapping(r.sim_plc)
 
 @app.put("/api/io/config")

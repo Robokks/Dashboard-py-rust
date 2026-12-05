@@ -5,13 +5,13 @@ let latest=null,draft=[],closed=false,timer=null,saving=false;
 const format=v=>typeof v==='number'&&Number.isFinite(v)?v.toLocaleString('en-US',{maximumFractionDigits:4}):'—';
 function render(){
     const q=$('ioSearch').value.trim().toLowerCase(),health=$('ioHealth');
-    health.textContent=latest?.connected?'● SIMULATOR ONLINE':'● OFFLINE / STALE';health.dataset.state=latest?.connected?'ok':'error';
+    health.textContent=latest?.connected?'● '+(latest.mode||'PLC')+' CONNECTED':'● OFFLINE / STALE';health.dataset.state=latest?.connected?'ok':'error';
     for(const g of groups){
         const rows=latest?.groups?.[g]??[],visible=rows.filter(r=>(r.name+' '+r.address).toLowerCase().includes(q)),target=$( 'rows'+g),fragment=document.createDocumentFragment();
-        $('count'+g).textContent=visible.length+' / '+rows.length+' channels';
+        $('count'+g).textContent=visible.length+' / '+rows.length+' channels'+(latest?.group_quality?.[g]?' · '+latest.group_quality[g].quality.replaceAll('_',' ').toUpperCase():'');
         for(const r of visible){
             const tr=node('tr'),label=node('td'),name=node('strong',r.name),addr=node('small',r.address);addr.className='io-address';label.append(name,addr);tr.append(label);
-            const quality=latest.connected?r.quality:'stale',valid=quality==='good';
+            const quality=latest.connected?r.quality:'stale',valid=quality==='good'&&r.value!=null;
             if(g==='DI'||g==='DO'){
                 const td=node('td'),indicator=node('span',valid?(r.value?'ON':'OFF'):quality.toUpperCase());indicator.className='io-indicator';indicator.dataset.state=valid?(r.value?'on':'off'):quality;td.append(indicator);tr.append(td);
             }else{

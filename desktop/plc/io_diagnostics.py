@@ -80,7 +80,7 @@ class IODiagnostics:
         self.plans.clear()
         return deepcopy(checked)
 
-    def read(self,sim_plc,telegram,good):
+    def read(self,sim_plc,telegram,good,group_quality=None):
         groups={g:[] for g in GROUPS}
         for r in ([] if getattr(sim_plc,"real",False) else self.mapping(sim_plc)):
             g,kind=r["group"],r["type"]
@@ -120,8 +120,9 @@ class IODiagnostics:
         units={t["id"]:t["unit"] for t in self.profile["tags"]}
         for group in GROUPS:
             if active.get(group) or group in configured:
-                groups[group] = deepcopy(active.get(group,[])) if good else [
-                    {**row, "raw": None, "value": None, "quality": "stale"} for row in active.get(group,[])
+                quality=group_quality[group]["quality"] if group_quality is not None else ("good" if good else "stale")
+                groups[group] = deepcopy(active.get(group,[])) if quality=="good" else [
+                    {**row, "raw": None, "value": None, "quality": quality} for row in active.get(group,[])
                 ]
                 if group in ("AI","AO"):
                     for row in groups[group]:row["unit"]=units.get(row.get("source"),row.get("unit",""))

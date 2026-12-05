@@ -85,3 +85,50 @@ def test_real_ready_flag_false_does_not_stale_successful_reads():
             assert not r.read_healthy()
         finally:r.dbpool.shutdown()
     asyncio.run(scenario())
+
+
+def test_group_read_quality_isolation_and_recovery():
+    from desktop.plc.slmp import SLMPError
+    m={"blocks":{"telegram":{"array_address":"D4000[3]","word_order":"low_first"},
+                 "fault":{"array_address":"D4500[2]","word_order":"low_first"},
+                 "di":{"array_address":"M800[2]"},"do":{"array_address":"M900[2]"}},
+       "rows":[dict(sheet="Telegram",name="ready",index=0,type="uint16",count=1,source="connected"),
+               dict(sheet="Telegram",name="float",index=1,type="real32",count=1,source="pressure"),
+               dict(sheet="Fault",name="faults",index=0,type="int16",count=2,source="faults"),
+               dict(sheet="DI",name="Home",index=0,type="boolean",count=1,source=""),
+               dict(sheet="DO",name="Valve",index=0,type="boolean",count=1,source="")]}
+    async def scenario():
+        plc=RealPLC(m);t=RealTransport("192.168.5.1",5015,1)
+        fail=True
+        async def read(addr,count):
+            if fail and addr=="M800":raise SLMPError(0xC056)
+            return {"D4000":(0,0,0x7FC0),"D4500":(65535,65535),"M800":(False,False),"M900":(True,False)}[addr]
+        t.client=SimpleNamespace(read_block=read,connected=True,allow_write=True)
+        s=await t.exchange({"action":"poll"},plc)
+        q=plc.acquisition.snapshot(True,1)
+        assert q["Telegram"]["quality"]=="good" and s["pressure"] is None and s["connected"] is False
+        assert q["DI"]["quality"]=="invalid" and q["DO"]["quality"]=="good"
+        assert q["AI"]["quality"]=="not_configured" and s["faults"]==[-1,-1]
+        assert s["io"]["DI"][0]["value"] is None and s["io"]["DO"][0]["value"] is True
+        assert not t.client.allow_write
+        fail=False
+        await t.exchange({"action":"poll"},plc)
+        assert plc.acquisition.snapshot(True,1)["DI"]["quality"]=="good" and not t.client.allow_write
+        assert plc.acquisition.snapshot(False,1)["Telegram"]["quality"]=="stale"
+        assert plc.acquisition.snapshot(True,0)["Telegram"]["quality"]=="stale"
+    asyncio.run(scenario())
+
+def test_group_read_length_failure_does_not_hide_fault_feedback():
+    m={"blocks":{"telegram":{"array_address":"D4000[2]","word_order":"low_first"},
+                 "fault":{"array_address":"D4500[2]","word_order":"low_first"}},
+       "rows":[dict(sheet="Telegram",name="Step",index=0,type="uint16",count=1,source="step"),
+               dict(sheet="Fault",name="faults",index=0,type="int16",count=2,source="faults")]}
+    async def scenario():
+        plc=RealPLC(m);t=RealTransport("192.168.5.1",5015,1)
+        async def read(addr,count):return (0,) if addr=="D4000" else (65535,205)
+        t.client=SimpleNamespace(read_block=read,connected=True,allow_write=True)
+        s=await t.exchange({"action":"poll"},plc)
+        q=plc.acquisition.snapshot(True,1)
+        assert q["Telegram"]["quality"]=="invalid" and q["Fault"]["quality"]=="good"
+        assert s["faults"]==[-1,205] and s["step"] is None and not t.client.allow_write
+    asyncio.run(scenario())
