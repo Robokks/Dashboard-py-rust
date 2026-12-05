@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Download window | Dashboard</title><link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/download-window.css"></head>
 <body class="tool-window engineering-window download-window">
-<header class="tool-header"><div><h1>Download</h1><small>Transfer selected configuration to PLC</small></div><div class="download-actions"><button id="configureSources">File configuration</button><button id="closeTool">Exit</button></div></header>
+<header class="tool-header"><div><h1>Download</h1><small>Write selected configuration, read back and compare every PLC block</small></div><div class="download-actions"><button id="configureSources">File configuration</button><button id="closeTool">Exit</button></div></header>
 <main><section class="card download-profile-select"><label for="recipeName">Select profile</label><select id="recipeName"></select><span id="downloadHealth" class="diag-status" role="status">Waiting for PLC connection</span></section>
 <div class="download-layout"><section class="card" aria-labelledby="downloadGroupsTitle"><h2 id="downloadGroupsTitle">Download selection</h2><div class="download-groups">
 <label class="download-group"><input type="checkbox" id="dlCalibration"><strong>Calibration<small id="dlCalibrationPath"></small></strong><span class="diag-status" id="dlCalibrationStatus">Not sent</span></label>
@@ -13,4 +13,4 @@
 <label for="source_setup_trip">System Setup &amp; Trip Limits file</label><div class="source-row"><input id="source_setup_trip" placeholder="Select combined file"><button type="button" data-browse="setup_trip">Browse…</button></div>
 <div id="legacySources" hidden><p class="source-warning">Legacy external paths exist. Leave unchanged or explicitly clear them to use the saved Profile values / combined source.</p><label>Legacy setup<input id="source_setup"></label><label>Legacy trip limits<input id="source_trip_limits"></label><label>Legacy external profile<input id="source_profile"></label></div>
 <p class="muted">Paths are saved in download-sources.csv. Combined CSV columns: group, source, value_json. Blank uses existing internal group data, if available.</p><p id="sourceError" role="alert"></p><div class="download-actions"><button type="button" id="cancelSources">Cancel</button><button type="submit" id="saveSources" class="primary">Save configuration</button></div></form></dialog>
-<script type="module" src="/assets/tools/download.js?v=4"></script></body></html>
+<script type="module" src="/assets/tools/download.js?v=5"></script></body></html>

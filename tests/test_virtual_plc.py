@@ -96,7 +96,8 @@ def test_dashboard_lifecycle_over_real_slmp(tmp_path,monkeypatch):
                 r=c.post("/api/sim",json={"action":action,**kw})
                 assert r.status_code==200,r.text
                 return r.json()
-            send("download",recipe="DEMO",groups=["profile","setup","calibration","trip_limits"])
+            verified=send("download",recipe="DEMO",groups=["profile","setup","calibration","trip_limits"])
+            assert all(r["verified"] and r["status"]=="verified" and r["matched_count"]==r["count"] for r in verified["transfer_receipts"])
             assert memory.read("D",2000,4)==(1000,0,200,0)
             # The saved Profile catalog is the same source used for manual and barcode downloads.
             assert c.get("/tools/profile").status_code==200

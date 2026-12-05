@@ -65,3 +65,29 @@ def test_report_and_pc_read_groups_use_blocks():
     assert asyncio.run(groups.read("report",read))=={"result":[0,1,2,3]}
     assert asyncio.run(groups.read("pc_read",read))=={"status":[0,1,2],"other":[0,1]}
     assert calls==[("D100",4),("D20",3),("D50",2)]
+
+
+def test_readback_receipts_exact_mismatch_and_unattempted():
+    from desktop.plc_transactions import Transfer
+    blocks=[Transfer("D",100,(10,20)),Transfer("D",200,(30,40)),Transfer("M",20,(True,))]
+    receipts=[{"status":"not_sent","verified":False} for _ in blocks]
+    calls=[]
+    async def write(addr,payload):calls.append(("write",addr))
+    async def read(addr,count):
+        calls.append(("read",addr))
+        return (10,20) if addr=="D100" else (30,41)
+    with pytest.raises(RuntimeError,match="D200"):
+        asyncio.run(write_verified(blocks,write,read,receipts=receipts))
+    assert receipts[0]["verified"] and receipts[0]["matched_count"]==2
+    assert receipts[1]["status"]=="mismatch" and receipts[1]["mismatches"]==[{"address":"D201","expected":40,"actual":41}]
+    assert receipts[2]["status"]=="not_sent"
+    assert calls==[("write","D100"),("read","D100"),("write","D200"),("read","D200")]
+
+def test_readback_timeout_receipt():
+    from desktop.plc_transactions import Transfer
+    async def write(addr,payload):pass
+    async def read(addr,count):raise TimeoutError()
+    receipts=[{"status":"not_sent","verified":False}]
+    with pytest.raises(TimeoutError):
+        asyncio.run(write_verified([Transfer("D",10,(1,))],write,read,receipts=receipts))
+    assert receipts[0]["status"]=="readback_failed" and not receipts[0]["verified"]

@@ -6,7 +6,7 @@ No network connection or physical device access exists in this adapter.
 from copy import deepcopy
 from .tag_editor import compile_map, default_map
 from .plc_blocks import address, BlockPlan, WIDTHS
-from .plc_transactions import plan_writes, write_verified, split_address
+from .plc_transactions import plan_writes, write_verified, split_address, DownloadVerificationError
 
 GROUPS = {"profile":"Recipe","setup":"SystemSetup","calibration":"Calibration","trip_limits":"TripLimits"}
 # Synthetic addresses are for the demo only; not a site PLC address assignment.
@@ -235,12 +235,21 @@ class SimPLC:
 
     async def download(self,recipe,groups,events=None,*,before_commit=None):
         operations=self.prepare(recipe,groups)+self.prepare_events(events or {})
-        return await self.execute(operations, before_commit=before_commit)
+        receipts=[{"group":group,"address":t.address,"count":len(t.payload),"verified":False,"status":"not_sent"}
+                  for group,transfers in operations for t in transfers]
+        try:
+            return await self.execute(operations, before_commit=before_commit, download_receipts=receipts)
+        except Exception as exc:
+            if self.wire is None:
+                for receipt in receipts:
+                    if receipt["verified"]:receipt.update(status="not_committed",verified=False)
+            self.last_transfers=receipts
+            raise DownloadVerificationError(str(exc) or type(exc).__name__,receipts) from exc
 
     async def events(self,values,*,before_commit=None):
         return await self.execute(self.prepare_events(values), before_commit=before_commit)
 
-    async def execute(self,operations,*,before_commit=None):
+    async def execute(self,operations,*,before_commit=None,download_receipts=None):
         if self.write_guard:self.write_guard()
         if self.wire is not None:
             receipts=[]
@@ -249,12 +258,15 @@ class SimPLC:
                 if self.write_guard:self.write_guard()
                 if before_commit:before_commit()
                 await self.wire.write_block(addr,payload)
+            offset=0
             for group,transfers in operations:
-                try:await write_verified(transfers,wire_write,self.wire.read_block)
+                block_receipts=None if download_receipts is None else download_receipts[offset:offset+len(transfers)]
+                try:await write_verified(transfers,wire_write,self.wire.read_block,receipts=block_receipts)
                 except Exception:
                     if self.wire_failure:self.wire_failure()
                     raise
-                receipts.extend({"group":group,"address":t.address,"count":len(t.payload),"verified":True} for t in transfers)
+                receipts.extend(block_receipts if block_receipts is not None else [{"group":group,"address":t.address,"count":len(t.payload),"verified":True} for t in transfers])
+                offset+=len(transfers)
             self.last_transfers=receipts
             return receipts
         # All operations are prevalidated before any simulated write.
@@ -267,9 +279,12 @@ class SimPLC:
         async def read(addr,count):
             device,start=split_address(addr)
             return tuple(stage[device,start+i] for i in range(count))
+        offset=0
         for group,transfers in operations:
-            await write_verified(transfers,write,read)
-            receipts.extend({"group":group,"address":t.address,"count":len(t.payload),"verified":True} for t in transfers)
+            block_receipts=None if download_receipts is None else download_receipts[offset:offset+len(transfers)]
+            await write_verified(transfers,write,read,receipts=block_receipts)
+            receipts.extend(block_receipts if block_receipts is not None else [{"group":group,"address":t.address,"count":len(t.payload),"verified":True} for t in transfers])
+            offset+=len(transfers)
         if before_commit:
             before_commit()
         if self.write_guard:self.write_guard()

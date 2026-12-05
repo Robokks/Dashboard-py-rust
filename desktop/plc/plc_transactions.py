@@ -111,23 +111,43 @@ def plan_writes(fields,values,*,event=False,max_words=960,max_bits=960):
         result.append(item)
     return tuple(result)
 
-async def write_verified(transfers,write_block,read_block):
+class DownloadVerificationError(RuntimeError):
+    def __init__(self,message,receipts):
+        super().__init__(message)
+        self.receipts=receipts
+
+async def write_verified(transfers,write_block,read_block,*,receipts=None):
     """Execute one prevalidated operation with raw readback per block.
 
     Stop on failure; no automatic replay, ACK or rollback. Caller owns session,
     interlocks, sequencing, partial-write recovery and handshake semantics.
     """
-    for transfer in transfers:
-        await write_block(transfer.address,transfer.payload)
-        raw=await read_block(transfer.address,len(transfer.payload))
-        if transfer.device=="D":
-            received=checked_words(raw,len(transfer.payload))
-        else:
-            if not isinstance(raw,(list,tuple)) or len(raw)!=len(transfer.payload) or any(type(x) is not bool for x in raw):
-                raise ValueError("Invalid bit block readback")
-            received=tuple(raw)
-        if received!=transfer.payload:
-            raise RuntimeError("PLC block readback mismatch")
+    for i,transfer in enumerate(transfers):
+        receipt=receipts[i] if receipts is not None else None
+        try:
+            if receipt is not None:receipt["status"]="writing"
+            await write_block(transfer.address,transfer.payload)
+            if receipt is not None:receipt["status"]="reading_back"
+            raw=await read_block(transfer.address,len(transfer.payload))
+            if transfer.device=="D":
+                received=checked_words(raw,len(transfer.payload))
+            else:
+                if not isinstance(raw,(list,tuple)) or len(raw)!=len(transfer.payload) or any(type(x) is not bool for x in raw):
+                    raise ValueError("Invalid bit block readback")
+                received=tuple(raw)
+            if received!=transfer.payload:
+                if receipt is not None:
+                    mismatches=[{"address":transfer.device+str(transfer.start+j),"expected":expected,"actual":actual}
+                                for j,(expected,actual) in enumerate(zip(transfer.payload,received)) if expected!=actual]
+                    receipt.update(status="mismatch",mismatch_count=len(mismatches),mismatches=mismatches[:20])
+                raise RuntimeError("PLC block readback mismatch at "+transfer.address)
+            if receipt is not None:receipt.update(status="verified",verified=True,matched_count=len(received))
+        except Exception as exc:
+            if receipt is not None:
+                if receipt["status"]=="writing":receipt["status"]="write_unconfirmed"
+                elif receipt["status"]=="reading_back":receipt["status"]="readback_failed"
+                receipt["error"]=str(exc) or type(exc).__name__
+            raise
 
 class WordReadGroups:
     """Explicit named contiguous read groups, compiled at startup."""

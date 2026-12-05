@@ -4,7 +4,7 @@ export const node=(tag,text)=>{const el=document.createElement(tag);el.textConte
 export async function api(path,method="GET",body,signal){
     const r=await fetch(path,{method,signal,headers:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});
     if(r.status===401&&location.pathname!=='/login'&&path!=='/api/login'){location.replace('/login');throw Error('Login required')}
-    if(!r.ok){let msg='Request failed ('+r.status+')';try{msg=(await r.json()).detail||msg}catch{}throw Error(msg)}
+    if(!r.ok){let msg='Request failed ('+r.status+')',detail;try{detail=(await r.json()).detail;msg=typeof detail==='string'?detail:detail?.message||msg}catch{}const err=Error(msg);err.detail=detail;throw err}
     return r.json();
 }
 export function table(id,items){$(id).replaceChildren(...items.map(([k,v])=>{let tr=node('tr');tr.append(node('td',k),node('td',typeof v==='object'?JSON.stringify(v):v));return tr}))}

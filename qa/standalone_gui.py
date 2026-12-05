@@ -101,8 +101,8 @@ def main():
                 page.wait_for_function("document.querySelector('#error').textContent.includes('Configuration saved')")
                 page.screenshot(path=str(out/"virtual-demo-tag-map.png"))
                 page.locator("#mappingMode").select_option("hardware")
-                assert page.locator("#demoTags").is_hidden()
-                assert page.locator("#tagRows tr").count()==0
+                page.locator("#demoTags").wait_for(state="hidden")
+                page.wait_for_function("document.querySelectorAll('#tagRows tr').length===0")
                 page.goto(url+"/tools/diag")
                 page.locator("#rawTCPButton").click()
                 page.locator("#rawStart").click()
@@ -125,7 +125,7 @@ def main():
                 page.locator("#saveShifts").click()
                 page.wait_for_function("document.querySelector('#error').textContent.includes('Configuration saved')")
                 page.reload()
-                assert page.get_by_label("Shift name 1",exact=True).input_value()=="Morning"
+                page.wait_for_function("document.querySelector('[aria-label=\\\"Shift name 1\\\"]')?.value==='Morning'")
                 page.screenshot(path=str(out/"shift-configuration.png"))
                 page.goto(url+"/tools/database");page.locator("#backend").wait_for()
                 page.locator("#testConnection").click()

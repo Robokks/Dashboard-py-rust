@@ -35,6 +35,7 @@ from .configuration.download_sources import load_sources, save_sources, retrieve
 from .configuration import recipe_profiles
 from .plc.plc_engineering import load_connection, save_connection, export_plc_map, import_plc_map
 from .plc.sim_plc import SimPLC, demo_map, next_heartbeat
+from .plc.plc_transactions import DownloadVerificationError
 from .plc.virtual_slmp import VirtualTransport
 from .plc.real_slmp import RealPLC,RealTransport
 from .plc.plc_engineering import validate_connection
@@ -316,9 +317,14 @@ class Runtime:
                         if any(len(x)>100 for x in component):raise ValueError("Component identifier too long")
                         recipe_name=choose_recipe(self.settings.value,serial,component[1])
                         recipe=await self.selected_recipe(recipe_name,["profile"])
-                        self.transfer_receipts=await self.sim_plc.download(
-                            recipe,["profile"],{"serial":component[0],"part":component[1],"model":component[2]},
-                            before_commit=lambda: self.require_barcode_occurrence(scan_occurrence))
+                        try:
+                            self.transfer_receipts=await self.sim_plc.download(
+                                recipe,["profile"],{"serial":component[0],"part":component[1],"model":component[2]},
+                                before_commit=lambda: self.require_barcode_occurrence(scan_occurrence))
+                        except DownloadVerificationError as exc:
+                            self.transfer_receipts=exc.receipts
+                            self.audit.add(actor,"barcode download verification failed",exc.receipts)
+                            raise
                         self.recipe=recipe_name;self.barcode=component
                         self.sim_writes["recipe"]=recipe["profile"]
                         self.sim_writes.update(serial=component[0],part=component[1],model=component[2])
@@ -361,8 +367,12 @@ class Runtime:
                 if not isinstance(groups,list) or not groups:raise ValueError("Select download groups")
                 recipe=await self.selected_recipe(a.get("recipe"),groups)
                 if not recipe or not groups or any(g not in recipe for g in groups):raise ValueError("Invalid download selection")
-                self.transfer_receipts=await self.sim_plc.download(recipe,groups)
-                self.sim_writes.update({g:recipe[g] for g in groups});self.audit.add(actor,name,groups)
+                try:self.transfer_receipts=await self.sim_plc.download(recipe,groups)
+                except DownloadVerificationError as exc:
+                    self.transfer_receipts=exc.receipts
+                    self.audit.add(actor,"download verification failed",exc.receipts)
+                    raise
+                self.sim_writes.update({g:recipe[g] for g in groups});self.audit.add(actor,name,{"groups":groups,"verified":self.transfer_receipts})
             elif name in {"start","stop","fault","clear_fault","connect","request","popup","interlock","fault_ack","inject_ack_failure"}:
                 if name=="fault_ack":
                     if not s.get("connected"):raise ValueError("Simulator offline")
@@ -579,6 +589,8 @@ async def action(a:dict,user=Depends(require("simulate"))):
     if a.get("action")=="download" and "configure" not in user["permissions"]:raise HTTPException(403,"Access denied")
     if a.get("action") in {"start","stop","fault","clear_fault","connect","request","popup","interlock","inject_ack_failure"} and "configure" not in user["permissions"]:raise HTTPException(403,"Engineering access required")
     try:await app.state.runtime.action(a,user["name"]);return app.state.runtime.state()
+    except DownloadVerificationError as e:
+        raise HTTPException(409,{"message":str(e),"transfer_receipts":e.receipts}) from e
     except (ValueError,RuntimeError) as e:raise HTTPException(409,str(e))
     except Exception:raise HTTPException(503,"Engine operation failed; see diagnostics")
 

@@ -62,3 +62,21 @@ def test_default_profile_decodes_raw_signal_and_controls():
     assert out["speed"]==123.5 and out["sequence_on"] is True
     with pytest.raises(ValueError,match="control value mismatch"):
         p.decode({"telegram_words":raw,"fault_words":[65535]*50,"sequence_on":False})
+
+
+def test_download_partial_failure_retains_receipts_and_inhibits_wire():
+    from types import SimpleNamespace
+    from desktop.plc_transactions import DownloadVerificationError
+    from desktop.plc.sim_plc import demo_map,SimPLC
+    plc=SimPLC(demo_map({}))
+    writes=[];inhibited=[]
+    async def write(addr,values):writes.append((addr,values))
+    async def read(addr,count):
+        return writes[-1][1] if addr=="D2000" else (0,)*count
+    plc.wire=SimpleNamespace(write_block=write,read_block=read)
+    plc.wire_failure=lambda:inhibited.append(True)
+    with pytest.raises(DownloadVerificationError) as exc:
+        asyncio.run(plc.download({"profile":[10,20],"setup":[30,40],"calibration":[1.0,0.0]},["profile","setup","calibration"]))
+    assert [r["status"] for r in exc.value.receipts]==["verified","mismatch","not_sent"]
+    assert [a for a,_ in writes]==["D2000","D2100"] and inhibited==[True]
+    assert plc.last_transfers==exc.value.receipts

@@ -1,4 +1,4 @@
-import {$,api,node,warn,fill,applyTheme,subscribe} from '../common.js';
+import {$,api,node,warn,fill,applyTheme,subscribe} from '../common.js?v=2';
 applyTheme();window.addEventListener('storage',applyTheme);$('closeTool').onclick=()=>window.close();
 const pairs=[['dlCalibration',['calibration']],['dlSetup',['setup','trip_limits']],['dlProfile',['profile']]];
 const sourceKeys=['calibration','setup_trip','setup','trip_limits','profile'];
@@ -7,13 +7,34 @@ function mark(id,text,state='neutral'){const s=$(id+'Status');s.textContent=text
 function reset(){for(const [id] of pairs)mark(id,'Not sent');$('downloadLog').textContent='Select groups and download.'}
 function enable(){$('downloadRecipe').disabled=busy||!ready||!config||!$('recipeName').value||!pairs.some(([id])=>$(id).checked);$('configureSources').disabled=busy||!config||!$('recipeName').value;$('recipeName').disabled=busy;for(const [id] of pairs)$(id).disabled=busy}
 function log(text){const p=node('p',text);$('downloadLog').append(p);$('downloadLog').scrollTop=$('downloadLog').scrollHeight}
+const labels={calibration:'Calibration',setup:'System Setup',trip_limits:'Trip Limits',profile:'Profile'};
+const statuses={verified:'MATCH',mismatch:'MISMATCH',write_unconfirmed:'WRITE NOT CONFIRMED',readback_failed:'READBACK FAILED',not_sent:'NOT SENT',not_committed:'NOT COMMITTED'};
+function showResults(selected,receipts){
+    for(const [id,groups] of selected){
+        let all=true,attempted=false;
+        for(const g of groups){
+            const blocks=receipts.filter(r=>r.group===g);
+            const ok=blocks.length>0&&blocks.every(r=>r.verified===true);
+            all=all&&ok;
+            attempted=attempted||blocks.some(r=>r.status!=='not_sent');
+            log((labels[g]||g)+': '+(ok?'MATCH — PLC readback verified':blocks.length?'NOT VERIFIED':'No readback receipt'));
+            for(const r of blocks){
+                log(r.address+' · '+r.count+' raw '+(r.address.startsWith('M')?'bits':'words')+' · '+(statuses[r.status]||(r.verified?'MATCH':'NOT VERIFIED')));
+                if(r.mismatch_count)log(r.mismatch_count+' mismatching values (showing up to 20)');
+                for(const m of r.mismatches||[])log(m.address+' · Written: '+m.expected+' · Read back: '+m.actual);
+                if(r.error)log(r.error);
+            }
+        }
+        mark(id,all?'Verified — match':attempted?'Failed / incomplete':'Not sent',all?'ok':attempted?'error':'neutral');
+    }
+}
 function showSources(){const chosen=sources[$('recipeName').value]||{};$('dlCalibrationPath').textContent=chosen.calibration||'Internal calibration data, if configured';$('dlSetupPath').textContent=chosen.setup_trip||(chosen.setup||chosen.trip_limits?'Legacy separate files':'Internal setup and trip data, if configured');$('dlProfilePath').textContent=chosen.profile?'Legacy external source (remove in File configuration)':'Saved profile parameters';}
 function update(){reset();showSources();enable()}
 async function refresh(){if(busy||$('sourceDialog').open){refreshPending=true;return}refreshPending=false;try{const next=await api('/api/settings'),paths=await api('/api/download-sources');config=next;sources=paths;fill('recipeName',Object.keys(config.recipes).sort((a,b)=>a.localeCompare(b)));update()}catch(e){config=null;enable();warn(e)}}
 $('recipeName').onchange=update;for(const [id] of pairs)$(id).onchange=()=>{mark(id,'Not sent');enable()};
 window.addEventListener('storage',e=>{if(e.key==='profile-catalog-changed')refresh()});
 subscribe(d=>{ready=d.read_healthy===true&&d.writes_enabled!==false&&!d.telegram?.sequence_on;$('downloadHealth').textContent=ready?'PLC connected · idle':'Requires healthy idle PLC and enabled writes';$('downloadHealth').dataset.state=ready?'ok':'neutral';enable()},()=>{ready=false;$('downloadHealth').textContent='PLC connection lost';enable()});
-$('downloadRecipe').onclick=async()=>{if(!ready||busy||!config)return;const selected=pairs.filter(([id])=>$(id).checked);if(!selected.length)return;busy=true;enable();reset();$('downloadLog').textContent='';for(const [id,groups] of selected){mark(id,'Transferring');log('Requested '+groups.join(' + '))}try{const d=await api('/api/sim','POST',{action:'download',recipe:$('recipeName').value,groups:selected.flatMap(x=>x[1])});for(const [id,groups] of selected){let verified=true;for(const g of groups){const receipts=(d.transfer_receipts??[]).filter(r=>r.group===g);const ok=receipts.length>0&&receipts.every(r=>r.verified===true);verified=verified&&ok;log(g+': '+(ok?'PLC readback verified':'No complete readback receipt'));for(const r of receipts)log(r.address+' · '+r.count+' values')}mark(id,verified?'Verified':'Not verified',verified?'ok':'error')}}catch(e){for(const [id] of selected)mark(id,'Not confirmed','error');log(e.message);warn(e)}finally{busy=false;enable();if(refreshPending)await refresh()}};
+$('downloadRecipe').onclick=async()=>{if(!ready||busy||!config)return;const selected=pairs.filter(([id])=>$(id).checked);if(!selected.length)return;busy=true;enable();reset();$('downloadLog').textContent='';for(const [id,groups] of selected){mark(id,'Transferring');log('Requested '+groups.join(' + '))}try{const d=await api('/api/sim','POST',{action:'download',recipe:$('recipeName').value,groups:selected.flatMap(x=>x[1])});showResults(selected,d.transfer_receipts??[])}catch(e){if(Array.isArray(e.detail?.transfer_receipts))showResults(selected,e.detail.transfer_receipts);else for(const [id] of selected)mark(id,'Not confirmed','error');log(e.message);warn(e)}finally{busy=false;enable();if(refreshPending)await refresh()}};
 $('configureSources').onclick=()=>{sourceName=$('recipeName').value;if(!sourceName)return;const chosen=sources[sourceName]||{};$('sourceProfile').textContent=sourceName;for(const key of sourceKeys)$('source_'+key).value=chosen[key]||'';$('legacySources').hidden=!['setup','trip_limits','profile'].some(k=>chosen[k]);$('sourceError').textContent='';$('sourceDialog').showModal()};
 $('cancelSources').onclick=()=>$('sourceDialog').close();
 $('sourceDialog').addEventListener('close',()=>{sourceName=null;if(refreshPending)refresh()});
