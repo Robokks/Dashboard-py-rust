@@ -105,17 +105,18 @@ class PlcReadPlan:
 
     async def read(self, read_words):
         """read_words(start, count) is a serialized async adapter batch-read."""
-        telegram = await read_words(self.telegram.start, self.telegram.count)
-        faults = await read_words(self.fault.start, self.fault.count)
+        telegram = await read_words(self.telegram.start, self.telegram.count) if self.telegram else ()
+        faults = await read_words(self.fault.start, self.fault.count) if self.fault else ()
         return self.decode(telegram, faults)
 
     async def read_cycle(self, adapter):
         """Complete read-only Telegram, Fault, DI and DO cycle over one adapter."""
-        telegram = await adapter.read_block(self.telegram.start, self.telegram.count)
-        faults = await adapter.read_block(self.fault.start, self.fault.count)
+        telegram = await adapter.read_block(self.telegram.start, self.telegram.count) if self.telegram else ()
+        faults = await adapter.read_block(self.fault.start, self.fault.count) if self.fault else ()
         result = self.decode(telegram, faults)
-        cached = {("D", address(self.telegram.start)+i): word for i, word in enumerate(telegram)}
-        cached.update({("D", address(self.fault.start)+i): word for i, word in enumerate(faults)})
+        cached = {}
+        for block,raw in ((self.telegram,telegram),(self.fault,faults)):
+            if block:cached.update({("D",address(block.start)+i):word for i,word in enumerate(raw)})
         if self.digital:
             cached=await self.digital.acquire_cache(adapter.read_block,cached,self.analog.points if self.analog else ())
         result["digital_io"]=self.digital.decode(cached) if self.digital else {"DI":[],"DO":[]}

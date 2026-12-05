@@ -74,6 +74,7 @@ class Runtime:
         self.recipe=None;self.sim_writes={}
         self.mapping_file=MappingDraft(folder("plc")/'sim-active-map.json',self.profile)
         connection=load_connection(folder("plc")/"plc-connection.json")
+        self.running_connection=connection
         self.real=connection["engine"]=="real_slmp"
         self.virtual=self.real or connection["engine"]=="virtual_slmp" or os.getenv("DASHBOARD_VIRTUAL_PLC")=="1"
         if self.real:
@@ -917,6 +918,10 @@ async def plc_write_enable(a:dict,user=Depends(require("configure"))):
         if a=={"enable":False}:
             r.transport.client.allow_write=False;r.heartbeat_status="read-only"
         elif a=={"enable":True,"confirmed":True}:
+            folder=r.layout.folder("plc")
+            saved=MappingDraft(folder/"real-active-map.json",r.profile,partial=True)
+            if not saved.path.exists() or saved.load()!=r.sim_plc.mapping or load_connection(folder/"plc-connection.json")!=r.running_connection:
+                raise HTTPException(409,"Restart Dashboard after changing real PLC settings or tags before enabling writes")
             if not r.read_healthy() or r.telegram.get("sequence_on") is not False or r.telegram.get("bench_status")!=0 or r.telegram.get("pc_command")!=0 or any(x!=-1 for x in r.telegram.get("faults",[])):
                 raise HTTPException(409,"Healthy, idle, fault-free PLC with no pending command required")
             issues=r.sim_plc.commissioning_errors()
