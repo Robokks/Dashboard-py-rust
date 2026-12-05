@@ -120,6 +120,13 @@ def main():
                 page.locator("#saveProfiles").click()
                 page.wait_for_function("document.querySelector('#error').textContent.includes('Profiles saved')")
                 page.screenshot(path=str(out/"profile-array-controls.png"))
+                page.goto(url+"/tools/shifts")
+                page.get_by_label("Shift name 1",exact=True).fill("Morning")
+                page.locator("#saveShifts").click()
+                page.wait_for_function("document.querySelector('#error').textContent.includes('Configuration saved')")
+                page.reload()
+                assert page.get_by_label("Shift name 1",exact=True).input_value()=="Morning"
+                page.screenshot(path=str(out/"shift-configuration.png"))
                 page.goto(url+"/tools/database");page.locator("#backend").wait_for()
                 page.locator("#testConnection").click()
                 page.wait_for_function("document.querySelector('#error').textContent.includes('Connection test passed')")

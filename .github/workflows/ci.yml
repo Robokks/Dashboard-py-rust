@@ -76,7 +76,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r desktop/requirements.txt
-      - run: python -m pytest -q tests/test_real_slmp.py tests/test_virtual_plc.py tests/test_slmp.py tests/test_unified_io.py tests/test_download_sources.py tests/test_recipe_profiles.py tests/test_module_layout.py tests/test_data_layout.py tests/test_user_management.py tests/test_storage_adapter.py tests/test_database_selection.py tests/test_shared_accounts.py tests/test_profile_array_controls.py tests/test_standalone_apps.py
+      - run: python -m pytest -q tests/test_real_slmp.py tests/test_virtual_plc.py tests/test_slmp.py tests/test_unified_io.py tests/test_download_sources.py tests/test_recipe_profiles.py tests/test_module_layout.py tests/test_data_layout.py tests/test_user_management.py tests/test_storage_adapter.py tests/test_database_selection.py tests/test_shared_accounts.py tests/test_profile_array_controls.py tests/test_standalone_apps.py tests/test_shifts.py
       - run: python -m compileall -q desktop virtual_plc applications
 
   development-gui-security-review:

@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from .plc.transport import Transport
 from .diagnostics.probes import Probes
 from .configuration.settings import Settings
+from .configuration.shifts import ShiftSchedule
 from .security.auth import Accounts
 from .recording.logging_engine import LoggingEngine
 from .operator.workflow import choose_recipe, PopupManager, sequence_available
@@ -68,7 +69,7 @@ class Runtime:
         if (data/".data-layout-v1").exists() and "DASHBOARD_DATA_LAYOUT" not in os.environ:mode="auto"
         self.layout=DataLayout.open(data,mode)
         folder=self.layout.folder
-        self.settings=Settings(folder("settings"));self.accounts=Accounts(folder("security"));self.audit=Audit(folder("audit"))
+        self.settings=Settings(folder("settings"));self.shifts=ShiftSchedule(folder("settings"));self.accounts=Accounts(folder("security"));self.audit=Audit(folder("audit"))
         self.display_config=DisplayConfig(folder("display"),self.profile)
         self.fault_catalog=FaultCatalog(folder("faults"),self.profile.get("faults",{}))
         self.recipe=None;self.sim_writes={}
@@ -324,7 +325,7 @@ class Runtime:
                     elif name=="timestamp":
                         if not self.barcode:raise ValueError("Barcode not completed")
                         key=self.key()
-                        registered=await self.db(self.store.register,key,*self.barcode,actor,"A" if 6<=datetime.now().hour<14 else "B" if 14<=datetime.now().hour<22 else "C")
+                        registered=await self.db(self.store.register,key,*self.barcode,actor,self.shifts.current())
                         if self.key()!=key or not self.telegram.get("connected") or self.telegram.get("pc_command")!=2 or not self.telegram.get("sequence_on") or self.telegram.get("bench_status")==2:
                             await self.db(self.store.end,registered["id"]);raise ValueError("Request changed during database commit")
                         self.test=registered
@@ -437,7 +438,7 @@ class Runtime:
     def state(self):
         client=getattr(self.transport,"client",None)
         tcp_connected=client.connected if self.virtual and client is not None else False
-        return {"tcp_connected":tcp_connected,"data_available":bool(self.telegram.get("data_available",self.last_good_read is not None)),"slmp_data_valid":self.read_healthy(),"control_ready":self.control_ready(),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":{**self.telegram,"io":self.io_diagnostics.read(self.sim_plc,self.telegram,self.read_healthy())},"active_fault_details":self.fault_catalog.active(self.telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
+        return {"tcp_connected":tcp_connected,"data_available":bool(self.telegram.get("data_available",self.last_good_read is not None)),"current_shift":self.shifts.current(),"slmp_data_valid":self.read_healthy(),"control_ready":self.control_ready(),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":{**self.telegram,"io":self.io_diagnostics.read(self.sim_plc,self.telegram,self.read_healthy())},"active_fault_details":self.fault_catalog.active(self.telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
         """Release every started resource, including after partial startup failure."""
         errors=[]
@@ -673,6 +674,31 @@ async def database_save(a:dict,user=Depends(require_database_admin)):
         except OSError:raise HTTPException(503,"Cannot save database configuration") from None
         r.audit.add(user["name"],"database configuration staged for restart",candidate)
         return {"pending":candidate}
+
+def require_shift_access(user=Depends(require("configure"))):
+    if "shifts" not in user["tools"]:raise HTTPException(403,"Shift configuration access denied")
+    return user
+
+@app.get("/api/shifts")
+async def shift_config(user=Depends(require_shift_access)):
+    s=app.state.runtime.shifts
+    return {"shifts":s.rows,"current":s.current(),"timezone":"Asia/Kolkata"}
+
+@app.put("/api/shifts")
+async def save_shift_config(a:dict,user=Depends(require_shift_access)):
+    r=app.state.runtime
+    async with r.lock:
+        if r.test or r.pending_ack or r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":
+            raise HTTPException(409,"Finish the active test and logging first")
+        if r.real and (not r.read_healthy() or r.telegram.get("sequence_on") is not False or r.telegram.get("bench_status")!=0):
+            raise HTTPException(409,"Confirm healthy idle PLC before changing shifts")
+        try:
+            if set(a)!={"shifts"}:raise ValueError("Expected shift entries")
+            rows=r.shifts.save(a["shifts"])
+        except (ValueError,TypeError) as exc:raise HTTPException(400,str(exc))
+        except OSError:raise HTTPException(503,"Unable to save shift configuration") from None
+        r.audit.add(user["name"],"shift schedule changed",rows)
+        return {"shifts":rows,"current":r.shifts.current(),"timezone":"Asia/Kolkata"}
 
 @app.get("/api/settings")
 async def get_settings(user=Depends(require("configure"))):return app.state.runtime.settings.value
