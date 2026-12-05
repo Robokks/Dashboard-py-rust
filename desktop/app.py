@@ -859,13 +859,38 @@ async def put_download_sources(a:dict,user=Depends(require("configure"))):
 @app.get("/api/plc/connection")
 async def plc_connection(user=Depends(require("configure"))):
     r=app.state.runtime
-    return {"configuration":load_connection(r.layout.folder("plc")/"plc-connection.json"),"active_mode":"real_slmp" if r.real else "virtual_slmp" if r.virtual else "simulator","hardware_enabled":r.real,"writes_enabled":r.writes_enabled(),"commissioning_errors":r.sim_plc.commissioning_errors() if r.real else []}
+    folder=r.layout.folder("plc")
+    draft_path=folder/"plc-connection-draft.json"
+    configured=load_connection(folder/"plc-connection.json")
+    draft=load_connection(draft_path) if draft_path.exists() else None
+    return {"configuration":configured,
+            "draft":draft if draft!=configured else None,
+            "map_saved":(folder/"slmp-map-draft.json").is_file(),
+            "active_mode":"real_slmp" if r.real else "virtual_slmp" if r.virtual else "simulator",
+            "hardware_enabled":r.real,"writes_enabled":r.writes_enabled(),
+            "commissioning_errors":r.sim_plc.commissioning_errors() if r.real else []}
+
+@app.put("/api/plc/connection/draft")
+async def save_plc_connection_draft(a:dict,user=Depends(require("configure"))):
+    """Persist network settings independently of activation or map approval."""
+    r=app.state.runtime
+    try:
+        checked=validate_connection(a)
+        if checked["engine"]=="real_slmp" and user["role"]!="Admin":
+            raise HTTPException(403,"Administrator approval required for real PLC settings")
+        async with r.lock:
+            result=save_connection(r.layout.folder("plc")/"plc-connection-draft.json",checked)
+            r.audit.add(user["name"],"PLC connection settings saved offline",result["engine"])
+    except (ValueError,TypeError,KeyError) as exc:raise HTTPException(400,str(exc)) from exc
+    except OSError:raise HTTPException(503,"Cannot save PLC connection settings") from None
+    return {"draft":result,"applied":False}
 
 @app.put("/api/plc/connection")
 async def update_plc_connection(a:dict,user=Depends(require("configure"))):
     r=app.state.runtime
     async with r.lock:
-        if r.telegram.get("sequence_on"):raise HTTPException(409,"Stop the sequence first")
+        if r.telegram.get("sequence_on") or r.test or r.pending_ack or r.logger.status()["state"]=="recording":
+            raise HTTPException(409,"Finish the test, pending handshake and logging before applying communication settings")
         try:
             a=dict(a);confirmed=a.pop("confirm_real_map",False)
             checked=validate_connection(a)
@@ -877,6 +902,9 @@ async def update_plc_connection(a:dict,user=Depends(require("configure"))):
                 MappingDraft(r.layout.folder("plc")/"real-active-map.json",r.profile).save(candidate.mapping)
             if r.real:r.invalidate_read()
             result=save_connection(r.layout.folder("plc")/"plc-connection.json",checked)
+            # Draft cleanup is optional; failure must not undo successful activation.
+            try:(r.layout.folder("plc")/"plc-connection-draft.json").unlink(missing_ok=True)
+            except OSError:pass
         except (ValueError,TypeError,KeyError) as e:raise HTTPException(400,str(e))
         r.audit.add(user["name"],"PLC communication draft saved",result["protocol"])
         return {"configuration":result,"active_mode":"real_slmp" if r.real else "virtual_slmp" if r.virtual else "simulator","hardware_enabled":r.real,"writes_enabled":r.writes_enabled()}

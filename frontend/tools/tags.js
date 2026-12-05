@@ -84,13 +84,47 @@ $('exportTags').onclick=()=>{if(dirty){warn('Save configuration before exporting
 $('importTags').onclick=async()=>{try{if(busy||!(await allowDiscard()))return;const f=$('tagFile').files[0];if(!f)throw Error('Select workbook');if(!window.confirm('Replace the saved '+mode.toUpperCase()+' mapping with this workbook?'))return;const r=await fetch('/api/tags/workbook?mode='+mode,{method:'PUT',body:f});if(!r.ok)throw Error((await r.json()).detail);await load();$('error').textContent='Workbook imported'}catch(e){warn(e)}};
 try{await load()}catch(e){warn(e)}
 
-let connection;
-function connectionFields(){const isS7=$('plcProtocol').value==='s7',engine=$('plcEngine').value;$('slmpFields').hidden=isS7;$('s7Fields').hidden=!isS7;$('confirmRealRow').hidden=engine!=='real_slmp';$('confirmReal').required=engine==='real_slmp';}
+let connection,connectionBusy=false,mapSaved=false;
+function connectionFields(){
+  const isS7=$('plcProtocol').value==='s7',real=$('plcEngine').value==='real_slmp';
+  $('slmpFields').hidden=isS7;$('s7Fields').hidden=!isS7;
+  $('confirmRealRow').hidden=!real;$('confirmReal').required=false;
+  $('mapRequirement').hidden=!real;
+  $('mapRequirement').textContent=mapSaved?'SLMP map saved. Verify the actual addresses before applying.':'No SLMP map saved. Save connection settings now, then configure actual PLC addresses before applying.';
+  $('openSlmpMap').hidden=!real;
+  $('applyConnection').disabled=connectionBusy||(real&&(!mapSaved||!$('confirmReal').checked));
+  $('saveConnectionDraft').disabled=connectionBusy;
+}
+$('confirmReal').onchange=connectionFields;
 $('plcEngine').onchange=()=>{if($('plcEngine').value==='virtual_slmp'){$('plcProtocol').value='slmp';$('slmp_ip').value='127.0.0.1'}if($('plcEngine').value==='real_slmp'){$('plcProtocol').value='slmp';if($('slmp_ip').value==='127.0.0.1')$('slmp_ip').value=''}$('confirmReal').checked=false;connectionFields()};
 $('plcProtocol').onchange=connectionFields;
-$('plcCommunication').onclick=async()=>{try{const response=await api('/api/plc/connection');connection=response.configuration;$('realWritePanel').hidden=response.active_mode!=='real_slmp';$('realWriteStatus').textContent=response.writes_enabled?'PC writes enabled':'Read-only · writes inhibited';$('realWriteIssues').textContent=(response.commissioning_errors||[]).join('; ');$('confirmReal').checked=false;$('plcProtocol').value=connection.protocol;$('plcEngine').value=connection.engine||'internal';for(const protocol of ['slmp','s7'])for(const key of Object.keys(connection[protocol]))$(protocol+'_'+key).value=connection[protocol][key];$('plcPoll').value=connection.poll_ms;$('plcTimeout').value=connection.timeout_ms;connectionFields();$('connectionError').textContent='';$('connectionDialog').showModal()}catch(e){warn(e)}};
+$('plcCommunication').onclick=async()=>{try{const response=await api('/api/plc/connection');connection=response.draft||response.configuration;mapSaved=response.map_saved;$('realWritePanel').hidden=response.active_mode!=='real_slmp';$('realWriteStatus').textContent=response.writes_enabled?'PC writes enabled':'Read-only · writes inhibited';$('realWriteIssues').textContent=(response.commissioning_errors||[]).join('; ');$('confirmReal').checked=false;$('plcProtocol').value=connection.protocol;$('plcEngine').value=connection.engine||'internal';for(const protocol of ['slmp','s7'])for(const key of Object.keys(connection[protocol]))$(protocol+'_'+key).value=connection[protocol][key];$('plcPoll').value=connection.poll_ms;$('plcTimeout').value=connection.timeout_ms;connectionFields();$('connectionError').textContent=response.draft?'Offline settings saved; not applied.':'';$('connectionDialog').showModal()}catch(e){warn(e)}};
 $('cancelConnection').onclick=()=>$('connectionDialog').close();
-$('connectionForm').onsubmit=async e=>{e.preventDefault();if(dirty){$('connectionError').textContent='Save tag configuration first';return}const next={confirm_real_map:$('confirmReal').checked,engine:$('plcEngine').value,protocol:$('plcProtocol').value,slmp:{ip:$('slmp_ip').value.trim(),port:Number($('slmp_port').value)},s7:{ip:$('s7_ip').value.trim(),port:Number($('s7_port').value),rack:Number($('s7_rack').value),slot:Number($('s7_slot').value)},poll_ms:Number($('plcPoll').value),timeout_ms:Number($('plcTimeout').value)};try{await api('/api/plc/connection','PUT',next);$('connectionDialog').close();$('error').textContent='Communication settings saved. Restart dashboard to change engine.'}catch(e){$('connectionError').textContent=e.message}};
+function connectionValues(){return {engine:$('plcEngine').value,protocol:$('plcProtocol').value,slmp:{ip:$('slmp_ip').value.trim(),port:Number($('slmp_port').value)},s7:{ip:$('s7_ip').value.trim(),port:Number($('s7_port').value),rack:Number($('s7_rack').value),slot:Number($('s7_slot').value)},poll_ms:Number($('plcPoll').value),timeout_ms:Number($('plcTimeout').value)}}
+async function saveCommunication(apply){
+  if(connectionBusy||!$('connectionForm').reportValidity())return;
+  if(apply&&dirty){$('connectionError').textContent='Save tag configuration first';return}
+  if(apply&&$('plcEngine').value==='real_slmp'&&(!mapSaved||!$('confirmReal').checked))return;
+  connectionBusy=true;connectionFields();
+  try{
+    const next=connectionValues();
+    if(apply){
+      await api('/api/plc/connection','PUT',{...next,confirm_real_map:$('confirmReal').checked});
+      $('connectionDialog').close();$('error').textContent='Communication settings applied. Restart Dashboard when safely idle.';
+    }else{
+      await api('/api/plc/connection/draft','PUT',next);
+      $('connectionError').textContent='Settings saved offline. Active PLC connection unchanged.';
+    }
+  }catch(e){$('connectionError').textContent=e.message}
+  finally{connectionBusy=false;connectionFields()}
+}
+$('connectionForm').onsubmit=e=>{e.preventDefault();saveCommunication(false)};
+$('applyConnection').onclick=()=>saveCommunication(true);
+$('openSlmpMap').onclick=()=>{
+  if(connectionBusy)return;
+  $('connectionDialog').close();
+  if(mode!=='slmp'){$('mappingMode').value='slmp';$('mappingMode').dispatchEvent(new Event('change'))}
+};
 
 $('demoIO').onclick=async()=>{if(busy||mode!=='slmp')return;try{const demo=await api('/api/tags/demo-io');if(!window.confirm('Add missing I/O groups using synthetic simulator addresses? Existing groups will not change. Never use these example addresses for hardware.'))return;let added=0;for(const g of ['DI','DO','AI','AO']){const k=g.toLowerCase();if(state.slmp.blocks[k]||rows().some(r=>r.sheet===g))continue;const list=demo.rows.filter(r=>r.sheet===g);if(demo.blocks[k])state.slmp.blocks[k]=demo.blocks[k];rows().push(...list);added+=list.length}if(added){changed();render()}$('error').textContent=added+' demo I/O channels added. Verify, save and apply to simulator.'}catch(e){warn(e)}};
 

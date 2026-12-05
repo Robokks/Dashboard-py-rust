@@ -63,6 +63,17 @@ def test_dashboard_lifecycle_over_real_slmp(tmp_path,monkeypatch):
     try:
         with TestClient(app) as c:
             assert c.post("/api/login",json={"name":"admin","password":"virtual-test-password"}).status_code==200
+            real_config=deepcopy(config);real_config["engine"]="real_slmp";real_config["slmp"]={"ip":"192.168.5.1","port":5000}
+            assert c.put("/api/plc/connection/draft",json=real_config).status_code==200
+            connection=c.get("/api/plc/connection").json()
+            assert connection["draft"]==real_config
+            assert connection["configuration"]==config
+            assert connection["active_mode"]=="virtual_slmp"
+            assert connection["map_saved"] is False
+            assert c.put("/api/plc/connection",json={**real_config,"confirm_real_map":True}).status_code==400
+            assert c.get("/api/plc/connection").json()["draft"]==real_config
+            assert c.put("/api/plc/connection",json=config).status_code==200
+            assert c.get("/api/plc/connection").json()["draft"] is None
             wait(c,lambda s:s["read_healthy"])
             assert c.get("/tools/sim").status_code==403
             assert c.post("/api/sim",json={"action":"start"}).status_code==409
