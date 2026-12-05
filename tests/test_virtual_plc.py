@@ -72,6 +72,12 @@ def test_dashboard_lifecycle_over_real_slmp(tmp_path,monkeypatch):
             assert connection["map_saved"] is False
             assert connection["connection_api_revision"]==3
             assert c.get("/api/tags/editor").json()["slmp_saved"] is False
+            demo=c.get("/api/tags/demo").json()
+            assert demo==mapping
+            assert c.put("/api/tags/editor",json={"mode":"slmp","value":demo}).status_code==200
+            editor=c.get("/api/tags/editor").json()
+            assert editor["slmp_saved"] and editor["slmp"]==demo
+            assert editor["hardware"]=={"blocks":{},"rows":[]}
             assert c.put("/api/plc/connection",json=real_config).status_code==200
             assert c.get("/api/plc/connection").json()["configuration"]==real_config
             assert c.get("/api/plc/connection").json()["active_mode"]=="virtual_slmp"

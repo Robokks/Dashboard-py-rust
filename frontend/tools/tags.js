@@ -24,6 +24,7 @@ function field(row,key,kind='text'){
   el.value=row[key]??'';el.oninput=()=>{row[key]=kind==='number'?(el.value===''?null:Number(el.value)):el.value;changed()};return el;
 }
 function render(){
+  $('demoTags').hidden=mode!=='slmp';$('demoTags').disabled=busy;
   $('demoIO').hidden=mode!=='slmp'||state.real;$('applySimulator').hidden=mode!=='slmp'||state.real;$('applySimulator').disabled=busy||dirty;
   $('tagGroups').replaceChildren();
   for(const [id,label] of groups.filter(([id])=>mode!=='simulator'||!['TripLimits','DI','DO','AI','AO'].includes(id))){
@@ -59,7 +60,7 @@ function render(){
   $('tagEmpty').hidden=list.length>0;$('tagSummary').textContent=rows().length+' tags'+(dirty?' • Unsaved changes':mode!=='simulator'&&state.slmp_saved===false?' • Demo preview — not saved':' • Saved');
   $('workbookActions').hidden=false;$('saveTags').disabled=busy||!dirty;$('addTag').disabled=busy;
 }
-async function load(){const initial=state===null;state=await api('/api/tags/editor');if(initial&&state.real){mode='hardware';$('mappingMode').value=mode}dirty=false;render()}
+async function load(){const initial=state===null;state=await api('/api/tags/editor');if(initial){mode=state.real?'hardware':state.active_mode==='virtual_slmp'?'slmp':'simulator';$('mappingMode').value=mode}dirty=false;render()}
 async function allowDiscard(){
   if(!dirty)return true;
   const dialog=$('discardDialog');
@@ -129,6 +130,17 @@ $('openSlmpMap').onclick=()=>{
   if(mode!=='hardware'){$('mappingMode').value='hardware';$('mappingMode').dispatchEvent(new Event('change'))}
 };
 
+$('demoTags').onclick=async()=>{
+  if(busy||mode!=='slmp')return;
+  if(!window.confirm('Load the complete Virtual PLC demo tag map? This replaces the current virtual map in the editor. Your saved real PLC tags will not change.'))return;
+  busy=true;render();
+  try{
+    const mapping=await api('/api/tags/demo');
+    state.slmp=mapping;group='Telegram';changed();
+    $('error').textContent=mapping.rows.length+' demo tags loaded. Save configuration, then Apply to simulator when connected and idle.';
+  }catch(e){warn(e)}
+  finally{busy=false;render()}
+};
 $('demoIO').onclick=async()=>{if(busy||mode!=='slmp')return;try{const demo=await api('/api/tags/demo-io');if(!window.confirm('Add missing I/O groups using synthetic simulator addresses? Existing groups will not change. Never use these example addresses for hardware.'))return;let added=0;for(const g of ['DI','DO','AI','AO']){const k=g.toLowerCase();if(currentMap().blocks[k]||rows().some(r=>r.sheet===g))continue;const list=demo.rows.filter(r=>r.sheet===g);if(demo.blocks[k])currentMap().blocks[k]=demo.blocks[k];rows().push(...list);added+=list.length}if(added){changed();render()}$('error').textContent=added+' demo I/O channels added. Verify, save and apply to simulator.'}catch(e){warn(e)}};
 
 async function setRealWrite(enable){if(enable&&!$('enableConfirm').checked){$('connectionError').textContent='Confirm isolated machine and verified map first';return}try{const result=await api('/api/plc/write-enable','PUT',enable?{enable:true,confirmed:true}:{enable:false});$('realWriteStatus').textContent=result.writes_enabled?'PC writes enabled':'Read-only · writes inhibited';$('enableConfirm').checked=false;$('connectionError').textContent=''}catch(e){$('connectionError').textContent=e.message}}

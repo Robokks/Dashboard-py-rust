@@ -948,6 +948,11 @@ async def set_sim_digital(a:dict,user=Depends(require("simulate"))):
         r.audit.add(user["name"],"simulated digital feedback changed",a)
         return {"ok":True}
 
+@app.get("/api/tags/demo")
+async def demo_tag_map(user=Depends(require("configure"))):
+    """Return a complete synthetic Virtual PLC template; never apply it to hardware."""
+    return demo_map(app.state.runtime.profile)
+
 @app.get("/api/tags/demo-io")
 async def demo_io_map(user=Depends(require("configure"))):
     if app.state.runtime.real:raise HTTPException(403,"Demo addresses disabled in real PLC mode")
@@ -958,7 +963,7 @@ async def demo_io_map(user=Depends(require("configure"))):
 async def tag_editor(user=Depends(require("configure"))):
     r=app.state.runtime
     draft=MappingDraft(r.layout.folder("plc")/"slmp-map-draft.json",r.profile)
-    return {"simulator":r.settings.value["tags"],"slmp":draft.load() if draft.path.exists() else demo_map(r.profile),"slmp_saved":draft.path.exists(),"hardware":MappingDraft(r.layout.folder("plc")/"real-active-map.json",r.profile,partial=True).load(),"active":r.sim_plc.mapping,"real":r.real}
+    return {"simulator":r.settings.value["tags"],"slmp":draft.load() if draft.path.exists() else demo_map(r.profile),"slmp_saved":draft.path.exists(),"hardware":MappingDraft(r.layout.folder("plc")/"real-active-map.json",r.profile,partial=True).load(),"active":r.sim_plc.mapping,"real":r.real,"active_mode":"real_slmp" if r.real else "virtual_slmp" if r.virtual else "internal"}
 
 @app.put("/api/tags/editor")
 async def save_tag_editor(a:dict,user=Depends(require("configure"))):
