@@ -99,10 +99,10 @@ class RealTransport:
             if not data_available:await self.client.connect()
             connected=values.get("connected",True)
             self.revision+=1;plc.memory=cache
-            plc.digital_cache=plan.digital.decode(cache,connected)
-            plc.analog_cache=plan.analog.decode(cache,connected)
+            plc.digital_cache=plan.digital.decode(cache,data_available)
+            plc.analog_cache=plan.analog.decode(cache,data_available)
             return {**{k:None for k in SIGNALS|CONTROL.keys()},**values,
-                    "connected":connected,"tcp_connected":True,"data_available":data_available,
+                    "connected":connected,"plc_ready_flag":values.get("connected"),"tcp_connected":True,"data_available":data_available,
                     "faults_available":plan.fault is not None,"revision":self.revision,"telegram_words":list(words),"fault_words":list(faults),
                     "mapped_tags":values,"digital_io":plc.digital_cache,"analog_io":plc.analog_cache,
                     "io":{**plc.digital_cache,**plc.analog_cache}}

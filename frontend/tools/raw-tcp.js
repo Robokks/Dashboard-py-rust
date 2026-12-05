@@ -9,7 +9,7 @@ export function setupRawTCP(){
             const tr=node('tr');tr.tabIndex=0;tr.dataset.selected=String(selected?.id===e.id);
             const pick=()=>{selected=e;draw()};
             tr.onclick=pick;tr.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();pick()}};
-            for(const v of [new Date(e.timestamp).toLocaleTimeString('en-GB',{hour12:false,fractionalSecondDigits:3}),e.direction,e.length,e.message,e.end_code??'—',e.elapsed_ms??'—'])tr.append(node('td',v));
+            for(const v of [new Date(e.timestamp).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,fractionalSecondDigits:3}),e.direction,e.length,e.message,e.end_code??'—',e.elapsed_ms??'—'])tr.append(node('td',v));
             return tr;
         }));
         if(!visible.length){const tr=node('tr'),td=node('td','No captured frames');td.colSpan=6;tr.append(td);$('rawFrames').append(tr)}

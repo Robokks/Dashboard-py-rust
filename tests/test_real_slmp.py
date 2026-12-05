@@ -56,3 +56,32 @@ def test_partial_real_map_reads_only_configured_telegram():
     result=asyncio.run(t.exchange({"action":"poll"},plc))
     assert calls==[("D4000",2)] and result["step"]==12 and result["data_available"]
     assert not result["faults_available"] and plc.commissioning_errors()
+
+
+def test_real_ready_flag_false_does_not_stale_successful_reads():
+    from desktop.app import Runtime
+    m={"blocks":{"telegram":{"array_address":"D4000[2]","word_order":"low_first"},"di":{"array_address":"M800[2]"}},
+       "rows":[dict(sheet="Telegram",name="ready",index=0,type="uint16",count=1,source="connected"),
+               dict(sheet="Telegram",name="step",index=1,type="uint16",count=1,source="step"),
+               dict(sheet="DI",name="Home",index=0,type="boolean",count=1,source="")]}
+    async def scenario():
+        r=Runtime();r.real=True;r.virtual=True;r.sim_plc=RealPLC(m)
+        r.transport=RealTransport("192.168.5.1",5015,1)
+        ready=0
+        async def read(addr,count):return (ready,12) if addr=="D4000" else (True,False)
+        r.transport.client=SimpleNamespace(read_block=read,connected=True,allow_write=True)
+        r.observe_prompts=lambda telegram:None
+        try:
+            snapshot=await r.exchange({"action":"poll"})
+            assert snapshot["connected"] is False and snapshot["plc_ready_flag"] is False
+            assert snapshot["step"]==12 and snapshot["io"]["DI"][0]["value"] is True
+            assert snapshot["io"]["DI"][0]["quality"]=="good"
+            assert r.read_healthy() and not r.control_ready() and not r.writes_enabled()
+            with pytest.raises(ValueError,match="application-ready"):r.require_healthy_read()
+            ready=1
+            await r.exchange({"action":"poll"})
+            assert r.read_healthy() and r.control_ready() and not r.writes_enabled()
+            r.transport.client.connected=False
+            assert not r.read_healthy()
+        finally:r.dbpool.shutdown()
+    asyncio.run(scenario())
