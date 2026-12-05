@@ -55,7 +55,7 @@ function render(){
     for(const [key,type] of [['name','text'],[useArray?'index':'address',useArray?'number':'text'],['type','select'],['count','number'],['source','text']]){const td=node('td');td.append(field(r,key,type));tr.append(td)}
     const td=node('td'),del=node('button','Remove');del.setAttribute('aria-label','Remove row '+(i+1));del.onclick=()=>{rows().splice(rows().indexOf(r),1);changed();render()};td.append(del);tr.append(td);$('tagRows').append(tr);
   });
-  $('tagEmpty').hidden=list.length>0;$('tagSummary').textContent=rows().length+' tags'+(dirty?' • Unsaved changes':' • Saved');
+  $('tagEmpty').hidden=list.length>0;$('tagSummary').textContent=rows().length+' tags'+(dirty?' • Unsaved changes':mode==='slmp'&&state.slmp_saved===false?' • Demo preview — not saved':' • Saved');
   $('workbookActions').hidden=false;$('saveTags').disabled=busy||!dirty;$('addTag').disabled=busy;
 }
 async function load(){state=await api('/api/tags/editor');dirty=false;render()}
@@ -84,25 +84,27 @@ $('exportTags').onclick=()=>{if(dirty){warn('Save configuration before exporting
 $('importTags').onclick=async()=>{try{if(busy||!(await allowDiscard()))return;const f=$('tagFile').files[0];if(!f)throw Error('Select workbook');if(!window.confirm('Replace the saved '+mode.toUpperCase()+' mapping with this workbook?'))return;const r=await fetch('/api/tags/workbook?mode='+mode,{method:'PUT',body:f});if(!r.ok)throw Error((await r.json()).detail);await load();$('error').textContent='Workbook imported'}catch(e){warn(e)}};
 try{await load()}catch(e){warn(e)}
 
-let connection,connectionBusy=false,mapSaved=false;
+let connection,connectionBusy=false,mapSaved=false,connectionCompatible=false;
+const restartMessage='Backend version does not support offline PLC settings. Close Dashboard completely, update source and restart with python -m desktop.launch. No settings have been saved.';
 function connectionFields(){
   const isS7=$('plcProtocol').value==='s7',real=$('plcEngine').value==='real_slmp';
   $('slmpFields').hidden=isS7;$('s7Fields').hidden=!isS7;
-  $('confirmRealRow').hidden=!real;$('confirmReal').required=false;
+  $('confirmRealRow').hidden=!real||!mapSaved;$('confirmReal').required=false;
   $('mapRequirement').hidden=!real;
   $('mapRequirement').textContent=mapSaved?'SLMP map saved. Verify the actual addresses before applying.':'No SLMP map saved. Save connection settings now, then configure actual PLC addresses before applying.';
   $('openSlmpMap').hidden=!real;
-  $('applyConnection').disabled=connectionBusy||(real&&(!mapSaved||!$('confirmReal').checked));
-  $('saveConnectionDraft').disabled=connectionBusy;
+  $('applyConnection').disabled=connectionBusy||!connectionCompatible||(real&&(!mapSaved||!$('confirmReal').checked));
+  $('saveConnectionDraft').disabled=connectionBusy||!connectionCompatible;
 }
 $('confirmReal').onchange=connectionFields;
 $('plcEngine').onchange=()=>{if($('plcEngine').value==='virtual_slmp'){$('plcProtocol').value='slmp';$('slmp_ip').value='127.0.0.1'}if($('plcEngine').value==='real_slmp'){$('plcProtocol').value='slmp';if($('slmp_ip').value==='127.0.0.1')$('slmp_ip').value=''}$('confirmReal').checked=false;connectionFields()};
 $('plcProtocol').onchange=connectionFields;
-$('plcCommunication').onclick=async()=>{try{const response=await api('/api/plc/connection');connection=response.draft||response.configuration;mapSaved=response.map_saved;$('realWritePanel').hidden=response.active_mode!=='real_slmp';$('realWriteStatus').textContent=response.writes_enabled?'PC writes enabled':'Read-only · writes inhibited';$('realWriteIssues').textContent=(response.commissioning_errors||[]).join('; ');$('confirmReal').checked=false;$('plcProtocol').value=connection.protocol;$('plcEngine').value=connection.engine||'internal';for(const protocol of ['slmp','s7'])for(const key of Object.keys(connection[protocol]))$(protocol+'_'+key).value=connection[protocol][key];$('plcPoll').value=connection.poll_ms;$('plcTimeout').value=connection.timeout_ms;connectionFields();$('connectionError').textContent=response.draft?'Offline settings saved; not applied.':'';$('connectionDialog').showModal()}catch(e){warn(e)}};
+$('plcCommunication').onclick=async()=>{try{const response=await api('/api/plc/connection');connection=response.draft||response.configuration;mapSaved=response.map_saved===true;connectionCompatible=response.connection_api_revision===2||(Object.hasOwn(response,'draft')&&Object.hasOwn(response,'map_saved'));$('realWritePanel').hidden=response.active_mode!=='real_slmp';$('realWriteStatus').textContent=response.writes_enabled?'PC writes enabled':'Read-only · writes inhibited';$('realWriteIssues').textContent=(response.commissioning_errors||[]).join('; ');$('confirmReal').checked=false;$('plcProtocol').value=connection.protocol;$('plcEngine').value=connection.engine||'internal';for(const protocol of ['slmp','s7'])for(const key of Object.keys(connection[protocol]))$(protocol+'_'+key).value=connection[protocol][key];$('plcPoll').value=connection.poll_ms;$('plcTimeout').value=connection.timeout_ms;connectionFields();$('connectionError').textContent=!connectionCompatible?restartMessage:response.draft?'Offline settings saved; not applied.':'';$('connectionDialog').showModal()}catch(e){warn(e)}};
 $('cancelConnection').onclick=()=>$('connectionDialog').close();
 function connectionValues(){return {engine:$('plcEngine').value,protocol:$('plcProtocol').value,slmp:{ip:$('slmp_ip').value.trim(),port:Number($('slmp_port').value)},s7:{ip:$('s7_ip').value.trim(),port:Number($('s7_port').value),rack:Number($('s7_rack').value),slot:Number($('s7_slot').value)},poll_ms:Number($('plcPoll').value),timeout_ms:Number($('plcTimeout').value)}}
 async function saveCommunication(apply){
   if(connectionBusy||!$('connectionForm').reportValidity())return;
+  if(!connectionCompatible){$('connectionError').textContent=restartMessage;return}
   if(apply&&dirty){$('connectionError').textContent='Save tag configuration first';return}
   if(apply&&$('plcEngine').value==='real_slmp'&&(!mapSaved||!$('confirmReal').checked))return;
   connectionBusy=true;connectionFields();
@@ -115,7 +117,10 @@ async function saveCommunication(apply){
       await api('/api/plc/connection/draft','PUT',next);
       $('connectionError').textContent='Settings saved offline. Active PLC connection unchanged.';
     }
-  }catch(e){$('connectionError').textContent=e.message}
+  }catch(e){
+    if(e.message==='Not Found'){connectionCompatible=false;$('connectionError').textContent=restartMessage}
+    else $('connectionError').textContent=e.message
+  }
   finally{connectionBusy=false;connectionFields()}
 }
 $('connectionForm').onsubmit=e=>{e.preventDefault();saveCommunication(false)};

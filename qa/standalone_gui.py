@@ -80,6 +80,19 @@ def main():
                 page.locator("#plcCommunication").click()
                 assert page.locator("#slmp_ip").input_value()=="192.168.5.1"
                 page.locator("#cancelConnection").click()
+                # Simulate a stale backend response with the new frontend.
+                def old_backend(route):
+                    response=route.fetch()
+                    payload=response.json()
+                    for key in ("draft","map_saved","connection_api_revision"):payload.pop(key,None)
+                    route.fulfill(response=response,json=payload)
+                page.route("**/api/plc/connection",old_backend)
+                page.locator("#plcCommunication").click()
+                page.wait_for_function("document.querySelector('#connectionError').textContent.includes('Backend version')")
+                assert page.locator("#saveConnectionDraft").is_disabled()
+                assert page.locator("#applyConnection").is_disabled()
+                page.locator("#cancelConnection").click()
+                page.unroute("**/api/plc/connection")
                 page.goto(url+"/tools/profile");page.locator("#addProfile").click()
                 page.locator("#newProfileName").fill("GUI-TEST");page.locator("#nameForm button[type=submit]").click()
                 page.get_by_label("Parameter 1 name",exact=True).fill("Press force")

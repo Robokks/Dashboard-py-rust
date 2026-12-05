@@ -866,6 +866,7 @@ async def plc_connection(user=Depends(require("configure"))):
     return {"configuration":configured,
             "draft":draft if draft!=configured else None,
             "map_saved":(folder/"slmp-map-draft.json").is_file(),
+            "connection_api_revision":2,
             "active_mode":"real_slmp" if r.real else "virtual_slmp" if r.virtual else "simulator",
             "hardware_enabled":r.real,"writes_enabled":r.writes_enabled(),
             "commissioning_errors":r.sim_plc.commissioning_errors() if r.real else []}
@@ -954,7 +955,7 @@ async def demo_io_map(user=Depends(require("configure"))):
 async def tag_editor(user=Depends(require("configure"))):
     r=app.state.runtime
     draft=MappingDraft(r.layout.folder("plc")/"slmp-map-draft.json",r.profile)
-    return {"simulator":r.settings.value["tags"],"slmp":draft.load() if draft.path.exists() else demo_map(r.profile),"active":r.sim_plc.mapping,"real":r.real}
+    return {"simulator":r.settings.value["tags"],"slmp":draft.load() if draft.path.exists() else demo_map(r.profile),"slmp_saved":draft.path.exists(),"active":r.sim_plc.mapping,"real":r.real}
 
 @app.put("/api/tags/editor")
 async def save_tag_editor(a:dict,user=Depends(require("configure"))):

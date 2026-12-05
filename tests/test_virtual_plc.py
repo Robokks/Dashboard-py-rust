@@ -70,6 +70,8 @@ def test_dashboard_lifecycle_over_real_slmp(tmp_path,monkeypatch):
             assert connection["configuration"]==config
             assert connection["active_mode"]=="virtual_slmp"
             assert connection["map_saved"] is False
+            assert connection["connection_api_revision"]==2
+            assert c.get("/api/tags/editor").json()["slmp_saved"] is False
             assert c.put("/api/plc/connection",json={**real_config,"confirm_real_map":True}).status_code==400
             assert c.get("/api/plc/connection").json()["draft"]==real_config
             assert c.put("/api/plc/connection",json=config).status_code==200
