@@ -72,6 +72,12 @@ def test_dashboard_lifecycle_over_real_slmp(tmp_path,monkeypatch):
             assert connection["map_saved"] is False
             assert connection["connection_api_revision"]==3
             assert c.get("/api/tags/editor").json()["slmp_saved"] is False
+            assert c.put("/api/diagnostics/tcp",json={"action":"start"}).status_code==200
+            wait(c,lambda s:s["read_healthy"])
+            trace=c.get("/api/diagnostics/tcp").json()
+            assert trace["connected"] and trace["capturing"]
+            assert c.put("/api/diagnostics/tcp",json={"action":"send","hex":"00"}).status_code==400
+            assert c.put("/api/diagnostics/tcp",json={"action":"stop"}).status_code==200
             demo=c.get("/api/tags/demo").json()
             assert demo==mapping
             assert c.put("/api/tags/editor",json={"mode":"slmp","value":demo}).status_code==200
@@ -135,6 +141,7 @@ def test_dashboard_lifecycle_over_real_slmp(tmp_path,monkeypatch):
             memory.online=True;wait(c,lambda s:s["read_healthy"])
             assert c.post("/api/users",json={"name":"operator1","password":"operator-password","role":"Operator","permissions":["view","simulate"]}).status_code==200
             assert c.post("/api/login",json={"name":"operator1","password":"operator-password"}).status_code==200
+            assert c.get("/api/diagnostics/tcp").status_code==403
             assert c.get("/tools/tags").status_code==403
             assert c.get("/tools/profile").status_code==403
             assert c.get("/api/profile-catalog").status_code==403

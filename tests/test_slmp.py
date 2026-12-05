@@ -49,6 +49,7 @@ def test_tcp_batch_read_write_and_end_code():
         port=listener.sockets[0].getsockname()[1]
         client=SLMP3E("127.0.0.1",port,allow_write=True)
         try:
+            client.monitor.start()
             plan=PlcReadPlan({"telegram":{"start":"D1600","count":20,"word_order":"low_first","fields":[]},
                 "fault":{"start":"D1500","count":50,"word_order":"low_first","fields":[{"name":"faults","address":"D1500","type":"int16","count":50}]}})
             assert (await plan.read(client.read_words))["faults"]==[-1]*49+[205]
@@ -59,6 +60,18 @@ def test_tcp_batch_read_write_and_end_code():
             with pytest.raises(SLMPError) as e:await client.read_block("D9999",1)
             assert e.value.code==0xC056 and client.writer is None
             assert await client.read_block("M100",3)==(True,False,True)
+            trace=client.monitor.snapshot()
+            tx=next(e for e in trace["events"] if e["direction"]=="TX")
+            assert tx["hex"]==request("D1600",20).hex(" ").upper()
+            assert tx["message"]=="Read D1600 [20]"
+            rx=next(e for e in trace["events"] if e["direction"]=="RX")
+            assert rx["end_code"]=="0x0000" and rx["transaction"]==tx["transaction"]
+            assert any(e["end_code"]=="0xC056" for e in trace["events"])
+            assert trace["errors"]==1
+            assert trace["tx_frames"]==len(calls)
+            client.monitor.stop();n=len(client.monitor.events)
+            await client.read_block("D1600",1)
+            assert len(client.monitor.events)==n
         finally:
             await client.close();listener.close();await listener.wait_closed()
     asyncio.run(scenario())

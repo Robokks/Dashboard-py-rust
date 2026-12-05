@@ -419,7 +419,9 @@ class Runtime:
                 await asyncio.sleep(.1)
         raise RuntimeError("Acknowledgement verification failed")
     def state(self):
-        return {"tcp_connected":bool(self.telegram.get("tcp_connected",self.telegram.get("connected")) and not self.error),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":{**self.telegram,"io":self.io_diagnostics.read(self.sim_plc,self.telegram,self.read_healthy())},"active_fault_details":self.fault_catalog.active(self.telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
+        client=getattr(self.transport,"client",None)
+        tcp_connected=client.connected if self.virtual and client is not None else False
+        return {"tcp_connected":tcp_connected,"data_available":bool(self.telegram.get("data_available",self.last_good_read is not None)),"slmp_data_valid":self.read_healthy(),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":{**self.telegram,"io":self.io_diagnostics.read(self.sim_plc,self.telegram,self.read_healthy())},"active_fault_details":self.fault_catalog.active(self.telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
         """Release every started resource, including after partial startup failure."""
         errors=[]
@@ -532,6 +534,28 @@ async def logout(request:Request,response:Response,user=Depends(require("view"))
 
 @app.get("/api/state")
 async def state(user=Depends(require("view"))):return app.state.runtime.state()
+
+def raw_tcp_client():
+    r=app.state.runtime
+    client=getattr(r.transport,"client",None)
+    if not r.virtual or client is None:raise HTTPException(409,"Raw TCP monitor requires Real or Virtual SLMP mode")
+    return client
+
+@app.get("/api/diagnostics/tcp")
+async def raw_tcp_snapshot(after:int=0,user=Depends(require("configure"))):
+    if after<0:raise HTTPException(400,"Invalid capture cursor")
+    client=raw_tcp_client()
+    return {**client.monitor.snapshot(after),"connected":client.connected,"endpoint":f"{client.host}:{client.port}"}
+
+@app.put("/api/diagnostics/tcp")
+async def raw_tcp_control(a:dict,user=Depends(require("configure"))):
+    client=raw_tcp_client()
+    if a=={"action":"start"}:client.monitor.start()
+    elif a=={"action":"stop"}:client.monitor.stop()
+    elif a=={"action":"clear"}:client.monitor.clear()
+    else:raise HTTPException(400,"Unsupported monitor action")
+    app.state.runtime.audit.add(user["name"],"raw TCP monitor",a["action"])
+    return {"ok":True}
 
 @app.post("/api/sim")
 async def action(a:dict,user=Depends(require("simulate"))):

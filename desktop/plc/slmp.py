@@ -8,6 +8,8 @@ import asyncio
 import ipaddress
 import struct
 from typing import Protocol
+from time import monotonic
+from .tcp_monitor import TCPMonitor
 from .plc_transactions import split_address
 
 class BlockAdapter(Protocol):
@@ -52,6 +54,15 @@ class SLMP3E:
         self.host=host;self.port=port;self.timeout=timeout
         self.allow_write=allow_write;self.lock=asyncio.Lock()
         self.reader=None;self.writer=None
+        self.monitor=TCPMonitor();self.transaction=0
+
+    @property
+    def connected(self):
+        return self.writer is not None and not self.writer.is_closing() and not self.reader.at_eof()
+
+    async def _open(self):
+        self.reader,self.writer=await asyncio.open_connection(self.host,self.port)
+        self.monitor.record("EVENT",message="TCP connected")
 
     async def close(self):
         async with self.lock:await self._close()
@@ -60,6 +71,7 @@ class SLMP3E:
         writer=self.writer
         self.reader=self.writer=None
         if writer:
+            self.monitor.record("EVENT",message="TCP closed")
             writer.close()
             try:await asyncio.wait_for(writer.wait_closed(),self.timeout)
             except (OSError,TimeoutError):pass
@@ -67,33 +79,51 @@ class SLMP3E:
     async def connect(self):
         """Open a TCP socket without sending any PLC read/write command."""
         async with self.lock:
-            if self.writer is not None and not self.writer.is_closing() and not self.reader.at_eof():return
+            if self.connected:return
             await self._close()
             try:
-                self.reader,self.writer=await asyncio.wait_for(asyncio.open_connection(self.host,self.port),self.timeout)
-            except BaseException:
+                await asyncio.wait_for(self._open(),self.timeout)
+            except BaseException as exc:
+                if not isinstance(exc,asyncio.CancelledError):self.monitor.record("ERROR",message=type(exc).__name__+": "+str(exc))
                 await self._close()
                 raise
 
     async def _exchange(self,packet,expected):
         async with self.lock:
+            self.transaction+=1;tid=self.transaction
+            start=monotonic();received=b"";rx_recorded=False
+            command=struct.unpack_from("<H",packet,11)[0]
+            device="D" if packet[18]==CODES["D"] else "M"
+            offset=int.from_bytes(packet[15:18],"little")
+            count=struct.unpack_from("<H",packet,19)[0]
+            description=("Read " if command==0x0401 else "Write ")+f"{device}{offset} [{count}]"
             try:
                 async with asyncio.timeout(self.timeout):
-                    if self.writer is None:
-                        self.reader,self.writer=await asyncio.open_connection(self.host,self.port)
+                    if not self.connected:
+                        await self._close();await self._open()
                     self.writer.write(packet)
+                    self.monitor.record("TX",packet,message=description,transaction=tid)
                     await self.writer.drain()
                     header=await self.reader.readexactly(9)
+                    received=header
                     if header[:7]!=b"\xD0\x00"+ROUTE:
                         raise ValueError("Invalid SLMP response header")
                     n=struct.unpack_from("<H",header,7)[0]
                     if not 2<=n<=4096:raise ValueError("Invalid response length")
                     body=await self.reader.readexactly(n)
                     code=struct.unpack_from("<H",body)[0]
+                    received+=body
+                    self.monitor.record("RX",received,message=description,transaction=tid,end_code=f"0x{code:04X}",elapsed_ms=round((monotonic()-start)*1000,3))
+                    rx_recorded=True
                     if code:raise SLMPError(code)
                     if n!=expected+2:raise ValueError("Unexpected SLMP payload length")
                     return body[2:]
-            except BaseException:
+            except BaseException as exc:
+                if not rx_recorded:
+                    if isinstance(exc,asyncio.IncompleteReadError):received+=exc.partial
+                    if received:self.monitor.record("RX",received,message="Incomplete or invalid response",transaction=tid,elapsed_ms=round((monotonic()-start)*1000,3))
+                if not isinstance(exc,asyncio.CancelledError):
+                    self.monitor.record("ERROR",message=type(exc).__name__+": "+str(exc),transaction=tid)
                 await self._close()
                 raise
 
