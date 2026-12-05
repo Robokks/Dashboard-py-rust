@@ -52,7 +52,7 @@ class SLMP3E:
         if type(port) is not int or not 1<=port<=65535 or not 0<timeout<=10:
             raise ValueError("Invalid SLMP endpoint or timeout")
         self.host=host;self.port=port;self.timeout=timeout
-        self.allow_write=allow_write;self.lock=asyncio.Lock()
+        self.allow_write=allow_write;self.physical=physical;self.lock=asyncio.Lock()
         self.reader=None;self.writer=None
         self.monitor=TCPMonitor();self.transaction=0
 
@@ -93,6 +93,11 @@ class SLMP3E:
             self.transaction+=1;tid=self.transaction
             start=monotonic();received=b"";rx_recorded=False
             command=struct.unpack_from("<H",packet,11)[0]
+            if command==0x1401:
+                if not self.allow_write:raise PermissionError("SLMP writes disabled")
+                if self.physical and not self.connected:
+                    self.allow_write=False
+                    raise ConnectionError("Physical write requires an existing healthy TCP connection")
             device="D" if packet[18]==CODES["D"] else "M"
             offset=int.from_bytes(packet[15:18],"little")
             count=struct.unpack_from("<H",packet,19)[0]
@@ -124,7 +129,10 @@ class SLMP3E:
                     if received:self.monitor.record("RX",received,message="Incomplete or invalid response",transaction=tid,elapsed_ms=round((monotonic()-start)*1000,3))
                 if not isinstance(exc,asyncio.CancelledError):
                     self.monitor.record("ERROR",message=type(exc).__name__+": "+str(exc),transaction=tid)
-                await self._close()
+                # A complete, valid negative read response is a group error,
+                # not a socket failure. Keep the real PLC connection for other groups.
+                if not (self.physical and command==0x0401 and isinstance(exc,SLMPError)):
+                    await self._close()
                 raise
 
     async def read_block(self,address,count):

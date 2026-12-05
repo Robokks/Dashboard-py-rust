@@ -122,7 +122,7 @@ class Runtime:
         # application-ready flag. That flag remains a separate write interlock.
         if self.real:
             groups=self.group_quality()
-            link_ok=bool(self.telegram.get("data_available") and all(g["quality"] in ("good","not_configured") for g in groups.values()))
+            link_ok=bool(not self.sim_plc.acquisition.cycle_failed and self.telegram.get("data_available") and all(g["quality"] in ("good","not_configured") for g in groups.values()))
         else:link_ok=self.telegram.get("connected")
         return bool(self.last_good_read is not None and link_ok and not self.error and not self.transport.broken and monotonic()-self.last_good_read<=max(0.5,3*self.profile["poll_ms"]/1000))
 

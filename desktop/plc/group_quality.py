@@ -36,15 +36,19 @@ def compile_groups(plc):
 class GroupAcquisition:
     def __init__(self,groups):
         self.groups=groups
+        self.cycle_failed=False
         self.status={g:{"quality":"stale" if keys else "not_configured",
                         "address":", ".join(f"{d}{s}[{n}]" for d,s,n in ranges(keys)),
                         "last_success":None,"last_tick":None,"read_ms":None,"error":None,
                         "points":len(keys)} for g,keys in groups.items()}
     async def acquire(self,client):
         cache={};ticks={};failed={};good_cache={}
+        next_status={g:dict(s) for g,s in self.status.items()}
+        # Do not publish new quality alongside the previous cycle's values.
+        # Retain a failed-cycle latch until a complete subsequent cycle succeeds.
         for group,keys in self.groups.items():
             if not keys:continue
-            status=self.status[group];start=monotonic()
+            status=next_status[group];start=monotonic()
             try:
                 prior=next((failed[k] for k in sorted(keys) if k in failed),None)
                 if prior is not None:raise prior
@@ -68,16 +72,22 @@ class GroupAcquisition:
                 status.update(quality="invalid" if isinstance(exc,(SLMPError,ValueError)) else "stale",
                               read_ms=round((monotonic()-start)*1000,3),error=str(exc) or type(exc).__name__)
                 # Revoke writes immediately, before another group reconnects.
+                self.cycle_failed=True
                 if hasattr(client,"allow_write"):client.allow_write=False
+        self.status=next_status
+        self.cycle_failed=any(s["quality"] not in ("good","not_configured") for s in next_status.values())
         return good_cache
     def snapshot(self,connected,timeout_s):
         now=monotonic();result={}
         for group,raw in self.status.items():
             row={k:v for k,v in raw.items() if k!="last_tick"}
             age=None if raw["last_tick"] is None else max(0,(now-raw["last_tick"])*1000)
-            if raw["quality"]=="good" and (not connected or age is None or age>timeout_s*1000):
+            if raw["quality"]!="not_configured" and not connected:
                 row["quality"]="stale"
-                row["error"]="TCP disconnected" if not connected else "Group feedback expired"
+                row["error"]="TCP disconnected"+(" · "+raw["error"] if raw["error"] else "")
+            elif raw["quality"]=="good" and (age is None or age>timeout_s*1000):
+                row["quality"]="stale"
+                row["error"]="Group feedback expired"
             row["age_ms"]=None if age is None else round(age,1)
             result[group]=row
         return result

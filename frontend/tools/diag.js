@@ -4,7 +4,7 @@ applyTheme();$('closeTool').onclick=()=>window.close();
 let latest=null,paused=false,online=false,view='overview',last=0,rendered=0;
 const history=[];
 const raw=setupRawTCP();
-function plcHealth(d){return d.read_healthy?'Valid data':d.tcp_connected?(d.data_available?'TCP connected · data invalid':'TCP connected · no mapped data'):'Disconnected / stale'}
+function plcHealth(d){if(d.group_quality&&d.tcp_connected){const q=Object.values(d.group_quality);if(q.some(x=>x.quality==='good')&&q.some(x=>!['good','not_configured'].includes(x.quality)))return 'Partial group feedback'}return d.read_healthy?'Valid data':d.tcp_connected?(d.data_available?'TCP connected · data invalid':'TCP connected · no mapped data'):'Disconnected / stale'}
 const num=(v,d=2)=>typeof v==='number'&&Number.isFinite(v)?v.toLocaleString('en-US',{maximumFractionDigits:d}):'—';
 const mb=v=>typeof v==='number'&&Number.isFinite(v)?num(v/1048576,1)+' MiB':'—';
 const val=v=>v==null?'—':typeof v==='number'?num(v,3):typeof v==='object'?'Structured value':String(v);

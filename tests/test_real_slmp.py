@@ -132,3 +132,21 @@ def test_group_read_length_failure_does_not_hide_fault_feedback():
         assert q["Telegram"]["quality"]=="invalid" and q["Fault"]["quality"]=="good"
         assert s["faults"]==[-1,205] and s["step"] is None and not t.client.allow_write
     asyncio.run(scenario())
+
+
+def test_group_quality_published_only_after_complete_cycle():
+    from desktop.plc.group_quality import GroupAcquisition
+    from desktop.plc.slmp import SLMPError
+    async def scenario():
+        acquisition=GroupAcquisition({"Telegram":{("D",10)},"DI":{("M",20)}})
+        async def read(addr,count):
+            if addr=="M20":
+                assert acquisition.status["Telegram"]["quality"]=="stale"
+                raise SLMPError(0xC056)
+            return (0,)
+        client=SimpleNamespace(read_block=read,allow_write=True)
+        await acquisition.acquire(client)
+        assert acquisition.status["Telegram"]["quality"]=="good"
+        assert acquisition.cycle_failed and not client.allow_write
+        assert all(s["quality"]=="stale" for s in acquisition.snapshot(False,1).values())
+    asyncio.run(scenario())
