@@ -235,3 +235,32 @@ def test_sml_fault_db_zero_and_minus_one_are_healthy(tmp_path,raw,logical,active
         assert [x["id"] for x in FaultCatalog(tmp_path,{}).active(s["faults"])]==active
         assert bool(sequence_available({**s,"connected":True,"sequence_on":True,"bench_status":1}))== (not active)
     asyncio.run(scenario())
+
+@pytest.mark.parametrize("kind,words",[("uint16",(1000,)),("int16",(1000,)),("uint32",(1000,0)),("int32",(1000,0)),("real32",(0,0x447A))])
+def test_real_heartbeat_configured_type_and_verified_write(kind,words):
+    m={"blocks":{},"rows":[dict(sheet="PCWrite",name="PC HeartBeat",address="D900",type=kind,count=1,source="pc_heartbeat")]}
+    plc=RealPLC(m);calls=[]
+    async def write(addr,payload):
+        calls.append((addr,tuple(payload)))
+    async def read(addr,count):
+        assert (addr,count)==("D900",len(words))
+        return words
+    plc.wire=SimpleNamespace(write_block=write,read_block=read)
+    plc.write_guard=lambda:None
+    async def scenario():
+        assert await plc.heartbeat(1000)
+    asyncio.run(scenario())
+    assert calls==[("D900",words)]
+    from desktop.plc.sim_plc import next_heartbeat
+    assert next_heartbeat(999)==1000 and next_heartbeat(1000)==0
+
+@pytest.mark.parametrize("addr,kind,count",[("M850","boolean",1),("D900","real32",2),("D900","string",1)])
+def test_real_heartbeat_rejects_invalid_mapping(addr,kind,count):
+    with pytest.raises(ValueError):
+        RealPLC({"blocks":{},"rows":[dict(sheet="PCWrite",name="PC HeartBeat",address=addr,type=kind,count=count,source="pc_heartbeat")]})
+
+def test_real_heartbeat_real32_rejects_overlapping_second_word():
+    rows=[dict(sheet="PCWrite",name="PC HeartBeat",address="D900",type="real32",count=1,source="pc_heartbeat"),
+          dict(sheet="PCWrite",name="Other",address="D901",type="uint16",count=1,source="other")]
+    with pytest.raises(ValueError,match="overlaps"):
+        RealPLC({"blocks":{},"rows":rows})

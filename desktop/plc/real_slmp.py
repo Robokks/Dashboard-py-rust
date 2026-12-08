@@ -2,7 +2,7 @@
 import asyncio
 import math
 from copy import deepcopy
-from .sim_plc import SimPLC,GROUPS,CONTROL,FLAGS,RESERVED,SIGNALS
+from .sim_plc import SimPLC,GROUPS,CONTROL,FLAGS,RESERVED,SIGNALS,HEARTBEAT_WORD_TYPES
 from .tag_editor import compile_map
 from .plc_blocks import address,WIDTHS
 from .plc_transactions import split_address
@@ -61,7 +61,8 @@ class RealPLC(SimPLC):
                 source=r["source"] or r["name"]
                 if source in events:raise ValueError("Duplicate PC write binding")
                 events.add(source)
-                if source in ("pc_heartbeat","pc_ack") and (dev,kind,n)!=("D","uint16",1):raise ValueError(source+" requires D UINT16 count 1")
+                if source=="pc_heartbeat" and (dev!="D" or kind not in HEARTBEAT_WORD_TYPES or n!=1):raise ValueError("pc_heartbeat requires D INT16/UINT16/INT32/UINT32/REAL32 count 1")
+                if source=="pc_ack" and (dev,kind,n)!=("D","uint16",1):raise ValueError("pc_ack requires D UINT16 count 1")
     def commissioning_errors(self,barcode=None):
         missing=REQUIRED-set(self.aliases)
         errors=["Missing Telegram bindings: "+", ".join(sorted(missing))] if missing else []

@@ -198,3 +198,22 @@ def test_serial_only_combined_registration(tmp_path,monkeypatch):
             assert response.status_code==200,response.text
             assert response.json()["test"]["id"]==test["id"]
     finally:server.shutdown();server.server_close();worker.join(5)
+
+@pytest.mark.parametrize("kind,words",[("uint16",(1000,)),("int16",(1000,)),("uint32",(1000,0)),("int32",(1000,0)),("real32",(0,0x447A))])
+def test_heartbeat_types_over_loopback_slmp(kind,words):
+    mapping=demo_map(load_profile(Path(__file__).resolve().parents[1]))
+    field=next(r for r in mapping["rows"] if r["sheet"]=="PCWrite" and r["source"]=="pc_heartbeat")
+    field.update(address="D900",type=kind)
+    memory=Memory(mapping);server=Server(0,memory)
+    worker=threading.Thread(target=server.serve_forever,daemon=True);worker.start()
+    async def run():
+        plc=SimPLC(mapping);transport=VirtualTransport("127.0.0.1",server.server_address[1],.5)
+        plc.wire=transport.client
+        try:
+            await plc.heartbeat(1000)
+            assert memory.read("D",900,len(words))==words
+            await plc.heartbeat(0)
+            assert memory.read("D",900,len(words))==(0,)*len(words)
+        finally:await transport.close()
+    try:asyncio.run(run())
+    finally:server.shutdown();server.server_close();worker.join()

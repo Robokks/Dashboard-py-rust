@@ -48,6 +48,8 @@ CONTROL = {
 FLAGS={"sequence_on","connected"}
 RESERVED={"faults","telegram_words","fault_words","report_data","mapped_tags","io","digital_io","analog_io"}
 
+HEARTBEAT_WORD_TYPES = frozenset(("uint16", "int16", "uint32", "int32", "real32"))
+
 def next_heartbeat(previous):
     return 0 if previous is None else (previous+1)%1001
 
@@ -112,8 +114,8 @@ class SimPLC:
                 raise ValueError("Write field exceeds block limit; segment explicitly")
             if row["sheet"]=="PCWrite":
                 key=row["source"] or row["name"]
-                if key=="pc_heartbeat" and (n!=1 or (device,kind) not in (("M","boolean"),("D","uint16"))):
-                    raise ValueError("PC heartbeat requires scalar M Boolean or D uint16")
+                if key=="pc_heartbeat" and (n!=1 or not ((device=="M" and kind=="boolean") or (device=="D" and kind in HEARTBEAT_WORD_TYPES))):
+                    raise ValueError("PC heartbeat requires scalar D INT16/UINT16/INT32/UINT32/REAL32 (legacy M Boolean is not writable)")
                 if key in event_sources:raise ValueError("Duplicate event binding")
                 event_sources.add(key)
             if len(occupied)+length>100000:raise ValueError("Simulator mapping exceeds memory budget")
@@ -225,8 +227,8 @@ class SimPLC:
     async def heartbeat(self,value):
         field=next((r for r in self.mapping["rows"] if r["sheet"]=="PCWrite" and (r["source"] or r["name"])=="pc_heartbeat"),None)
         if field is None:return False
-        if field["type"]!="uint16" or not field["address"].startswith("D"):
-            raise ValueError("PC heartbeat requires a D uint16 register; update legacy Boolean mapping")
+        if field["type"] not in HEARTBEAT_WORD_TYPES or field["count"]!=1 or not field["address"].startswith("D"):
+            raise ValueError("PC heartbeat requires scalar D INT16/UINT16/INT32/UINT32/REAL32; update legacy Boolean mapping")
         if type(value) is not int or not 0<=value<=1000:raise ValueError("PC heartbeat must be 0–1000")
         previous=self.last_transfers
         try:await self.events({"pc_heartbeat":value})
