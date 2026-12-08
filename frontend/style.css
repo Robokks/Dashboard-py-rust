@@ -1026,3 +1026,64 @@ dialog#fault.fault-viewer[open],.fault-tool-window .fault-viewer{display:flex;fl
 .fault-array-notice{grid-column:1/-1;margin:0;padding:4px 8px;font-weight:650;font-size:12px;border-radius:4px;background:var(--raised);color:var(--muted)}.fault-array-notice[data-state=active]{color:#fff;background:#a72d34}.fault-array-notice[hidden]{display:none!important}
 
 .fv-ack-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.fault-reset-reason{margin:3px 18px;color:var(--muted);font-size:12px}.fault-reset-reason:empty{display:none}.fv-footer .fv-ack-actions button{white-space:normal}
+
+
+/* Operator I/O readability: larger status lamps without changing signal semantics. */
+.overview-io-matrix li {
+  min-height: 84px;
+  padding: 9px 12px;
+  gap: 8px;
+  font-size: 14px;
+}
+.overview-io-matrix .overview-io-state {
+  min-width: 88px;
+  min-height: 34px;
+  justify-content: center;
+  padding: 4px 9px;
+  gap: 7px;
+  font-size: 17px;
+  line-height: 1.2;
+  font-weight: 700;
+  border-radius: 5px;
+}
+.overview-io-matrix .overview-io-state::before {
+  width: 16px;
+  height: 16px;
+}
+.press-io table {
+  min-width: 0;
+  font-size: 13px;
+}
+.press-io caption {
+  font-size: 14px;
+  padding: 5px 7px;
+}
+.press-io th, .press-io td { padding: 4px 2px; }
+.press-io th:first-child { width: 40%; padding-inline-start: 6px; overflow-wrap: anywhere; }
+.press-io thead th { font-size: 12px; }
+.press-io tbody :is(th, td) { vertical-align: middle; }
+.press-io tbody tr { height: 34px; }
+.press-io .overview-io-state {
+  justify-content: center;
+  min-height: 25px;
+  gap: 4px;
+  font-size: 15px;
+  line-height: 1.2;
+  font-weight: 700;
+}
+.press-io .overview-io-state::before {
+  width: 13px;
+  height: 13px;
+}
+@media (max-width: 1450px) {
+  .seal-press-panel .press-io { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 540px) {
+  .seal-press-panel .press-io { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overview-io-matrix ul { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-height: 800px) {
+  .press-io tbody tr { height: 30px; }
+  .press-io th, .press-io td { padding-block: 2px; }
+  .overview-io-matrix li { min-height: 76px; padding-block: 7px; }
+}

@@ -68,6 +68,29 @@ def main():
                 context=browser.new_context(viewport={"width":1100,"height":750})
                 page=context.new_page();errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
                 login(page,url)
+                # Verify the actual dashboard's enlarged status lamps and responsive layout.
+                for width,height,theme in ((1649,928,"light"),(1366,768,"dark")):
+                    page.set_viewport_size({"width":width,"height":height})
+                    page.locator("#overviewIO .overview-io-state").first.wait_for()
+                    page.locator("#pressIO .overview-io-state").first.wait_for()
+                    page.evaluate("(theme) => document.body.classList.toggle('light', theme === 'light')",theme)
+                    result=page.evaluate("""() => {
+                        const card=document.querySelector('#overviewIO .overview-io-state');
+                        const table=document.querySelector('#pressIO .overview-io-state');
+                        const visibleStates=[...document.querySelectorAll('#pressIO .overview-io-state')];
+                        return {
+                            cardFont:parseFloat(getComputedStyle(card).fontSize),
+                            cardLamp:parseFloat(getComputedStyle(card,'::before').width),
+                            cardHeight:card.getBoundingClientRect().height,
+                            tableFont:parseFloat(getComputedStyle(table).fontSize),
+                            tableLamp:parseFloat(getComputedStyle(table,'::before').width),
+                            fits:visibleStates.every(e=>e.getBoundingClientRect().width<=e.closest('td').clientWidth)
+                        };
+                    }""")
+                    assert result["cardFont"]>=17 and result["cardLamp"]>=16 and result["cardHeight"]>=34,result
+                    assert result["tableFont"]>=15 and result["tableLamp"]>=13 and result["fits"],result
+                    page.screenshot(path=str(out/("dashboard-io-"+str(width)+"-"+theme+".png")))
+                page.set_viewport_size({"width":1100,"height":750})
                 page.goto(url+"/tools/diag")
                 page.locator('[data-view="telegramData"]').click()
                 page.locator("#telegramFormat").select_option("raw")
