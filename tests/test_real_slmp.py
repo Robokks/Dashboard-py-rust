@@ -382,7 +382,10 @@ def test_plc_reset_ack_datalog_commits_before_matching_ack_without_duplicate(fai
             await r.action({"action":"datalog"},"QA")
         assert calls[0][0]=="database"
         assert [c for c in calls if c[0]=="ack"]==([] if failure in ("database","changed") else [("ack",{"pc_ack":6})])
-        r.telegram["pc_command"]=6;r.command_latch.observe(True,6)
+        # A return to zero ended the changed request. Do not manufacture a new
+        # legitimate rising edge when testing rejection of the expired request.
+        if failure!="changed":
+            r.telegram["pc_command"]=6;r.command_latch.observe(True,6)
         with pytest.raises(ValueError):await r.action({"action":"datalog"},"QA")
         assert len([c for c in calls if c[0]=="database"])==1
         if not failure:
@@ -413,7 +416,7 @@ def test_manual_write_approval_allows_stopped_fault_not_estop_or_bad_feedback(tm
     r.control_ready=lambda:healthy and bench!=3
     r.group_quality=lambda:{"Fault":{"quality":"good"}}
     assert (not r.write_commissioning_issues()) is expected
-    assert r.write_commissioning_issues(automatic=True)
+    assert (not r.write_commissioning_issues(automatic=True)) is healthy
     assert any("Popup ID unmapped" in w for w in r.write_commissioning_warnings())
 
 def test_fault_reset_guard_allows_stopped_fault_but_not_motion_or_estop():
@@ -430,3 +433,33 @@ def test_fault_reset_guard_allows_stopped_fault_but_not_motion_or_estop():
     r.telegram.update(bench_status=2)
     r.writes_enabled=lambda:False
     assert "read-only" in r.fault_reset_block_reason()
+
+
+def test_verified_write_preference_survives_reopen_and_disconnect(tmp_path):
+    from desktop.app import Runtime
+    from desktop.plc import write_approval
+    from desktop.operator.workflow import PLCResetCommand
+    p=tmp_path/"approval"
+    r=Runtime.__new__(Runtime);r.real=True;r.running_connection={"engine":"real_slmp"}
+    r.settings=SimpleNamespace(value={"barcode":{}})
+    r.sim_plc=SimpleNamespace(mapping={"rows":[]})
+    r.transport=SimpleNamespace(client=SimpleNamespace(allow_write=False))
+    r.command_latch=PLCResetCommand();r.write_approval_path=p
+    r.audit=SimpleNamespace(add=lambda *args:None)
+    r.arm_commissioned_writes()
+    conn={**r.running_connection,"barcode_workflow":{}}
+    assert write_approval.matches(p,conn,r.sim_plc.mapping)
+    assert write_approval.matches(p,conn,r.sim_plc.mapping)
+    assert not write_approval.matches(p,{**conn,"engine":"virtual_slmp"},r.sim_plc.mapping)
+    r.invalidate_read()
+    assert not r.writes_enabled() and r.remember_write_approval and r.restore_write_on_start
+    r.write_commissioning_issues=lambda *,automatic:["PLC read groups are not healthy"]
+    r.restore_commissioned_writes()
+    assert not r.writes_enabled() and r.restore_write_on_start
+    r.write_commissioning_issues=lambda *,automatic:[]
+    r.restore_commissioned_writes()
+    assert r.writes_enabled() and not r.restore_write_on_start
+    r.revoke_write_approval()
+    assert not r.writes_enabled() and not p.exists()
+    r.restore_commissioned_writes()
+    assert not r.writes_enabled()

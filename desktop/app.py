@@ -99,14 +99,16 @@ class Runtime:
             self.sim_plc=RealPLC(approved.load())
         else:self.sim_plc=SimPLC(self.mapping_file.load() if self.mapping_file.path.exists() else demo_map(self.profile))
         self.write_approval_path=folder("security")/"plc-write-approval"
-        # Consume even in another mode so switching modes cannot resurrect old permission.
-        self.restore_write_on_start=write_approval.consume(self.write_approval_path,{**connection,"barcode_workflow":self.settings.value["barcode"]},self.sim_plc.mapping) and self.real
+        # Keep the verified configuration preference across application launches.
+        self.remember_write_approval=self.real and write_approval.matches(self.write_approval_path,{**connection,"barcode_workflow":self.settings.value["barcode"]},self.sim_plc.mapping)
+        self.restore_write_on_start=self.remember_write_approval
+        if not self.remember_write_approval:self.write_approval_path.unlink(missing_ok=True)
         self.sim_plc.write_guard=self.require_healthy_read
         if self.virtual:
             port=connection["slmp"]["port"]
             self.transport=RealTransport(connection["slmp"]["ip"],port,connection["timeout_ms"]/1000) if self.real else VirtualTransport("127.0.0.1",port,connection["timeout_ms"]/1000)
             self.sim_plc.wire=self.transport.client
-            self.sim_plc.wire_failure=self.invalidate_read
+            self.sim_plc.wire_failure=self.invalidate_write if self.real else self.invalidate_read
             self.profile={**self.profile,"poll_ms":connection["poll_ms"]}
         self.io_diagnostics=IODiagnostics(folder("plc")/"io-diagnostics.json",self.sim_plc,self.profile)
         self.transfer_receipts=[];self.pending_ack=None
@@ -150,7 +152,7 @@ class Runtime:
     def writes_enabled(self):
         return not self.real or self.transport.client.allow_write
 
-    def write_commissioning_issues(self,*,automatic=False):
+    def write_configuration_issues(self):
         if not self.real:return []
         # Optional popup bindings do not gate communication or fault recovery.
         issues=list(self.sim_plc.commissioning_errors(self.settings.value["barcode"],popups=[]))
@@ -161,21 +163,20 @@ class Runtime:
                 issues.append("Restart Dashboard after changing real PLC settings or tags")
         except (OSError,ValueError,TypeError,KeyError):
             issues.append("Saved PLC configuration cannot be verified")
+        return issues
+
+    def write_commissioning_issues(self,*,automatic=False):
+        if not self.real:return []
+        issues=self.write_configuration_issues()
         if not self.read_healthy():issues.append("PLC read groups are not healthy")
-        elif not self.control_ready():issues.append("PLC ready or control feedback is invalid")
-        allowed_status=(0,) if automatic else (0,2)
-        if self.telegram.get("sequence_on") is not False or self.telegram.get("bench_status") not in allowed_status:
-            expected="2 (idle)" if automatic else "0 (fault) or 2 (idle)"
-            issues.append(f"PLC must be stopped (raw bench_status={self.telegram.get('plc_bench_status_code')!r}; expected {expected}; sequence_on={self.telegram.get('sequence_on')!r}; expected False)")
-        if self.telegram.get("pc_command")!=0:issues.append(f"Pending or unavailable PLC command (pc_command={self.telegram.get('pc_command')!r}; expected 0)")
-        fault_quality=self.group_quality()["Fault"]
-        fault_values=self.telegram.get("plc_fault_values",[])
-        active=[f"index {i}: {value}" for i,value in enumerate(fault_values) if value not in (-1,0)]
-        if fault_quality["quality"]!="good" or not self.telegram.get("faults_available") or not fault_values:
-            issues.append(f"Fault feedback unavailable (quality={fault_quality['quality']}; {fault_quality.get('address') or 'no configured range'}; {fault_quality.get('error') or 'no fresh complete fault array'})")
-        elif automatic and (active or any(x!=-1 for x in self.telegram.get("faults",[]))):
-            issues.append("Fault feedback must confirm no active faults (raw values: "+", ".join(active[:12])+(f"; {len(active)-12} more" if len(active)>12 else "")+")")
-        if self.test or self.pending_ack:issues.append("Test or handshake is still active")
+        # Initial verification requires a stopped machine. Once verified, machine
+        # state does not toggle connection permission; operation guards still apply.
+        if not automatic:
+            if not self.control_ready():issues.append("PLC control feedback invalid or emergency stop active")
+            if self.telegram.get("sequence_on") is not False or self.telegram.get("bench_status") not in (0,2):
+                issues.append("Initial verification requires a stopped machine")
+            if self.telegram.get("pc_command")!=0 or self.test or self.pending_ack:
+                issues.append("Initial verification requires no pending test or command")
         return issues
 
     def write_commissioning_warnings(self):
@@ -188,35 +189,45 @@ class Runtime:
         return warnings
 
     def arm_commissioned_writes(self):
-        self.pending_ack=None;self.pc_heartbeat=None
+        # Save at approval time rather than depending on shutdown machine status.
+        write_approval.save(self.write_approval_path,{**self.running_connection,"barcode_workflow":self.settings.value["barcode"]},self.sim_plc.mapping)
         self.transport.client.allow_write=True
         self.remember_write_approval=True
+        self.restore_write_on_start=False
+
+    def revoke_write_approval(self):
+        if not self.real:return
+        self.transport.client.allow_write=False
+        self.restore_write_on_start=False;self.remember_write_approval=False
+        self.command_latch.invalidate()
+        self.write_approval_path.unlink(missing_ok=True)
 
     def restore_commissioned_writes(self):
-        if not self.restore_write_on_start:return
+        if not self.restore_write_on_start or not self.remember_write_approval:return
+        if self.write_commissioning_issues(automatic=True):return
+        self.transport.client.allow_write=True
         self.restore_write_on_start=False
-        issues=self.write_commissioning_issues(automatic=True)
-        if issues:
-            self.audit.add("system","Saved PLC write approval not restored",issues)
-            return
-        self.arm_commissioned_writes()
-        self.audit.add("system","PLC write approval restored after clean restart",True)
+        self.audit.add("system","Verified PLC write access restored after healthy read",True)
 
     def invalidate_read(self):
         self.command_latch.invalidate()
         self.last_good_read=None;self.heartbeat_status="blocked"
         if self.real:
             self.transport.client.allow_write=False
-            self.restore_write_on_start=False
+            self.restore_write_on_start=self.remember_write_approval
+
+    def invalidate_write(self):
+        # A failed/ambiguous physical write must never be silently retried.
+        self.invalidate_read()
+        self.revoke_write_approval()
 
     def require_healthy_read(self):
         if not self.read_healthy():
             if self.real:self.invalidate_read()
             raise ValueError("PLC read communication unhealthy; PC writes inhibited")
+        if not self.writes_enabled():raise ValueError("Real PLC write access is disabled or awaiting healthy communication")
         if self.real and not self.control_ready():
-            self.transport.client.allow_write=False
-            raise ValueError("PLC application-ready flag is false or invalid; PC writes inhibited")
-        if not self.writes_enabled():raise ValueError("Real PLC is read-only; commissioning enable required")
+            raise ValueError("PLC control operation inhibited by invalid control feedback or emergency stop")
 
     async def selected_recipe(self,name,groups):
         recipe=self.settings.value["recipes"].get(name)
@@ -239,8 +250,6 @@ class Runtime:
             if self.real:
                 if not self.telegram.get("data_available"):self.invalidate_read()
                 elif action["action"]=="poll":self.last_good_read=monotonic();self.error=None
-                if not self.control_ready():
-                    self.transport.client.allow_write=False
                 if action["action"]=="poll":self.restore_commissioned_writes()
             elif not self.telegram.get("connected"):self.invalidate_read()
             elif action["action"]=="poll":self.last_good_read=monotonic();self.error=None
@@ -345,7 +354,7 @@ class Runtime:
                             self.test=None;self.barcode=None;self.pending_ack=None;self.sequence_actor=None
                 if not self.read_healthy():self.invalidate_read()
                 elif self.real and not self.control_ready():
-                    self.transport.client.allow_write=False;self.heartbeat_status="PLC not ready"
+                    self.heartbeat_status="PLC control not ready"
                 elif not self.writes_enabled():self.heartbeat_status="read-only"
                 elif not self.lock.locked():
                     async with self.lock:
@@ -641,10 +650,6 @@ class Runtime:
         async def attempt(fn,*args):
             try:await fn(*args)
             except Exception as exc:errors.append(exc)
-        save_approval=False
-        if getattr(self,"real",False) and getattr(self,"remember_write_approval",False) and self.writes_enabled() and not self.lock.locked():
-            try:save_approval=not self.write_commissioning_issues(automatic=True)
-            except Exception:save_approval=False
         try:
             tasks=[getattr(self,name,None) for name in ("command_task","resource_task","task")]
             tasks=[task for task in tasks if task is not None]
@@ -655,8 +660,6 @@ class Runtime:
             if getattr(self,"logger",None):await attempt(asyncio.to_thread,self.logger.close)
             if getattr(self,"virtual",False) or getattr(self.transport.adapter,"process",None):await attempt(self.transport.close)
             if getattr(self,"store",None):await attempt(self.db,self.store.close)
-            if save_approval and not errors:
-                write_approval.save(self.write_approval_path,{**self.running_connection,"barcode_workflow":self.settings.value["barcode"]},self.sim_plc.mapping)
         finally:
             self.dbpool.shutdown()
             if getattr(self,"project_lock",None):self.project_lock.close()
@@ -972,7 +975,7 @@ async def edit_popup_config(request: Request, user=Depends(require("configure"))
             popups=validate_popup_bindings(popups,r.settings.value["tags"],r.sim_plc.mapping["rows"],live_fields)
             saved=await asyncio.to_thread(r.settings.save,{**r.settings.value,"popups":popups})
             if r.real and r.sim_plc.commissioning_errors(saved["barcode"],popups=[]):
-                r.transport.client.allow_write=False;r.restore_write_on_start=False;r.remember_write_approval=False
+                r.revoke_write_approval()
         except (ValueError,TypeError,KeyError,AttributeError,OverflowError) as exc:
             raise HTTPException(400,str(exc)) from exc
         except OSError as exc:
@@ -1017,7 +1020,7 @@ async def import_popup_config(request: Request, filename: str, user=Depends(requ
             popups = validate_popup_bindings(popups, r.settings.value["tags"], r.sim_plc.mapping["rows"], live_fields)
             saved = await asyncio.to_thread(r.settings.save, {**r.settings.value, "popups": popups})
             if r.real and r.sim_plc.commissioning_errors(saved["barcode"],popups=[]):
-                r.transport.client.allow_write=False;r.restore_write_on_start=False;r.remember_write_approval=False
+                r.revoke_write_approval()
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         r.audit.add(user["name"], "popup master imported", len(popups))
@@ -1062,7 +1065,7 @@ async def put_settings(a:dict,user=Depends(require("configure"))):
         try:result=r.settings.save({**a,"tags":a.get("tags",r.settings.value["tags"]),"popups":r.settings.value["popups"]})
         except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
         if r.real and result["barcode"]!=prior_barcode:
-            r.transport.client.allow_write=False;r.restore_write_on_start=False;r.remember_write_approval=False
+            r.revoke_write_approval()
         r.audit.add(user["name"],"configuration saved");return result
 
 @app.put("/api/settings/{section}")
@@ -1090,7 +1093,7 @@ async def put_settings_section(section:str,a:dict,user=Depends(require("configur
         try:result=r.settings.save(next_value)
         except (ValueError,KeyError,TypeError,AttributeError) as e:raise HTTPException(400,str(e))
         if section in ("barcode","recipes") and r.real and result["barcode"]!=current["barcode"]:
-            r.transport.client.allow_write=False;r.restore_write_on_start=False;r.remember_write_approval=False
+            r.revoke_write_approval()
         r.audit.add(user["name"],"configuration saved",section);return result
 
 def require_profile_editor(user=Depends(require("configure"))):
@@ -1181,7 +1184,7 @@ async def plc_connection(user=Depends(require("configure"))):
             "connection_api_revision":3,
             "active_mode":"real_slmp" if r.real else "virtual_slmp" if r.virtual else "simulator",
             "hardware_enabled":r.real,"writes_enabled":r.writes_enabled(),
-            "commissioning_errors":r.write_commissioning_issues() if r.real else [],
+            "commissioning_errors":r.write_commissioning_issues(automatic=r.remember_write_approval) if r.real else [],
             "commissioning_warnings":r.write_commissioning_warnings() if r.real else [],
             "remember_write_approval":r.remember_write_approval if r.real else False}
 
@@ -1213,7 +1216,7 @@ async def update_plc_connection(a:dict,user=Depends(require("configure"))):
                 if user["role"]!="Admin":raise HTTPException(403,"Administrator approval required for real PLC mode")
                 # Network configuration is independent of the hardware tag map.
                 # RealTransport always starts with writes disabled.
-            if r.real:r.invalidate_read()
+            if r.real and checked!=r.running_connection:r.revoke_write_approval();r.invalidate_read()
             result=save_connection(r.layout.folder("plc")/"plc-connection.json",checked)
             # Draft cleanup is optional; failure must not undo successful activation.
             try:(r.layout.folder("plc")/"plc-connection-draft.json").unlink(missing_ok=True)
@@ -1229,16 +1232,15 @@ async def plc_write_enable(a:dict,user=Depends(require("configure"))):
     if not r.real:raise HTTPException(409,"Real PLC mode is not active")
     async with r.lock:
         if a=={"enable":False}:
-            r.transport.client.allow_write=False;r.heartbeat_status="read-only"
-            r.restore_write_on_start=False;r.remember_write_approval=False
-            r.write_approval_path.unlink(missing_ok=True)
+            r.revoke_write_approval();r.heartbeat_status="read-only"
         elif a=={"enable":True,"confirmed":True}:
             issues=r.write_commissioning_issues()
             if issues:raise HTTPException(409,"; ".join(issues))
-            r.arm_commissioned_writes()
+            try:r.arm_commissioned_writes()
+            except OSError:raise HTTPException(503,"Cannot save verified write preference") from None
         else:raise HTTPException(400,"Explicit write enable confirmation required")
         r.audit.add(user["name"],"Real PLC write enable changed",r.writes_enabled())
-        return {"writes_enabled":r.writes_enabled(),"commissioning_errors":r.write_commissioning_issues(),"commissioning_warnings":r.write_commissioning_warnings()}
+        return {"writes_enabled":r.writes_enabled(),"remember_write_approval":r.remember_write_approval,"commissioning_errors":r.write_commissioning_issues(automatic=r.remember_write_approval),"commissioning_warnings":r.write_commissioning_warnings()}
 
 @app.get("/api/sim/digital")
 async def sim_digital(user=Depends(require("simulate"))):
@@ -1291,7 +1293,7 @@ async def save_tag_editor(a:dict,user=Depends(require("configure"))):
                 if user["role"]!="Admin":raise HTTPException(403,"Administrator required")
                 candidate=RealPLC(a["value"])
                 MappingDraft(r.layout.folder("plc")/"real-active-map.json",r.profile,partial=True).save(candidate.mapping)
-                if r.real:r.invalidate_read()
+                if r.real and candidate.mapping!=r.sim_plc.mapping:r.revoke_write_approval();r.invalidate_read()
             else:raise ValueError("Unknown mapping mode")
         except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
         r.audit.add(user["name"],"tag mapping saved",a["mode"])
@@ -1356,7 +1358,7 @@ async def tags_import(request:Request,mode:str="simulator",user=Depends(require(
             count=len(rows["rows"])
         elif mode=="hardware":
             MappingDraft(r.layout.folder("plc")/"real-active-map.json",r.profile,partial=True).save(rows)
-            if r.real:r.invalidate_read()
+            if r.real and rows!=r.sim_plc.mapping:r.revoke_write_approval();r.invalidate_read()
             count=len(rows["rows"])
         else:
             r.settings.save({**r.settings.value,"tags":rows});count=len(rows)

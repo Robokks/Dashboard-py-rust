@@ -25,3 +25,9 @@ def save(path,connection,mapping):
     tmp=path.with_suffix(".tmp")
     tmp.write_text(fingerprint(connection,mapping),encoding="ascii")
     tmp.replace(path)
+
+
+def matches(path,connection,mapping):
+    """Read persistent approval without consuming it on every application launch."""
+    try:return path.read_text(encoding="ascii")==fingerprint(connection,mapping)
+    except (OSError,UnicodeError,ValueError):return False
