@@ -1,10 +1,10 @@
 import {$,api,warn,send,applyTheme,subscribe} from '../common.js';
-import {createFaultPanel,bindFaultAck,faultFeedbackGood} from '../fault-panel.js?v=3';
+import {createFaultPanel,bindFaultAck,faultFeedbackGood} from '../fault-panel.js?v=4';
 applyTheme();window.addEventListener('storage',applyTheme);$('closeTool').onclick=()=>window.close();
 const user=await api('/api/me');
 bindFaultAck();
 const render=createFaultPanel($('faults'));
-subscribe(d=>{render(d.active_fault_details||[],faultFeedbackGood(d),user.permissions.includes('simulate')&&d.writes_enabled===true&&d.control_ready===true&&!d.fault_reset_block_reason,user.permissions.includes('simulate'),d.acknowledged_faults||[],d.fault_reset_block_reason||'');},()=>render([],false,false));
+subscribe(d=>{render(d.active_fault_details||[],faultFeedbackGood(d),user.permissions.includes('simulate')&&d.read_healthy===true&&d.writes_enabled===true&&!d.fault_reset_block_reason,user.permissions.includes('simulate'),d.acknowledged_faults||[],d.fault_reset_block_reason||'');},()=>render([],false,false));
 if(user.permissions.includes('configure')){
     $('faultConfig').hidden=false;$('faultConfig').onclick=()=>{$('catalogAdmin').showModal()};
     $('cancelFaultConfig').onclick=()=>$('catalogAdmin').close();

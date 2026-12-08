@@ -510,10 +510,24 @@ class Runtime:
                     raise
                 self.sim_writes.update({g:recipe[g] for g in groups});self.audit.add(actor,name,{"groups":groups,"verified":self.transfer_receipts})
             elif name in {"start","stop","fault","clear_fault","connect","request","popup","interlock","fault_ack","inject_ack_failure"}:
+                if name=="fault_ack" and self.real:
+                    reason=self.fault_reset_block_reason()
+                    if reason:raise ValueError(reason)
+                    # Only the mapped fault-reset request uses this transport
+                    # guard. No safety feedback or PLC fault memory is modified.
+                    self.require_communication_write()
+                    self.transfer_receipts=await self.sim_plc.execute(
+                        self.sim_plc.prepare_events({"fault_reset":True}),guard=self.require_communication_write)
+                    try:
+                        await self.exchange(a)
+                    finally:
+                        # Release the request when communication is still fresh.
+                        # Never resend the rising edge on reconnect.
+                        self.transfer_receipts+=await self.sim_plc.execute(
+                            self.sim_plc.prepare_events({"fault_reset":False}),guard=self.require_communication_write)
+                    self.audit.add(actor,"PLC fault reset request sent",self.transfer_receipts)
+                    return
                 if name=="fault_ack":
-                    if self.real:
-                        reason=self.fault_reset_block_reason()
-                        if reason:raise ValueError(reason)
                     if not s.get("connected"):raise ValueError("PLC offline")
                     self.transfer_receipts=await self.sim_plc.events({"fault_reset":True})
                 await self.exchange(a)
@@ -602,17 +616,16 @@ class Runtime:
         return self.read_healthy() and self.telegram.get("faults_available",True)
 
     def fault_reset_block_reason(self):
-        if not self.read_healthy():return "PLC read feedback unavailable"
-        if self.real and self.telegram.get("bench_status")==3:return "Emergency Stop active — PLC reset inhibited"
+        if not self.read_healthy():return "PLC communication unavailable"
         if not self.writes_enabled():return "PLC write access unavailable"
-        if not self.control_ready():return "PLC control not ready — reset inhibited"
-        if not self.fault_feedback_good():return "Fault feedback unavailable"
         if self.real:
-            if self.telegram.get("sequence_on") is not False or self.telegram.get("bench_status") not in (0,2):return "Machine must be stopped before reset"
-            if not any(x!=-1 for x in self.telegram.get("faults",[])):return "No active faults"
-            if self.telegram.get("pc_command")!=0 or self.pending_ack or self.test:return "Finish pending requests and active test before reset"
+            # This is a request to the PLC, not an override of its safety state.
+            # The PLC decides whether to accept the operator's reset request.
             fields=[r for r in self.sim_plc.mapping["rows"] if r["sheet"]=="PCWrite" and (r["source"] or r["name"])=="fault_reset"]
-            if len(fields)!=1 or (fields[0]["type"],fields[0]["count"])!=("boolean",1) or not fields[0]["address"].startswith("M"):return "Verified scalar M Boolean fault_reset mapping required"
+            if len(fields)!=1 or (fields[0]["type"],fields[0]["count"])!=("boolean",1) or not fields[0]["address"].startswith("M"):return "Configured scalar M Boolean fault_reset mapping required"
+        else:
+            if not self.fault_feedback_good():return "Fault feedback unavailable"
+            if not any(x!=-1 for x in self.telegram.get("faults",[])):return "No active faults"
         return ""
 
     async def acknowledge_faults_locally(self,ids,actor):

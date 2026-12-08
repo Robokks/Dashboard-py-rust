@@ -419,20 +419,49 @@ def test_manual_write_approval_allows_stopped_fault_not_estop_or_bad_feedback(tm
     assert (not r.write_commissioning_issues(automatic=True)) is healthy
     assert any("Popup ID unmapped" in w for w in r.write_commissioning_warnings())
 
-def test_fault_reset_guard_allows_stopped_fault_but_not_motion_or_estop():
+@pytest.mark.parametrize("bench,sequence,faults,command",[
+    (0,False,[],0),(2,False,[1,11,56],0),(3,False,[4],0),
+    (1,True,[],6)])
+def test_real_fault_reset_is_a_plc_request_not_a_host_safety_reset(bench,sequence,faults,command):
     from desktop.app import Runtime
-    r=Runtime.__new__(Runtime);r.real=True;r.test=None;r.pending_ack=None
-    r.read_healthy=lambda:True;r.writes_enabled=lambda:True;r.control_ready=lambda:True;r.fault_feedback_good=lambda:True
-    r.sim_plc=SimpleNamespace(mapping={"rows":[{"sheet":"PCWrite","name":"Reset","source":"fault_reset","address":"M850","type":"boolean","count":1}]})
-    r.telegram={"bench_status":2,"sequence_on":False,"pc_command":0,"faults":[1,11,56]}
-    assert r.fault_reset_block_reason()==""
-    r.telegram["sequence_on"]=True
-    assert r.fault_reset_block_reason()
-    r.telegram.update(sequence_on=False,bench_status=3)
-    assert "Emergency Stop" in r.fault_reset_block_reason()
-    r.telegram.update(bench_status=2)
-    r.writes_enabled=lambda:False
-    assert "write access unavailable" in r.fault_reset_block_reason()
+    r=Runtime()
+    r.real=True;r.virtual=True;r.test=None;r.pending_ack=None
+    r.read_healthy=lambda:True;r.writes_enabled=lambda:True
+    r.control_ready=lambda:False
+    r.telegram={"connected":False,"bench_status":bench,"sequence_on":sequence,"pc_command":command,"faults":faults}
+    r.sim_plc=RealPLC({"blocks":{},"rows":[{"sheet":"PCWrite","name":"Reset","source":"fault_reset","address":"M850","type":"boolean","count":1}]})
+    r.sim_plc.write_guard=r.require_healthy_read
+    calls=[];memory={};audited=[]
+    async def write(addr,payload):
+        calls.append((addr,tuple(payload)));memory[addr]=tuple(payload)
+    async def read(addr,count):return memory[addr]
+    async def exchange(action):
+        assert action=={"action":"fault_ack"}
+        # PLC has not accepted/cleared any fault. Host must never fake clearance.
+        return r.telegram
+    r.exchange=exchange
+    r.audit=SimpleNamespace(add=lambda *args:audited.append(args))
+    r.sim_plc.wire=SimpleNamespace(write_block=write,read_block=read)
+    async def scenario():
+        assert r.fault_reset_block_reason()==""
+        await r.action({"action":"fault_ack"},"QA")
+        assert calls==[("M850",(True,)),("M850",(False,))]
+        assert r.telegram["faults"]==faults
+        assert audited
+        r.read_healthy=lambda:False
+        assert r.fault_reset_block_reason()
+        with pytest.raises(ValueError,match="communication unavailable"):await r.action({"action":"fault_ack"},"QA")
+        assert len(calls)==2
+        r.read_healthy=lambda:True
+        r.writes_enabled=lambda:False
+        with pytest.raises(ValueError,match="write access unavailable"):await r.action({"action":"fault_ack"},"QA")
+        assert len(calls)==2
+        r.writes_enabled=lambda:True
+        r.sim_plc.mapping["rows"]=[]
+        with pytest.raises(ValueError,match="mapping required"):await r.action({"action":"fault_ack"},"QA")
+        assert len(calls)==2
+    try:asyncio.run(scenario())
+    finally:r.dbpool.shutdown()
 
 
 def test_verified_write_preference_survives_reopen_and_disconnect(tmp_path):

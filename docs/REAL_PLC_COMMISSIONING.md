@@ -32,3 +32,6 @@ The administrator-saved real map defaults to write enabled every launch after co
 
 ## Communication-only write access
 Workflow completeness, barcode settings, popup settings and machine status no longer gate transport write access. The heartbeat uses communication freshness and mapped address validation, not machine status. Other machine operations keep their own safety checks. The active saved mapping must still match the running configuration. No automatic reset or motion command is issued.
+
+## Host fault-reset request
+The main dashboard and fault viewer use communication health, write access and the configured Boolean `fault_reset` request mapping. Machine status and fault presence do not independently block transmission of this operator request. The PLC remains responsible for accepting or rejecting it, including safety-related reset authorization; no fault memory or safety feedback is overwritten. Verify the PLC program implements safe reset behavior and prevents unexpected restart before commissioning on physical hardware. A sent pulse does not mean the fault cleared. No automatic rising-edge replay occurs after a communication failure.
