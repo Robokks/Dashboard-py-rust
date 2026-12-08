@@ -26,8 +26,8 @@ export async function createDisplayConfig(profile,user,onTrend){
             c.dataset.state=status;c.querySelector('.digital-value').textContent=text;
             c.title=slot.tag?slot.tag+(status==='limit'?' · Outside display limits':''):'Unassigned';
         });
-        const h=$('digitalHealth');h.textContent=!good?'COMMUNICATION LOST · VALUES STALE':latest.bench_status===3?'EMERGENCY STOP':activeFault||latest.bench_status===2?'MACHINE FAULT':!faultGood?'FAULT FEEDBACK UNAVAILABLE':latest.bench_status===1?'TEST RUNNING':latest.bench_status===0?'SYSTEM ONLINE · IDLE':'MACHINE STATUS UNAVAILABLE';
-        h.dataset.state=!good?'stale':latest.bench_status===3||activeFault||latest.bench_status===2?'fault':!faultGood?'stale':latest.bench_status===1?'running':latest.bench_status===0?'idle':'stale';
+        const h=$('digitalHealth');h.textContent=!good?'COMMUNICATION LOST · VALUES STALE':latest.bench_status===3?'EMERGENCY STOP':latest.bench_status===2?'MACHINE FAULT':latest.bench_status===1?'TEST RUNNING':latest.bench_status===0?'SYSTEM ONLINE · IDLE':'MACHINE STATUS UNAVAILABLE';const faultNotice=$('digitalFaultArrayStatus');faultNotice.hidden=faultGood&&!activeFault&&good;faultNotice.dataset.state=good&&faultGood?'active':'stale';faultNotice.textContent=!good||!faultGood?'FAULT ARRAY FEEDBACK UNAVAILABLE':'ACTIVE FAULTS · See Fault Viewer';
+        h.dataset.state=!good?'stale':latest.bench_status===3||latest.bench_status===2?'fault':latest.bench_status===1?'running':latest.bench_status===0?'idle':'stale';
     }
     function refresh(){page=Math.min(page,state.digital.pages.length-1);options($('digitalPage'),state.digital.pages,page);render();onTrend(state.trend.plots,state.trend.x_axis)}
     $('digitalPage').onchange=()=>{page=Number($('digitalPage').value);render()};
