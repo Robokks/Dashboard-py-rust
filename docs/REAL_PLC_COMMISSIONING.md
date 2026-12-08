@@ -26,3 +26,6 @@ Initial administrator verification saves approval immediately, bound to the acti
 
 ## Default enabled migration
 An existing administrator-saved real PLC map with no legacy approval file defaults to enabled, as requested for the Bearing Press Test Rig. The runtime still validates the saved map, required bindings and fresh healthy acquisition before allowing writes. Explicit disable persists as a separate disabled marker, not a deleted approval. Changed fingerprints and ambiguous writes require renewed verification. No motion command is generated at startup.
+
+## Default write enable (current)
+The administrator-saved real map defaults to write enabled every launch after configuration validation and healthy acquisition. No legacy approval file or confirmation checkbox is consulted. Communication or write verification failure pauses access; fresh healthy reads restore it. Existing command occurrence and control guards remain enforced. Manual disable applies to the current session; configuration changes require restart or explicit enable after validation. No machine command is issued by enabling transport writes.

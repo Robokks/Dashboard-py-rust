@@ -76,11 +76,11 @@ def test_real_ready_flag_false_does_not_stale_successful_reads():
             assert snapshot["connected"] is False and snapshot["plc_ready_flag"] is False
             assert snapshot["step"]==12 and snapshot["io"]["DI"][0]["value"] is True
             assert snapshot["io"]["DI"][0]["quality"]=="good"
-            assert r.read_healthy() and not r.control_ready() and not r.writes_enabled()
-            with pytest.raises(ValueError,match="application-ready"):r.require_healthy_read()
+            assert r.read_healthy() and not r.control_ready() and r.writes_enabled()
+            with pytest.raises(ValueError,match="control operation inhibited"):r.require_healthy_read()
             ready=1
             await r.exchange({"action":"poll"})
-            assert r.read_healthy() and r.control_ready() and not r.writes_enabled()
+            assert r.read_healthy() and r.control_ready() and r.writes_enabled()
             r.transport.client.connected=False
             assert not r.read_healthy()
         finally:r.dbpool.shutdown()
@@ -448,9 +448,7 @@ def test_verified_write_preference_survives_reopen_and_disconnect(tmp_path):
     r.audit=SimpleNamespace(add=lambda *args:None)
     r.arm_commissioned_writes()
     conn={**r.running_connection,"barcode_workflow":{}}
-    assert write_approval.matches(p,conn,r.sim_plc.mapping)
-    assert write_approval.matches(p,conn,r.sim_plc.mapping)
-    assert not write_approval.matches(p,{**conn,"engine":"virtual_slmp"},r.sim_plc.mapping)
+    assert r.writes_enabled() and not p.exists()
     r.invalidate_read()
     assert not r.writes_enabled() and r.remember_write_approval and r.restore_write_on_start
     r.write_commissioning_issues=lambda *,automatic:["PLC read groups are not healthy"]
@@ -459,9 +457,12 @@ def test_verified_write_preference_survives_reopen_and_disconnect(tmp_path):
     r.write_commissioning_issues=lambda *,automatic:[]
     r.restore_commissioned_writes()
     assert r.writes_enabled() and not r.restore_write_on_start
+    r.invalidate_write()
+    assert not r.writes_enabled() and r.remember_write_approval
+    r.restore_commissioned_writes()
+    assert r.writes_enabled()
     r.revoke_write_approval()
-    assert not r.writes_enabled() and p.read_text(encoding='ascii')=='disabled'
-    assert not write_approval.default_enabled(p,conn,r.sim_plc.mapping,saved_map=True)
+    assert not r.writes_enabled() and not p.exists()
     r.restore_commissioned_writes()
     assert not r.writes_enabled()
 

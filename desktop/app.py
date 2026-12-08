@@ -38,7 +38,6 @@ from .plc.sim_plc import SimPLC, demo_map, next_heartbeat
 from .plc.plc_transactions import DownloadVerificationError
 from .plc.virtual_slmp import VirtualTransport
 from .plc.real_slmp import RealPLC,RealTransport
-from .plc import write_approval
 from .plc.plc_engineering import validate_connection
 from .operator.fault_catalog import FaultCatalog, import_catalog
 from .operator.popup_workbook import MAX_BYTES as POPUP_MAX_BYTES, import_popups, template_csv, export_popups
@@ -98,12 +97,9 @@ class Runtime:
             approved=MappingDraft(folder("plc")/"real-active-map.json",self.profile,partial=True)
             self.sim_plc=RealPLC(approved.load())
         else:self.sim_plc=SimPLC(self.mapping_file.load() if self.mapping_file.path.exists() else demo_map(self.profile))
-        self.write_approval_path=folder("security")/"plc-write-approval"
-        # Default ON for an existing administrator-saved real map, not a demo
-        # or missing map. Never send writes before a fresh healthy acquisition.
-        self.remember_write_approval=self.real and write_approval.default_enabled(
-            self.write_approval_path,{**connection,"barcode_workflow":self.settings.value["barcode"]},
-            self.sim_plc.mapping,saved_map=approved.path.is_file())
+        # Default ON on every launch for the administrator-saved real PLC map.
+        # Legacy approval files do not control the connection.
+        self.remember_write_approval=bool(self.real and approved.path.is_file())
         self.restore_write_on_start=self.remember_write_approval
         self.sim_plc.write_guard=self.require_healthy_read
         if self.virtual:
@@ -191,8 +187,6 @@ class Runtime:
         return warnings
 
     def arm_commissioned_writes(self):
-        # Save at approval time rather than depending on shutdown machine status.
-        write_approval.save(self.write_approval_path,{**self.running_connection,"barcode_workflow":self.settings.value["barcode"]},self.sim_plc.mapping)
         self.transport.client.allow_write=True
         self.remember_write_approval=True
         self.restore_write_on_start=False
@@ -202,7 +196,6 @@ class Runtime:
         self.transport.client.allow_write=False
         self.restore_write_on_start=False;self.remember_write_approval=False
         self.command_latch.invalidate()
-        write_approval.disable(self.write_approval_path)
 
     def restore_commissioned_writes(self):
         if not self.restore_write_on_start or not self.remember_write_approval:return
@@ -219,9 +212,9 @@ class Runtime:
             self.restore_write_on_start=self.remember_write_approval
 
     def invalidate_write(self):
-        # A failed/ambiguous physical write must never be silently retried.
+        # Pause on an unconfirmed write, but keep the connection preference.
+        # The command occurrence latch prevents replay of an expired request.
         self.invalidate_read()
-        self.revoke_write_approval()
 
     def require_healthy_read(self):
         if not self.read_healthy():
@@ -252,7 +245,8 @@ class Runtime:
             if self.real:
                 if not self.telegram.get("data_available"):self.invalidate_read()
                 elif action["action"]=="poll":self.last_good_read=monotonic();self.error=None
-                if action["action"]=="poll":self.restore_commissioned_writes()
+                if not self.read_healthy():self.invalidate_read()
+                elif action["action"]=="poll":self.restore_commissioned_writes()
             elif not self.telegram.get("connected"):self.invalidate_read()
             elif action["action"]=="poll":self.last_good_read=monotonic();self.error=None
             if self.plc_reset_mode():
@@ -1186,7 +1180,7 @@ async def plc_connection(user=Depends(require("configure"))):
             "connection_api_revision":3,
             "active_mode":"real_slmp" if r.real else "virtual_slmp" if r.virtual else "simulator",
             "hardware_enabled":r.real,"writes_enabled":r.writes_enabled(),
-            "commissioning_errors":r.write_commissioning_issues(automatic=r.remember_write_approval) if r.real else [],
+            "commissioning_errors":r.write_commissioning_issues(automatic=True) if r.real else [],
             "commissioning_warnings":r.write_commissioning_warnings() if r.real else [],
             "remember_write_approval":r.remember_write_approval if r.real else False}
 
@@ -1235,14 +1229,13 @@ async def plc_write_enable(a:dict,user=Depends(require("configure"))):
     async with r.lock:
         if a=={"enable":False}:
             r.revoke_write_approval();r.heartbeat_status="read-only"
-        elif a=={"enable":True,"confirmed":True}:
-            issues=r.write_commissioning_issues()
+        elif a in ({"enable":True},{"enable":True,"confirmed":True}):
+            issues=r.write_commissioning_issues(automatic=True)
             if issues:raise HTTPException(409,"; ".join(issues))
-            try:r.arm_commissioned_writes()
-            except OSError:raise HTTPException(503,"Cannot save verified write preference") from None
-        else:raise HTTPException(400,"Explicit write enable confirmation required")
+            r.arm_commissioned_writes()
+        else:raise HTTPException(400,"Expected enable true or false")
         r.audit.add(user["name"],"Real PLC write enable changed",r.writes_enabled())
-        return {"writes_enabled":r.writes_enabled(),"remember_write_approval":r.remember_write_approval,"commissioning_errors":r.write_commissioning_issues(automatic=r.remember_write_approval),"commissioning_warnings":r.write_commissioning_warnings()}
+        return {"writes_enabled":r.writes_enabled(),"remember_write_approval":r.remember_write_approval,"commissioning_errors":r.write_commissioning_issues(automatic=True),"commissioning_warnings":r.write_commissioning_warnings()}
 
 @app.get("/api/sim/digital")
 async def sim_digital(user=Depends(require("simulate"))):
