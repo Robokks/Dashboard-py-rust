@@ -62,12 +62,15 @@ class RealPLC(SimPLC):
                 if source in events:raise ValueError("Duplicate PC write binding")
                 events.add(source)
                 if source in ("pc_heartbeat","pc_ack") and (dev,kind,n)!=("D","uint16",1):raise ValueError(source+" requires D UINT16 count 1")
-    def commissioning_errors(self):
+    def commissioning_errors(self,barcode=None):
         missing=REQUIRED-set(self.aliases)
         errors=["Missing Telegram bindings: "+", ".join(sorted(missing))] if missing else []
         if self.plan.fault is None:errors.append("Fault array is not configured")
         fields={r["source"] or r["name"]:r for r in self.mapping["rows"] if r["sheet"]=="PCWrite"}
-        absent=EVENTS-set(fields)
+        required_events=set(EVENTS)
+        if barcode and barcode.get("scan_order")=="serial":required_events-= {"part","model"}
+        if barcode and barcode.get("combined_timestamp"):required_events.discard("timestamp")
+        absent=required_events-set(fields)
         if absent:errors.append("Missing PCWrite bindings: "+", ".join(sorted(absent)))
         for source in REQUIRED & self.aliases.keys():
             field=next(f for f in self.plan.telegram.fields if f.name==self.aliases[source])

@@ -149,3 +149,48 @@ def test_dashboard_lifecycle_over_real_slmp(tmp_path,monkeypatch):
             assert c.get("/tools/sim").status_code==403
             assert c.post("/api/sim",json={"action":"fault","index":0,"id":205}).status_code==403
     finally:server.shutdown();server.server_close();worker.join()
+
+
+def test_serial_only_combined_registration(tmp_path,monkeypatch):
+    import time
+    from copy import deepcopy
+    from fastapi.testclient import TestClient
+    from desktop.app import app
+    from desktop.plc_engineering import DEFAULT,save_connection
+    profile=load_profile(Path(__file__).resolve().parents[1],"seal-press-demo")
+    memory=Memory(demo_map(profile));server=Server(0,memory)
+    worker=threading.Thread(target=server.serve_forever,daemon=True);worker.start()
+    data=tmp_path/profile["id"];data.mkdir()
+    config=deepcopy(DEFAULT);config.update(engine="virtual_slmp");config["slmp"]={"ip":"127.0.0.1","port":server.server_address[1]}
+    save_connection(data/"plc-connection.json",config)
+    monkeypatch.setenv("DASHBOARD_DATA",str(tmp_path));monkeypatch.setenv("DASHBOARD_PROFILE","seal-press-demo")
+    monkeypatch.setenv("DASHBOARD_BOOTSTRAP_PASSWORD","gui-test-password")
+    monkeypatch.setenv("DASHBOARD_AUTO_COMMANDS","0");monkeypatch.setenv("DASHBOARD_DB_BACKEND","sqlite")
+    def wait(c,predicate):
+        for _ in range(160):
+            s=c.get("/api/state").json()
+            if predicate(s):return s
+            time.sleep(.05)
+        raise AssertionError(str(s))
+    try:
+        with TestClient(app) as c:
+            assert c.post("/api/login",json={"name":"admin","password":"gui-test-password"}).status_code==200
+            wait(c,lambda s:s["read_healthy"])
+            barcode=c.get("/api/settings").json()["barcode"];barcode.pop("mapping")
+            barcode.update(scanner_enabled=False,scan_order="serial",default_serial="RIG-TEST",profile_download=False,combined_timestamp=True)
+            assert c.put("/api/settings/barcode",json={"barcode":barcode}).status_code==200
+            assert c.post("/api/sim",json={"action":"download","recipe":"DEMO","groups":["profile"]}).status_code==409
+            initial=memory.read("D",2000,4)
+            memory.machine(True);memory.request(1)
+            s=wait(c,lambda s:s.get("barcode_occurrence"))
+            response=c.post("/api/sim",json={"action":"barcode","occurrence":s["barcode_occurrence"],"serial":"IGNORED","part":"IGNORED","model":"IGNORED"})
+            assert response.status_code==200,response.text
+            s=response.json();test=s["test"]
+            assert test["serial"]=="RIG-TEST" and test["part"]=="" and test["model"]==""
+            assert memory.read("D",2000,4)==initial and memory.control("pc_ack")==1
+            assert not any(x["group"] in ("profile","part","model") for x in s["transfer_receipts"])
+            memory.request(2);wait(c,lambda s:s["telegram"]["pc_command"]==2)
+            response=c.post("/api/sim",json={"action":"timestamp"})
+            assert response.status_code==200,response.text
+            assert response.json()["test"]["id"]==test["id"]
+    finally:server.shutdown();server.server_close();worker.join(5)

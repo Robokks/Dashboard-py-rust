@@ -87,7 +87,7 @@ class Runtime:
         else:self.sim_plc=SimPLC(self.mapping_file.load() if self.mapping_file.path.exists() else demo_map(self.profile))
         self.write_approval_path=folder("security")/"plc-write-approval"
         # Consume even in another mode so switching modes cannot resurrect old permission.
-        self.restore_write_on_start=write_approval.consume(self.write_approval_path,connection,self.sim_plc.mapping) and self.real
+        self.restore_write_on_start=write_approval.consume(self.write_approval_path,{**connection,"barcode_workflow":self.settings.value["barcode"]},self.sim_plc.mapping) and self.real
         self.sim_plc.write_guard=self.require_healthy_read
         if self.virtual:
             port=connection["slmp"]["port"]
@@ -139,7 +139,7 @@ class Runtime:
 
     def write_commissioning_issues(self):
         if not self.real:return []
-        issues=list(self.sim_plc.commissioning_errors())
+        issues=list(self.sim_plc.commissioning_errors(self.settings.value["barcode"]))
         folder=self.layout.folder("plc")
         saved=MappingDraft(folder/"real-active-map.json",self.profile,partial=True)
         try:
@@ -213,7 +213,7 @@ class Runtime:
                 if action["action"]=="poll":self.restore_commissioned_writes()
             elif not self.telegram.get("connected"):self.invalidate_read()
             elif action["action"]=="poll":self.last_good_read=monotonic();self.error=None
-            self.observe_prompts(self.telegram if not self.real or self.control_ready() and self.telegram.get("faults_available") and not self.sim_plc.commissioning_errors() else {})
+            self.observe_prompts(self.telegram if not self.real or self.control_ready() and self.telegram.get("faults_available") and not self.sim_plc.commissioning_errors(self.settings.value["barcode"]) else {})
         return self.telegram
     def observe_prompts(self, telegram):
         self.popup_manager.observe(self.settings.value, telegram)
@@ -261,8 +261,11 @@ class Runtime:
             key=(self.key(),cmd,self.barcode_occurrence if cmd==1 else None)
             if key!=prior:prior=key;attempts=0;self.command_error=None;self.command_retries=0
             if attempts>=5:continue
-            if cmd==1 and self.scan_fields.get("serial"):
-                if self.settings.value["barcode"]["scan_order"]=="part_serial" and not self.scan_fields.get("part"):continue
+            workflow=self.settings.value["barcode"]
+            if cmd==1 and self.barcode_occurrence and not workflow["scanner_enabled"]:
+                action={"action":"barcode","occurrence":self.barcode_occurrence,"serial":workflow["default_serial"]}
+            elif cmd==1 and self.scan_fields.get("serial"):
+                if workflow["scan_order"]=="part_serial" and not self.scan_fields.get("part"):continue
                 action={"action":"barcode","occurrence":self.barcode_occurrence,**self.scan_fields}
             elif cmd==2 and self.barcode:action={"action":"timestamp"}
             elif cmd==6 and self.test:action={"action":"datalog"}
@@ -323,7 +326,7 @@ class Runtime:
                 event=self.scanner.take()
                 while event:
                     generation,value=event
-                    if generation is not None and generation==self.barcode_occurrence and value:
+                    if self.settings.value["barcode"]["scanner_enabled"] and generation is not None and generation==self.barcode_occurrence and value:
                         field="part" if self.settings.value["barcode"]["scan_order"]=="part_serial" and "part" not in self.scan_fields else "serial"
                         if field not in self.scan_fields:self.scan_fields[field]=value
                     event=self.scanner.take()
@@ -357,36 +360,60 @@ class Runtime:
                 if name == "barcode":
                     self.require_barcode_occurrence(a.get("occurrence", scan_occurrence))
                 request=(self.key(),expected)
-                if self.pending_ack==request and name=="barcode" and self.barcode!=(str(a.get("serial","")).strip(),str(a.get("part","")),str(a.get("model",""))):
-                    raise ValueError("Request already prepared with different barcode data")
+                workflow=self.settings.value["barcode"]
+                if name=="barcode":
+                    serial=workflow["default_serial"] if not workflow["scanner_enabled"] else str(a.get("serial","")).strip()
+                    serial_only=workflow["scan_order"]=="serial"
+                    component=(serial,"" if serial_only else str(a.get("part","")).strip(),"" if serial_only else str(a.get("model","")).strip())
+                    if not serial or any(len(x)>100 for x in component) or (not serial_only and not component[1]):
+                        raise ValueError("Valid serial and configured component fields required")
+                    if self.pending_ack==request and self.barcode!=component:
+                        raise ValueError("Request already prepared with different barcode data")
+                    if workflow["combined_timestamp"] and self.test and self.barcode!=component:
+                        raise ValueError("An active master record already exists for different component data")
                 if self.pending_ack!=request:
                     if name=="barcode":
-                        serial=str(a.get("serial","")).strip()
-                        if not serial or len(serial)>100:raise ValueError("Invalid serial")
-                        component=(serial,str(a.get("part","")),str(a.get("model","")))
-                        if any(len(x)>100 for x in component):raise ValueError("Component identifier too long")
-                        recipe_name=choose_recipe(self.settings.value,serial,component[1])
-                        recipe=await self.selected_recipe(recipe_name,["profile"])
+                        events={"serial":component[0]}
+                        if not serial_only:events.update(part=component[1],model=component[2])
+                        before=lambda: self.require_barcode_occurrence(scan_occurrence)
+                        self.recipe=None
                         try:
-                            self.transfer_receipts=await self.sim_plc.download(
-                                recipe,["profile"],{"serial":component[0],"part":component[1],"model":component[2]},
-                                before_commit=lambda: self.require_barcode_occurrence(scan_occurrence))
+                            if workflow["profile_download"]:
+                                recipe_name=choose_recipe(self.settings.value,serial,component[1])
+                                recipe=await self.selected_recipe(recipe_name,["profile"])
+                                self.transfer_receipts=await self.sim_plc.download(recipe,["profile"],events,before_commit=before)
+                                self.recipe=recipe_name
+                                self.sim_writes["recipe"]=recipe["profile"]
+                            else:
+                                self.transfer_receipts=await self.sim_plc.events(events,before_commit=before)
+                                self.sim_writes.pop("recipe",None)
                         except DownloadVerificationError as exc:
                             self.transfer_receipts=exc.receipts
                             self.audit.add(actor,"barcode download verification failed",exc.receipts)
                             raise
-                        self.recipe=recipe_name;self.barcode=component
-                        self.sim_writes["recipe"]=recipe["profile"]
-                        self.sim_writes.update(serial=component[0],part=component[1],model=component[2])
+                        self.barcode=component
+                        self.sim_writes.update(events)
+                        if workflow["combined_timestamp"]:
+                            registered=await self.db(self.store.register,request[0],*component,actor,self.shifts.current())
+                            if self.key()!=request[0] or not sequence_available(self.telegram) or self.telegram.get("pc_command")!=1:
+                                await self.db(self.store.end,registered["id"])
+                                raise ValueError("Barcode request changed during master-log commit")
+                            self.test=registered
+                            # A combined request always creates the master log. Only
+                            # write a PLC timestamp/record ID if explicitly mapped.
+                            timestamp_mapped=any(r["sheet"]=="PCWrite" and (r["source"] or r["name"])=="timestamp" for r in self.sim_plc.mapping["rows"])
+                            if timestamp_mapped:
+                                self.transfer_receipts+=await self.sim_plc.events({"timestamp":registered["id"]},before_commit=before)
+                                self.sim_writes["timestamp"]=registered["id"]
                     elif name=="timestamp":
                         if not self.barcode:raise ValueError("Barcode not completed")
-                        key=self.key()
-                        registered=await self.db(self.store.register,key,*self.barcode,actor,self.shifts.current())
-                        if self.key()!=key or not self.telegram.get("connected") or self.telegram.get("pc_command")!=2 or not self.telegram.get("sequence_on") or self.telegram.get("bench_status") in (2,3):
-                            await self.db(self.store.end,registered["id"]);raise ValueError("Request changed during database commit")
-                        self.test=registered
-                        self.transfer_receipts=await self.sim_plc.events({"timestamp":registered["id"]})
-                        self.sim_writes["timestamp"]=registered["id"]
+                        if workflow["combined_timestamp"]:
+                            if not self.test:raise ValueError("Combined barcode registration not completed")
+                            # A legacy command 2 may still arrive; acknowledge the
+                            # existing master record without registering another.
+                            self.pending_ack=request
+                        else:
+                            await self.register_timestamp(actor)
                     else:
                         if not self.test:raise ValueError("Master record required")
                         report_data=self.sim_plc.report(s)
@@ -415,6 +442,8 @@ class Runtime:
                 self.require_healthy_read()
                 groups=a.get("groups",[])
                 if not isinstance(groups,list) or not groups:raise ValueError("Select download groups")
+                if "profile" in groups and not self.settings.value["barcode"]["profile_download"]:
+                    raise ValueError("Profile download is disabled in Barcode configuration")
                 recipe=await self.selected_recipe(a.get("recipe"),groups)
                 if not recipe or not groups or any(g not in recipe for g in groups):raise ValueError("Invalid download selection")
                 try:self.transfer_receipts=await self.sim_plc.download(recipe,groups)
@@ -437,6 +466,14 @@ class Runtime:
                     self.test=None;self.barcode=None;self.pending_ack=None
                 if name=="fault":self.barcode=None;self.pending_ack=None
             else:raise ValueError("Unsupported simulator action")
+    async def register_timestamp(self,actor):
+        key=self.key()
+        registered=await self.db(self.store.register,key,*self.barcode,actor,self.shifts.current())
+        if self.key()!=key or not self.telegram.get("connected") or self.telegram.get("pc_command")!=2 or not self.telegram.get("sequence_on") or self.telegram.get("bench_status") in (2,3):
+            await self.db(self.store.end,registered["id"]);raise ValueError("Request changed during database commit")
+        self.test=registered
+        self.transfer_receipts=await self.sim_plc.events({"timestamp":registered["id"]})
+        self.sim_writes["timestamp"]=registered["id"]
     async def respond_to_popup(self, action, actor):
         manager = self.popup_manager
 
@@ -502,7 +539,7 @@ class Runtime:
         fault_good=quality is None or quality["Fault"]["quality"]=="good"
         telegram={**self.telegram,"io":self.io_diagnostics.read(self.sim_plc,self.telegram,self.read_healthy(),quality)}
         if not fault_good:telegram.update(faults_available=False,faults=[])
-        return {"group_quality":quality,"tcp_connected":tcp_connected,"data_available":bool(self.telegram.get("data_available",self.last_good_read is not None)),"current_shift":self.shifts.current(),"slmp_data_valid":self.read_healthy(),"control_ready":self.control_ready(),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":telegram,"active_fault_details":self.fault_catalog.active(telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
+        return {"barcode_workflow":{k:self.settings.value["barcode"][k] for k in ("scanner_enabled","default_serial","scan_order","profile_download","combined_timestamp")},"group_quality":quality,"tcp_connected":tcp_connected,"data_available":bool(self.telegram.get("data_available",self.last_good_read is not None)),"current_shift":self.shifts.current(),"slmp_data_valid":self.read_healthy(),"control_ready":self.control_ready(),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":telegram,"active_fault_details":self.fault_catalog.active(telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
         """Release every started resource, including after partial startup failure."""
         errors=[]
@@ -524,7 +561,7 @@ class Runtime:
             if getattr(self,"virtual",False) or getattr(self.transport.adapter,"process",None):await attempt(self.transport.close)
             if getattr(self,"store",None):await attempt(self.db,self.store.close)
             if save_approval and not errors:
-                write_approval.save(self.write_approval_path,self.running_connection,self.sim_plc.mapping)
+                write_approval.save(self.write_approval_path,{**self.running_connection,"barcode_workflow":self.settings.value["barcode"]},self.sim_plc.mapping)
         finally:
             self.dbpool.shutdown()
             if getattr(self,"project_lock",None):self.project_lock.close()
@@ -915,8 +952,11 @@ async def put_settings(a:dict,user=Depends(require("configure"))):
     async with r.lock:
         if r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":raise HTTPException(409,"Finish active logging first")
         # Dedicated popup imports own the catalog, including when an older settings window saves.
+        prior_barcode=r.settings.value["barcode"]
         try:result=r.settings.save({**a,"tags":a.get("tags",r.settings.value["tags"]),"popups":r.settings.value["popups"]})
         except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
+        if r.real and result["barcode"]!=prior_barcode:
+            r.transport.client.allow_write=False;r.restore_write_on_start=False;r.remember_write_approval=False
         r.audit.add(user["name"],"configuration saved");return result
 
 @app.put("/api/settings/{section}")
@@ -943,6 +983,8 @@ async def put_settings_section(section:str,a:dict,user=Depends(require("configur
             next_value={**current,**a}
         try:result=r.settings.save(next_value)
         except (ValueError,KeyError,TypeError,AttributeError) as e:raise HTTPException(400,str(e))
+        if section in ("barcode","recipes") and r.real and result["barcode"]!=current["barcode"]:
+            r.transport.client.allow_write=False;r.restore_write_on_start=False;r.remember_write_approval=False
         r.audit.add(user["name"],"configuration saved",section);return result
 
 def require_profile_editor(user=Depends(require("configure"))):

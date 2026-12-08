@@ -48,3 +48,11 @@ def test_toolbar_manager_cannot_grant_hidden_icon(tmp_path,monkeypatch):
     a=Accounts(tmp_path)
     a.create("admin","manager","manager-password-123","Supervisor",["view","users","configure"],["users","download"])
     with pytest.raises(ValueError):a.create("manager","op","operator-password-123","Operator",["view","configure"],["tags"])
+
+
+def test_three_character_password(tmp_path,monkeypatch):
+    monkeypatch.setenv("DASHBOARD_BOOTSTRAP_PASSWORD","admin-password-123")
+    a=Accounts(tmp_path)
+    with pytest.raises(ValueError):a.create("admin","short","12","Operator",["view"])
+    a.create("admin","operator3","123","Operator",["view"])
+    assert a.login("operator3","123")

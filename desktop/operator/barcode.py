@@ -14,7 +14,7 @@ class BarcodeReader:
         try:
             while not self.stop_event.is_set():
                 c=self.settings.value["barcode"]
-                desired=(c["port"],c["baud"],c.get("parity","N"),c.get("stopbits",1),c.get("bytesize",8))
+                desired=(c["port"] if c.get("scanner_enabled",True) else "",c["baud"],c.get("parity","N"),c.get("stopbits",1),c.get("bytesize",8))
                 try:
                     if signature!=desired:
                         if port:port.close()

@@ -7,7 +7,7 @@ from ..operator.popup_config import normalize_popups
 DEFAULTS = {
     "regular": {"enabled": True, "interval_ms": 100, "max_mb": 100, "post_sec": 2, "folder": "regular"},
     "critical": {"enabled": True, "interval_ms": 1000, "max_mb": 100, "post_sec": 5, "folder": "critical"},
-    "barcode": {"port": "", "baud": 9600, "scan_order": "part_serial", "mapping": {}, "serial_start": 0, "serial_length": 0, "parity": "N", "stopbits": 1, "bytesize": 8},
+    "barcode": {"scanner_enabled": True, "default_serial": "", "profile_download": True, "combined_timestamp": False, "port": "", "baud": 9600, "scan_order": "part_serial", "mapping": {}, "serial_start": 0, "serial_length": 0, "parity": "N", "stopbits": 1, "bytesize": 8},
     "recipes": {"DEMO": {"profile": [1000, 200], "setup": [1, 2], "calibration": [1.0, 0.0], "trip_limits": {"minimum": [0.0,0.0], "maximum": [100.0,100.0], "enabled": [True,True]}}},
     "popups": [{"id": 105, "trigger": "popup_id", "value": 105, "title": "Component inspection",
                 "message": "Verify the component mounting", "blink": True, "media": "", "parameters": ["speed","pressure"],
@@ -36,6 +36,13 @@ def validate(config):
         raise ValueError("Critical retention exceeds configured capacity")
     b=config["barcode"]
     for key,value in DEFAULTS["barcode"].items():b.setdefault(key,deepcopy(value))
+    for key in ("scanner_enabled","profile_download","combined_timestamp"):
+        if type(b[key]) is not bool:raise ValueError("Invalid barcode workflow option: "+key)
+    if not isinstance(b["default_serial"],str) or len(b["default_serial"])>100 or any(ord(c)<32 for c in b["default_serial"]):
+        raise ValueError("Invalid default serial number")
+    b["default_serial"]=b["default_serial"].strip()
+    if not b["scanner_enabled"] and (b["scan_order"]!="serial" or not b["default_serial"]):
+        raise ValueError("Scanner disabled requires serial-only mode and a default serial number")
     if b["parity"] not in ("N","E","O") or b["stopbits"] not in (1,2) or b["bytesize"] not in (7,8):raise ValueError("Invalid serial framing")
     if any(type(b[k]) is not int or not 0<=b[k]<=100 for k in ("serial_start","serial_length")):raise ValueError("Invalid serial extraction")
     if b["scan_order"] not in ("serial","part_serial") or type(b["baud"]) is not int or not 300<=b["baud"]<=115200:
@@ -62,7 +69,7 @@ def validate(config):
 class Settings:
     def __init__(self,root):
         self.path=Path(root)/"settings.json"
-        self.value=validate(json.loads(self.path.read_text(encoding="utf8")) if self.path.exists() else DEFAULTS)
+        self.value=validate(json.loads(self.path.read_text(encoding="utf8")) if self.path.exists() else validate(DEFAULTS))
     def save(self,value):
         value=validate(value)
         temp=self.path.with_suffix(".tmp")

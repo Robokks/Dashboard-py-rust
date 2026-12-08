@@ -20,6 +20,12 @@ const scannerFields = [
     ['stopbits', 'Stop bits', {choices: [[1, '1'], [2, '2']]}],
     ['bytesize', 'Data bits', {choices: [[7, '7'], [8, '8']]}]
 ];
+const workflowFields = [
+    ['scanner_enabled','Enable barcode scanner',{type:'checkbox'}],
+    ['profile_download','Enable profile download',{type:'checkbox'}],
+    ['combined_timestamp','Combine barcode and timestamp / master log',{type:'checkbox'}],
+    ['default_serial','Default serial number (scanner disabled)',{wide:true,maxLength:100}]
+];
 const scanFields = [
     ['scan_order', 'Scan order', {wide: true, choices: [['part_serial', 'Part number, then serial number'], ['serial', 'Serial number only']]}],
     ['serial_start', 'Serial start position', {type: 'number', min: 0, max: 100, required: true}],
@@ -102,8 +108,20 @@ function renderSettings(value) {
         addGroup($('configFields'), 'Critical logging', 'critical', loggingFields, 'Buffered recording around critical events.');
     } else if (section === 'barcode') {
         $('barcodeFields').replaceChildren();
+        addGroup($('barcodeFields'), 'Test identification workflow', 'barcode', workflowFields, 'Disable scanner for a fixed serial number. Choose serial-only to omit part and model. Combined mode commits the master log before barcode ACK.');
         addGroup($('barcodeFields'), 'Scanner connection', 'barcode', scannerFields);
         addGroup($('barcodeFields'), 'Barcode capture', 'barcode', scanFields, 'Serial-only mode can use a portion of the scan for recipe matching. Set length to 0 to match the full serial number.');
+        const find=k=>inputs.find(x=>x.key===k).input;
+        const update=()=>{
+            const enabled=find('scanner_enabled').checked;
+            find('default_serial').disabled=enabled;
+            find('default_serial').required=!enabled;
+            if(!enabled)find('scan_order').value='serial';
+            find('scan_order').disabled=!enabled;
+            for(const [k] of scannerFields)find(k).disabled=!enabled;
+            for(const k of ['serial_start','serial_length'])find(k).disabled=!enabled||!find('profile_download').checked;
+        };
+        find('scanner_enabled').onchange=update;find('profile_download').onchange=update;update();
     } else {
         $('mappingFields').replaceChildren();
         for (const [match, recipe] of Object.entries(config.barcode.mapping)) addMapping(match, recipe);
@@ -126,7 +144,7 @@ function setBusy(value) {
 $('settings').onsubmit = async event => {
     event.preventDefault();
     if (!config || busy) return;
-    const invalid = inputs.find(({input}) => !input.validity.valid);
+    const invalid = inputs.find(({input}) => !input.disabled&&!input.validity.valid);
     if (invalid) {
         invalid.input.focus();
         invalid.input.reportValidity();

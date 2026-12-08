@@ -124,8 +124,8 @@ class Accounts:
         tools=validate_tools(role,permissions,tools)
         if name=="admin" and tools is not None and set(tools)!=set(TOOL_PERMISSIONS):
             raise ValueError("Bootstrap administrator must retain all toolbar icons")
-        if not isinstance(password,str) or not 12<=len(password)<=256:
-            raise ValueError("Password must contain 12 to 256 characters")
+        if not isinstance(password,str) or not 3<=len(password)<=256:
+            raise ValueError("Password must contain 3 to 256 characters")
         salt=secrets.token_hex(16)
         old=self.users.get(name)
         self.users[name]={"salt":salt,"hash":digest(password,salt),"role":role,"permissions":sorted(set(permissions)),"revision":secrets.token_hex(16)}
