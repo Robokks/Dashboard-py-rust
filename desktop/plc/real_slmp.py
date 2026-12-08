@@ -1,5 +1,6 @@
 """Read actual configured PLC ranges. Hardware writes are initially disabled."""
 import asyncio
+import math
 from copy import deepcopy
 from .sim_plc import SimPLC,GROUPS,CONTROL,FLAGS,RESERVED,SIGNALS
 from .tag_editor import compile_map
@@ -10,6 +11,14 @@ from .group_quality import GroupAcquisition,compile_groups
 
 REQUIRED={"sequence_on","bench_status","machine_mode","step","heartbeat","pc_command","pc_ack","request_id","popup_id","interlock_id"}
 EVENTS={"pc_heartbeat","pc_ack","serial","part","model","timestamp","fault_reset"}
+
+def control_integer(value):
+    # REAL32 PLCs can store enum and Boolean feedback as exact integral floats.
+    # Never truncate, round, or convert invalid values to zero.
+    if type(value) is int:return value
+    if type(value) is float and math.isfinite(value) and value.is_integer() and abs(value)<2**24:
+        return int(value)
+    return None
 
 class RealPLC(SimPLC):
     real=True
@@ -57,7 +66,7 @@ class RealPLC(SimPLC):
         if absent:errors.append("Missing PCWrite bindings: "+", ".join(sorted(absent)))
         for source in REQUIRED & self.aliases.keys():
             field=next(f for f in self.plan.telegram.fields if f.name==self.aliases[source])
-            if field.count!=1 or field.kind=="real32":errors.append("Invalid scalar control binding: "+source)
+            if field.count!=1 or (field.kind=="real32" and source=="request_id"):errors.append("Invalid scalar control binding: "+source)
         for source in ("serial","part","model","timestamp"):
             if source in fields and fields[source]["type"]!="string":errors.append(source+" requires configured ASCII string field")
         if "fault_reset" in fields and (fields["fault_reset"]["type"],fields["fault_reset"]["count"])!=("boolean",1):errors.append("fault_reset requires scalar M Boolean")
@@ -96,8 +105,10 @@ class RealTransport:
             if faults and plan.fault.count==1:fault_values=[fault_values]
             values={**decoded,**{k:decoded[n] for k,n in plc.aliases.items() if n in decoded}}
             # Process-value decoding is distinct from communication quality.
-            for k in FLAGS:
-                if k in values:values[k]=bool(values[k]) if type(values[k]) is int and values[k] in (0,1) else None
+            for k in REQUIRED | FLAGS:
+                if k in values:
+                    n=control_integer(values[k])
+                    values[k]=(bool(n) if n in (0,1) else None) if k in FLAGS else n
             connected=values.get("connected",True) if words else False
             control_valid=all(values.get(k) is not None for k in REQUIRED if k in plc.aliases)
             control_valid=control_valid and all(values.get(k) is not None for k in FLAGS if k in plc.aliases)

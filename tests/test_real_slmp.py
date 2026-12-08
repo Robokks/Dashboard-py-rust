@@ -151,3 +151,33 @@ def test_group_quality_published_only_after_complete_cycle():
         assert acquisition.cycle_failed and not client.allow_write
         assert all(s["quality"]=="stale" for s in acquisition.snapshot(False,1).values())
     asyncio.run(scenario())
+
+
+def test_real32_control_feedback_is_exact_and_not_rounded():
+    from desktop.plc.real_slmp import control_integer
+    import struct
+    assert control_integer(0.0)==0 and control_integer(122.0)==122
+    assert control_integer(1.5) is None and control_integer(float("nan")) is None
+    assert control_integer(float(2**24)) is None and control_integer(True) is None
+    m={"blocks":{"telegram":{"array_address":"D4000[6]","word_order":"low_first"}},
+       "rows":[dict(sheet="Telegram",name="run",index=0,type="real32",count=1,source="sequence_on"),
+               dict(sheet="Telegram",name="step",index=2,type="real32",count=1,source="step"),
+               dict(sheet="Telegram",name="ready",index=4,type="real32",count=1,source="connected")]}
+    async def scenario():
+        plc=RealPLC(m);t=RealTransport("192.168.5.1",5015,1)
+        async def read(addr,count):return struct.unpack("<6H",struct.pack("<3f",0.0,122.0,1.0))
+        t.client=SimpleNamespace(read_block=read,connected=True,allow_write=False)
+        s=await t.exchange({"action":"poll"},plc)
+        assert s["sequence_on"] is False and s["step"]==122 and s["connected"] is True
+        assert s["control_values_valid"] and not any("Invalid scalar" in e for e in plc.commissioning_errors())
+    asyncio.run(scenario())
+
+def test_saved_write_approval_is_one_time_and_map_bound(tmp_path):
+    from desktop.plc import write_approval
+    p=tmp_path/"approval";conn={"engine":"real_slmp","port":5015};mapping={"rows":[]}
+    assert not write_approval.consume(p,conn,mapping)
+    write_approval.save(p,conn,mapping)
+    assert not write_approval.consume(p,{**conn,"port":5016},mapping) and not p.exists()
+    write_approval.save(p,conn,mapping)
+    assert write_approval.consume(p,conn,mapping) and not p.exists()
+    assert not write_approval.consume(p,conn,mapping)
