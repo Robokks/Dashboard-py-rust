@@ -31,13 +31,14 @@ class RealPLC(SimPLC):
         self.mapping=deepcopy(mapping);self.plan=compile_map(mapping,partial=True)
         self.memory={};self.write_guard=None;self.wire=None;self.wire_failure=None
         self.digital_cache=self.plan.digital.decode({},False);self.analog_cache=self.plan.analog.decode({},False)
-        self.last_transfers=[];self.report_plans=self.compile_reports();self.aliases={};self.plc_resets_command=False
+        self.last_transfers=[];self.report_plans=self.compile_reports();self.aliases={};self.plc_resets_command=False;self.command_ack_required=True
         for row in self.mapping["rows"]:
             if row["sheet"]!="Telegram":continue
             name=row["name"];source=row["source"] or name
             if name in RESERVED or source in RESERVED:raise ValueError("Reserved Telegram binding")
-            if source=="pc_command_no_ack":
+            if source in ("pc_command_no_id","pc_command_no_ack"):
                 self.plc_resets_command=True
+                self.command_ack_required=source=="pc_command_no_id"
                 source="pc_command"
             if source in self.aliases:raise ValueError("Duplicate Telegram source binding: "+source)
             self.aliases[source]=name
@@ -68,7 +69,7 @@ class RealPLC(SimPLC):
                 if source=="pc_ack" and (dev,kind,n)!=("D","uint16",1):raise ValueError("pc_ack requires D UINT16 count 1")
     def commissioning_errors(self,barcode=None,*,popups=None):
         required=set(REQUIRED)
-        if self.plc_resets_command:required-={"pc_ack","request_id"}
+        if self.plc_resets_command:required-={"pc_ack","request_id","heartbeat"}
         # A popup ID is unnecessary only when no enabled popup uses that trigger.
         # None retains the conservative requirement for callers without a catalog.
         if popups is not None and not any(p.get('enabled',True) and p.get('trigger')=='popup_id' for p in popups):
@@ -78,7 +79,7 @@ class RealPLC(SimPLC):
         if self.plan.fault is None:errors.append("Fault array is not configured")
         fields={r["source"] or r["name"]:r for r in self.mapping["rows"] if r["sheet"]=="PCWrite"}
         required_events=set(EVENTS)
-        if self.plc_resets_command:
+        if self.plc_resets_command and not self.command_ack_required:
             required_events.discard("pc_ack")
             if "pc_ack" in fields:errors.append("Remove PCWrite pc_ack mapping in PLC-reset/no-ACK mode")
         if barcode and barcode.get("scan_order")=="serial":required_events-= {"part","model"}
@@ -93,7 +94,7 @@ class RealPLC(SimPLC):
         if "fault_reset" in fields and (fields["fault_reset"]["type"],fields["fault_reset"]["count"])!=("boolean",1):errors.append("fault_reset requires scalar M Boolean")
         return errors
     def prepare_events(self,values):
-        if self.plc_resets_command and "pc_ack" in values:raise ValueError("PLC-reset mode forbids PC ACK writes")
+        if self.plc_resets_command and not self.command_ack_required and "pc_ack" in values:raise ValueError("PLC-reset mode forbids PC ACK writes")
         result=super().prepare_events(values)
         if len(result)!=len(values):raise ValueError("Missing configured PC write event")
         return result

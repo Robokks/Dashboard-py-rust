@@ -94,7 +94,8 @@ class PopupManager:
 
 
 class PLCResetCommand:
-    """No ACK/ID protocol. Only a fresh observed zero arms one command.
+    """PLC-reset protocol without request ID; ACK is managed separately.
+    Only a fresh observed zero arms one command.
     A nonzero command after startup, communication loss or nonzero-to-nonzero
     change is ambiguous: refuse replay until zero. Claim before any side effect.
     """

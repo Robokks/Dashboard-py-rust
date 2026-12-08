@@ -330,3 +330,65 @@ def test_plc_reset_command_latch_no_duplicate_or_replay():
     c.observe(True,0);c.observe(True,2)
     c.finish(third,True)
     assert c.pending(2)
+
+
+def test_plc_reset_ack_mapping_does_not_require_plc_heartbeat_or_request_id():
+    row=dict(sheet="Telegram",name="T0_PLC TO PC COMMAND",index=0,type="uint16",count=1,source="pc_command_no_id")
+    m={"blocks":{"telegram":{"array_address":"D100[1]","word_order":"low_first"}},"rows":[row]}
+    plc=RealPLC(m)
+    assert plc.plc_resets_command and plc.command_ack_required
+    errors=plc.commissioning_errors()
+    telegram=next(e for e in errors if e.startswith("Missing Telegram"))
+    assert not any(x in telegram for x in ("heartbeat","request_id","pc_ack"))
+    assert any(e.startswith("Missing PCWrite") and "pc_ack" in e and "pc_heartbeat" in e for e in errors)
+    m["rows"].append(dict(sheet="PCWrite",name="ACK",address="D860",type="uint16",count=1,source="pc_ack"))
+    plc=RealPLC(m)
+    for cmd in (1,2,6):
+        operations=plc.prepare_events({"pc_ack":cmd})
+        assert operations[0][1][0].address=="D860"
+        assert operations[0][1][0].payload==(cmd,)
+    assert not any(e.startswith("Missing PCWrite") and "pc_ack" in e for e in plc.commissioning_errors())
+
+@pytest.mark.parametrize("failure",[None,"database","ack","changed"])
+def test_plc_reset_ack_datalog_commits_before_matching_ack_without_duplicate(failure):
+    from desktop.app import Runtime
+    from desktop.operator.workflow import PLCResetCommand
+    async def scenario():
+        r=Runtime.__new__(Runtime)
+        r.lock=asyncio.Lock();r.real=True;r.virtual=True;r.error=None;r.session="qa"
+        r.command_latch=PLCResetCommand();r.pending_ack=None;r.transfer_receipts=[]
+        r.settings=SimpleNamespace(value={"barcode":{}})
+        r.test={"id":"test-1"};r.audit=SimpleNamespace(add=lambda *args:None)
+        r.telegram={"connected":True,"sequence_on":True,"bench_status":1,"faults":[-1],"pc_command":6}
+        r.require_healthy_read=lambda:None;r.fault_feedback_good=lambda:True
+        calls=[]
+        async def db(fn,*args):
+            calls.append(("database",args[0]))
+            if failure=="database":raise RuntimeError("DB failed")
+            if failure=="changed":
+                r.telegram["pc_command"]=0
+                r.command_latch.observe(True,0)
+        async def events(values,*,before_commit):
+            before_commit()
+            calls.append(("ack",values))
+            if failure=="ack":raise RuntimeError("ACK unconfirmed")
+            return []
+        r.db=db;r.store=SimpleNamespace(report=lambda *args:None)
+        r.sim_plc=SimpleNamespace(plc_resets_command=True,command_ack_required=True,report=lambda s:{},events=events)
+        r.command_latch.observe(True,0);r.command_latch.observe(True,6)
+        if failure:
+            with pytest.raises((RuntimeError,ValueError)):await r.action({"action":"datalog"},"QA")
+        else:
+            await r.action({"action":"datalog"},"QA")
+        assert calls[0][0]=="database"
+        assert [c for c in calls if c[0]=="ack"]==([] if failure in ("database","changed") else [("ack",{"pc_ack":6})])
+        r.telegram["pc_command"]=6;r.command_latch.observe(True,6)
+        with pytest.raises(ValueError):await r.action({"action":"datalog"},"QA")
+        assert len([c for c in calls if c[0]=="database"])==1
+        if not failure:
+            first=calls[0][1]
+            r.telegram["pc_command"]=0;r.command_latch.observe(True,0)
+            r.telegram["pc_command"]=6;r.command_latch.observe(True,6)
+            await r.action({"action":"datalog"},"QA")
+            assert calls[2][0]=="database" and calls[2][1]!=first and calls[3]==("ack",{"pc_ack":6})
+    asyncio.run(scenario())
