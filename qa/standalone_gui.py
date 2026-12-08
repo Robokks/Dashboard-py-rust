@@ -71,6 +71,8 @@ def main():
                 page.wait_for_function("document.getElementById('loginRig')?.textContent === 'Bearing Press Test Rig'")
                 assert page.title()=="Bearing Press Test Rig — Login"
                 login(page,url)
+                page.wait_for_function("document.getElementById('health')?.textContent === '● PLC Online'")
+                assert page.locator(".header-connection .sim-label").count()==0
                 # Exercise actual DI-driven SVG motion with deterministic I/O responses.
                 # Same-named DO signals deliberately oppose DI feedback.
                 fixture={"up":True,"down":False,"quality":"good","connected":True,"present":True}

@@ -91,7 +91,7 @@ def main():
                 page.locator("#loginPassword").fill("gui-test-password")
                 page.locator("#loginSubmit").click()
                 page.wait_for_url("http://127.0.0.1:18765/")
-                page.wait_for_function("document.getElementById('health')?.textContent.includes('online')")
+                page.wait_for_function("document.getElementById('health')?.textContent.includes('PLC Online')")
                 assert page.locator("#operatorScreen option").count() == 3
                 assert page.locator("[role=tab]").count() == 0
                 assert page.locator("#resultParameters").is_hidden()
