@@ -111,6 +111,10 @@ class RealTransport:
             decoded=plan.telegram.decode(words) if words else {}
             fault_values=plan.fault.decode(faults)["faults"] if faults else []
             if faults and plan.fault.count==1:fault_values=[fault_values]
+            # SML physical fault DB: both -1 and 0 are healthy. Normalize
+            # only the logical fault array; preserve original signed feedback.
+            raw_fault_values=fault_values
+            fault_values=[-1 if v==0 else v for v in raw_fault_values]
             values={**decoded,**{k:decoded[n] for k,n in plc.aliases.items() if n in decoded}}
             # Process-value decoding is distinct from communication quality.
             for k in REQUIRED | FLAGS:
@@ -134,6 +138,7 @@ class RealTransport:
                     "connected":connected,"plc_ready_flag":values.get("connected"),"control_values_valid":control_valid,
                     "tcp_connected":getattr(self.client,"connected",True),"data_available":any(s["quality"]=="good" for s in status.values()),
                     "faults_available":status["Fault"]["quality"]=="good","faults":fault_values,
+                    "plc_fault_values":raw_fault_values,
                     "revision":self.revision,"telegram_words":words,"fault_words":faults,
                     "plc_bench_status_code":raw_bench,"plc_machine_mode_code":raw_mode,
                     "mapped_tags":{**values,**decoded},"digital_io":plc.digital_cache,"analog_io":plc.analog_cache,

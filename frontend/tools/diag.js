@@ -23,22 +23,27 @@ function renderTelegram(){
     status.dataset.state=good?'ok':quality==='invalid'?'error':'neutral';
     $('telegramSummary').textContent=telegramMapError?'Active map unavailable: '+telegramMapError:!telegramMap?'Loading active PLC mapping…':!map?'No configured '+group+' array':('D'+map.start+'['+map.count+'] · '+(good?words.length+' words received':'No current complete array')+(q?.last_success?' · Last successful read: '+new Date(q.last_success).toLocaleTimeString():'')+(q?.error?' · '+q.error:'')+(paused?' · Paused snapshot':''));
     const labels=format==='raw'?['Index','Address','UINT16','INT16','HEX']:['Parameter','Address','Index','Type','Raw words','Value'];
+    if(group==='Fault')labels.push('Fault state');
     const header=node('tr');for(const label of labels)header.append(node('th',label));$('telegramHeader').replaceChildren(header);
     const filter=$('filter').value.trim().toLowerCase();
     let data=[];
     if(map&&format==='raw'){
         for(let i=0;i<map.count;i++){
             const v=good?words[i]:null;
-            data.push([String(i),'D'+(map.start+i),v==null?'—':String(v),v==null?'—':String(v>=32768?v-65536:v),v==null?'—':'0x'+v.toString(16).toUpperCase().padStart(4,'0')]);
+            const row=[String(i),'D'+(map.start+i),v==null?'—':String(v),v==null?'—':String(v>=32768?v-65536:v),v==null?'—':'0x'+v.toString(16).toUpperCase().padStart(4,'0')];
+            if(group==='Fault')row.push(v==null?'Unavailable':v===65535||(d.mode==='REAL SLMP'&&v===0)?'Healthy':'Active fault');
+            data.push(row);
         }
     }else if(map){
         for(const field of map.fields){
-            const value=group==='Fault'?sample.faults:sample.mapped_tags?.[field.name];
+            const value=group==='Fault'?(sample.plc_fault_values??sample.faults):sample.mapped_tags?.[field.name];
             for(let i=0;i<field.count;i++){
                 const offset=field.offset+i*field.width;
                 const v=good?(Array.isArray(value)?value[i]:value):null;
                 const name=field.name+(field.count>1?'['+i+']':'');
-                data.push([name,'D'+(map.start+offset),String(offset),field.type.toUpperCase(),good?words.slice(offset,offset+field.width).join(' / '):'—',v==null?'—':typeof v==='number'?String(v):typeof v==='boolean'?(v?'TRUE':'FALSE'):String(v)]);
+                const row=[name,'D'+(map.start+offset),String(offset),field.type.toUpperCase(),good?words.slice(offset,offset+field.width).join(' / '):'—',v==null?'—':typeof v==='number'?String(v):typeof v==='boolean'?(v?'TRUE':'FALSE'):String(v)];
+                if(group==='Fault')row.push(v==null?'Unavailable':v===-1||(d.mode==='REAL SLMP'&&v===0)?'Healthy':'Active fault');
+                data.push(row);
             }
         }
     }

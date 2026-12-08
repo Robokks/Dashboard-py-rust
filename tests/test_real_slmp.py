@@ -211,3 +211,27 @@ def test_estop_blocks_control_and_sequence():
         r.telegram={"connected":True,"control_values_valid":True,"bench_status":3,"sequence_on":True,"faults":[-1]}
         assert not r.control_ready() and not sequence_available(r.telegram)
     finally:r.dbpool.shutdown()
+
+
+@pytest.mark.parametrize("raw,logical,active",[
+    ((65535,0,65535,0),[-1,-1,-1,-1],[]),
+    ((0,14,65535,122),[-1,14,-1,122],[14,122]),
+    ((0,65534,65535,14),[-1,-2,-1,14],[-2,14]),
+])
+def test_sml_fault_db_zero_and_minus_one_are_healthy(tmp_path,raw,logical,active):
+    from desktop.operator.fault_catalog import FaultCatalog
+    from desktop.operator.workflow import sequence_available
+    m={"blocks":{"fault":{"array_address":"D4500[4]","word_order":"low_first"}},
+       "rows":[dict(sheet="Fault",name="faults",index=0,type="int16",count=4,source="faults")]}
+    async def scenario():
+        plc=RealPLC(m);t=RealTransport("192.168.5.1",5015,1)
+        async def read(addr,count):return raw
+        t.client=SimpleNamespace(read_block=read,connected=True,allow_write=False)
+        s=await t.exchange({"action":"poll"},plc)
+        assert s["faults"]==logical
+        assert s["plc_fault_values"]==[v-65536 if v>=32768 else v for v in raw]
+        assert list(s["fault_words"])==list(raw)
+        assert s["faults_available"] and plc.acquisition.snapshot(True,1)["Fault"]["quality"]=="good"
+        assert [x["id"] for x in FaultCatalog(tmp_path,{}).active(s["faults"])]==active
+        assert bool(sequence_available({**s,"connected":True,"sequence_on":True,"bench_status":1}))== (not active)
+    asyncio.run(scenario())
