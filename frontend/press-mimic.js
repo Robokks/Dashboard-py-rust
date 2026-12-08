@@ -49,8 +49,8 @@ export function createPressMimic(doc,config){
             if(!valid){lastRevision=null;stale();return;}
             if(sample.revision===lastRevision){this.watchdog();return;}
             lastRevision=sample.revision;lastFresh=Date.now();
-            // Canonical telegram bench_status: 0 idle, 1 running, 2 fault.
-            const state=Number.isInteger(sample.bench_status)?['idle','run','fault'][sample.bench_status]:undefined;
+            // Canonical telegram bench_status: 0 idle, 1 running, 2 fault, 3 emergency stop.
+            const state=Number.isInteger(sample.bench_status)?['idle','run','fault','estop'][sample.bench_status]:undefined;
             renderTower(state??'unavailable');
             let good=0;
             for(const [side,dir,axis] of axes){

@@ -17,7 +17,7 @@ def choose_recipe(settings,serial,part):
 
 def sequence_available(telegram):
     return (telegram.get("connected") and telegram.get("sequence_on")
-            and telegram.get("bench_status") != 2
+            and telegram.get("bench_status") not in (2,3)
             and all(fault == -1 for fault in telegram.get("faults", ())))
 
 

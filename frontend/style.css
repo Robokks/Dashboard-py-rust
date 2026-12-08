@@ -1020,3 +1020,5 @@ dialog#fault.fault-viewer[open],.fault-tool-window .fault-viewer{display:flex;fl
 .raw-frame-list{max-height:340px;overflow:auto}.raw-frame-list tr[tabindex]{cursor:pointer}.raw-frame-list tr[data-selected=true]{background:var(--raised);outline:1px solid var(--accent);outline-offset:-1px}#rawHex{font:13px Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto;padding:12px;background:var(--bg);border:1px solid var(--line);border-radius:6px}#rawTCP .engineering-toolbar label{display:flex;align-items:center;gap:6px;margin:0}#rawTCP .engineering-toolbar select{width:auto}
 
 .telegram-scroll{max-height:calc(100vh - 255px);min-height:180px}.telegram-card .engineering-toolbar{justify-content:flex-start}.telegram-card .engineering-toolbar label{display:flex;align-items:center;gap:8px;margin:0}.telegram-card .engineering-toolbar input{flex:1;min-width:140px}.telegram-card .engineering-table td{font-variant-numeric:tabular-nums}.telegram-card .engineering-table th{z-index:1}
+
+.press-tower li[data-lamp="estop"] { --lamp-color: #dc2626; }

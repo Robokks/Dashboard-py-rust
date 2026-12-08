@@ -132,7 +132,7 @@ class Runtime:
         return bool(self.last_good_read is not None and link_ok and not self.error and not self.transport.broken and monotonic()-self.last_good_read<=max(0.5,3*self.profile["poll_ms"]/1000))
 
     def control_ready(self):
-        return self.read_healthy() and self.telegram.get("connected") is True and (not self.real or self.telegram.get("control_values_valid") is True)
+        return self.read_healthy() and self.telegram.get("connected") is True and (not self.real or self.telegram.get("control_values_valid") is True and self.telegram.get("bench_status")!=3)
 
     def writes_enabled(self):
         return not self.real or self.transport.client.allow_write
@@ -256,7 +256,7 @@ class Runtime:
             await asyncio.sleep(.1)
             if not self.auto_commands or not self.sequence_actor or not self.writes_enabled():continue
             s=self.telegram
-            if not s.get("connected") or not s.get("sequence_on") or s.get("bench_status")==2:continue
+            if not s.get("connected") or not s.get("sequence_on") or s.get("bench_status") in (2,3):continue
             cmd=s.get("pc_command",0)
             key=(self.key(),cmd,self.barcode_occurrence if cmd==1 else None)
             if key!=prior:prior=key;attempts=0;self.command_error=None;self.command_retries=0
@@ -382,7 +382,7 @@ class Runtime:
                         if not self.barcode:raise ValueError("Barcode not completed")
                         key=self.key()
                         registered=await self.db(self.store.register,key,*self.barcode,actor,self.shifts.current())
-                        if self.key()!=key or not self.telegram.get("connected") or self.telegram.get("pc_command")!=2 or not self.telegram.get("sequence_on") or self.telegram.get("bench_status")==2:
+                        if self.key()!=key or not self.telegram.get("connected") or self.telegram.get("pc_command")!=2 or not self.telegram.get("sequence_on") or self.telegram.get("bench_status") in (2,3):
                             await self.db(self.store.end,registered["id"]);raise ValueError("Request changed during database commit")
                         self.test=registered
                         self.transfer_receipts=await self.sim_plc.events({"timestamp":registered["id"]})
@@ -394,7 +394,7 @@ class Runtime:
                     # Preparation and DB commit are complete. ACK retries must not
                     # repeat the download, scanner transfer or report commit.
                     self.pending_ack=request
-                if not self.telegram.get("connected") or self.key()!=request[0] or self.telegram.get("pc_command")!=expected or not self.telegram.get("sequence_on") or self.telegram.get("bench_status")==2:
+                if not self.telegram.get("connected") or self.key()!=request[0] or self.telegram.get("pc_command")!=expected or not self.telegram.get("sequence_on") or self.telegram.get("bench_status") in (2,3):
                     raise ValueError("Request changed before acknowledgement")
                 await self.ack(expected,s["request_id"],scan_occurrence)
                 self.pending_ack=None
@@ -484,7 +484,7 @@ class Runtime:
             raise RuntimeError("PLC did not confirm acknowledgement; inspect before retrying")
         for attempt in range(5):
             self.require_healthy_read()
-            if not self.telegram.get("connected") or self.telegram.get("request_id")!=request_id or not self.telegram.get("sequence_on") or self.telegram.get("bench_status")==2:raise ValueError("Obsolete acknowledgement")
+            if not self.telegram.get("connected") or self.telegram.get("request_id")!=request_id or not self.telegram.get("sequence_on") or self.telegram.get("bench_status") in (2,3):raise ValueError("Obsolete acknowledgement")
             if self.telegram.get("pc_command")==0 and self.telegram.get("pc_ack")==command:return
             if scan_occurrence:self.require_barcode_occurrence(scan_occurrence)
             try:

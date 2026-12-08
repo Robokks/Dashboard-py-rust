@@ -5,15 +5,15 @@ const colors=['#2686c8','#198754','#d97706','#9b59b6','#dc5264','#178d94'];
 export async function createDisplayConfig(profile,user,onTrend){
     const tags=new Map(profile.tags.map(t=>[t.id,t]));
     const state={digital:{pages:[{name:'Page 1',slots:Array.from({length:25},(_,i)=>({...empty(),tag:profile.digital[i]??''}))}]},trend:{x_axis:'time',plots:profile.trend.map(p=>({tag:p.tag,alias:'',minimum:0,maximum:p.max,color:p.color,enabled:true}))}};
-    let page=0,draft=null,kind='digital',editPage=0,latest={},good=false,faultGood=true,saving=false,ready=false;
+    let page=0,draft=null,kind='digital',editPage=0,latest={},good=false,faultGood=true,activeFault=false,saving=false,ready=false;
     const grid=$('digitalgrid'),dlg=$('displayConfig');
     function options(el,items,index){el.replaceChildren(...items.map((p,i)=>new Option(p.name,String(i))));el.value=String(index)}
     for(let i=0;i<25;i++){const c=node('div');c.className='card digital-indicator';const title=node('div');title.className='digital-name';const v=node('strong','—');v.className='digital-value';const u=node('small');u.className='digital-unit';c.append(title,v,u);grid.append(c)}
     function render(){
         state.digital.pages[page].slots.forEach((slot,i)=>{
-            const c=grid.children[i],t=tags.get(slot.tag),v=latest[slot.tag];let status='unassigned',text='—';
+            const c=grid.children[i],t=tags.get(slot.tag),v=slot.tag==='bench_status'&&Object.hasOwn(latest,'plc_bench_status_code')?latest.plc_bench_status_code:slot.tag==='machine_mode'&&Object.hasOwn(latest,'plc_machine_mode_code')?latest.plc_machine_mode_code:latest[slot.tag];let status='unassigned',text='—';
             c.querySelector('.digital-name').textContent=slot.alias||t?.label||'Unassigned';
-            c.querySelector('.digital-unit').textContent=slot.tag.endsWith('_ms')?'hh:mm:ss':t?.unit??'';
+            c.querySelector('.digital-unit').textContent=slot.tag==='bench_status'&&good?({0:'IDLE',1:'RUN',2:'FAULT',3:'E-STOP'}[latest.bench_status]||'Unknown'):slot.tag==='machine_mode'&&good?({0:'AUTO',2:'MANUAL',3:'MAINTENANCE'}[latest.machine_mode]||'Unknown'):slot.tag.endsWith('_ms')?'hh:mm:ss':t?.unit??'';
             c.style.setProperty('--indicator-bg',slot.background);
             c.style.setProperty('--indicator-fg',slot.text_color);
             if(slot.tag){
@@ -26,8 +26,8 @@ export async function createDisplayConfig(profile,user,onTrend){
             c.dataset.state=status;c.querySelector('.digital-value').textContent=text;
             c.title=slot.tag?slot.tag+(status==='limit'?' · Outside display limits':''):'Unassigned';
         });
-        const h=$('digitalHealth');h.textContent=!good?'COMMUNICATION LOST · VALUES STALE':latest.bench_status===2?'MACHINE FAULT':!faultGood?'FAULT FEEDBACK UNAVAILABLE':latest.bench_status===1?'TEST RUNNING':latest.bench_status===0?'SYSTEM ONLINE · IDLE':'MACHINE STATUS UNAVAILABLE';
-        h.dataset.state=!good?'stale':latest.bench_status===2?'fault':!faultGood?'stale':latest.bench_status===1?'running':latest.bench_status===0?'idle':'stale';
+        const h=$('digitalHealth');h.textContent=!good?'COMMUNICATION LOST · VALUES STALE':latest.bench_status===3?'EMERGENCY STOP':activeFault||latest.bench_status===2?'MACHINE FAULT':!faultGood?'FAULT FEEDBACK UNAVAILABLE':latest.bench_status===1?'TEST RUNNING':latest.bench_status===0?'SYSTEM ONLINE · IDLE':'MACHINE STATUS UNAVAILABLE';
+        h.dataset.state=!good?'stale':latest.bench_status===3||activeFault||latest.bench_status===2?'fault':!faultGood?'stale':latest.bench_status===1?'running':latest.bench_status===0?'idle':'stale';
     }
     function refresh(){page=Math.min(page,state.digital.pages.length-1);options($('digitalPage'),state.digital.pages,page);render();onTrend(state.trend.plots,state.trend.x_axis)}
     $('digitalPage').onchange=()=>{page=Number($('digitalPage').value);render()};
@@ -77,5 +77,5 @@ export async function createDisplayConfig(profile,user,onTrend){
     try{const [digital,trend]=await Promise.all([api('/api/display/digital'),api('/api/display/trend')]);state.digital=digital;state.trend=trend;ready=true}catch(e){$('error').textContent='Display settings unavailable: '+e.message}
     $('digitalConfigure').hidden=!ready||!user.permissions.includes('configure');$('trendConfigure').hidden=$('digitalConfigure').hidden;
     refresh();
-    return {update(s,online,faultAvailable=true){latest=s;good=online;faultGood=faultAvailable;render()},stale(){good=false;render()},plots(){return state.trend.plots.filter(p=>p.enabled)}};
+    return {update(s,online,faultAvailable=true,faultActive=false){latest=s;good=online;faultGood=faultAvailable;activeFault=faultActive;render()},stale(){good=false;render()},plots(){return state.trend.plots.filter(p=>p.enabled)}};
 }

@@ -12,6 +12,11 @@ from .group_quality import GroupAcquisition,compile_groups
 REQUIRED={"sequence_on","bench_status","machine_mode","step","heartbeat","pc_command","pc_ack","request_id","popup_id","interlock_id"}
 EVENTS={"pc_heartbeat","pc_ack","serial","part","model","timestamp","fault_reset"}
 
+# SML physical PLC codes -> existing canonical Dashboard codes.
+# Keep the raw PLC codes available for engineering diagnostics.
+BENCH_STATUS_CODES={0:2,1:1,2:0,3:3}
+MACHINE_MODE_CODES={0:2,1:0,3:3}
+
 def control_integer(value):
     # REAL32 PLCs can store enum and Boolean feedback as exact integral floats.
     # Never truncate, round, or convert invalid values to zero.
@@ -109,6 +114,10 @@ class RealTransport:
                 if k in values:
                     n=control_integer(values[k])
                     values[k]=(bool(n) if n in (0,1) else None) if k in FLAGS else n
+            raw_bench=values.get("bench_status") if "bench_status" in plc.aliases else None
+            raw_mode=values.get("machine_mode") if "machine_mode" in plc.aliases else None
+            if "bench_status" in plc.aliases:values["bench_status"]=BENCH_STATUS_CODES.get(raw_bench)
+            if "machine_mode" in plc.aliases:values["machine_mode"]=MACHINE_MODE_CODES.get(raw_mode)
             connected=values.get("connected",True) if words else False
             control_valid=all(values.get(k) is not None for k in REQUIRED if k in plc.aliases)
             control_valid=control_valid and all(values.get(k) is not None for k in FLAGS if k in plc.aliases)
@@ -123,5 +132,6 @@ class RealTransport:
                     "tcp_connected":getattr(self.client,"connected",True),"data_available":any(s["quality"]=="good" for s in status.values()),
                     "faults_available":status["Fault"]["quality"]=="good","faults":fault_values,
                     "revision":self.revision,"telegram_words":words,"fault_words":faults,
-                    "mapped_tags":values,"digital_io":plc.digital_cache,"analog_io":plc.analog_cache,
+                    "plc_bench_status_code":raw_bench,"plc_machine_mode_code":raw_mode,
+                    "mapped_tags":{**values,**decoded},"digital_io":plc.digital_cache,"analog_io":plc.analog_cache,
                     "io":{**plc.digital_cache,**plc.analog_cache}}

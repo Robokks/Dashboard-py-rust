@@ -181,3 +181,33 @@ def test_saved_write_approval_is_one_time_and_map_bound(tmp_path):
     write_approval.save(p,conn,mapping)
     assert write_approval.consume(p,conn,mapping) and not p.exists()
     assert not write_approval.consume(p,conn,mapping)
+
+
+@pytest.mark.parametrize("bench,mode,expected_bench,expected_mode",[
+    (0,0,2,2),(1,1,1,0),(2,3,0,3),(3,0,3,2),(4,2,None,None)])
+def test_sml_physical_status_and_mode_codes(bench,mode,expected_bench,expected_mode):
+    import struct
+    m={"blocks":{"telegram":{"array_address":"D4000[4]","word_order":"low_first"}},
+       "rows":[dict(sheet="Telegram",name="bench",index=0,type="real32",count=1,source="bench_status"),
+               dict(sheet="Telegram",name="mode",index=2,type="real32",count=1,source="machine_mode")]}
+    async def scenario():
+        plc=RealPLC(m);t=RealTransport("192.168.5.1",5015,1)
+        async def read(addr,count):return struct.unpack("<4H",struct.pack("<2f",float(bench),float(mode)))
+        t.client=SimpleNamespace(read_block=read,connected=True,allow_write=False)
+        s=await t.exchange({"action":"poll"},plc)
+        assert s["bench_status"]==expected_bench and s["machine_mode"]==expected_mode
+        assert s["plc_bench_status_code"]==bench and s["plc_machine_mode_code"]==mode
+        assert s["mapped_tags"]["bench"]==bench and s["mapped_tags"]["mode"]==mode
+        assert s["control_values_valid"]==(expected_bench is not None and expected_mode is not None)
+        assert plc.acquisition.snapshot(True,1)["Telegram"]["quality"]=="good"
+    asyncio.run(scenario())
+
+def test_estop_blocks_control_and_sequence():
+    from desktop.app import Runtime
+    from desktop.operator.workflow import sequence_available
+    r=Runtime()
+    try:
+        r.real=True;r.read_healthy=lambda:True
+        r.telegram={"connected":True,"control_values_valid":True,"bench_status":3,"sequence_on":True,"faults":[-1]}
+        assert not r.control_ready() and not sequence_available(r.telegram)
+    finally:r.dbpool.shutdown()
