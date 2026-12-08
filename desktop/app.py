@@ -102,6 +102,7 @@ class Runtime:
         self.remember_write_approval=bool(self.real and approved.path.is_file())
         self.restore_write_on_start=self.remember_write_approval
         self.sim_plc.write_guard=self.require_healthy_read
+        self.sim_plc.heartbeat_guard=self.require_communication_write
         if self.virtual:
             port=connection["slmp"]["port"]
             self.transport=RealTransport(connection["slmp"]["ip"],port,connection["timeout_ms"]/1000) if self.real else VirtualTransport("127.0.0.1",port,connection["timeout_ms"]/1000)
@@ -152,8 +153,8 @@ class Runtime:
 
     def write_configuration_issues(self):
         if not self.real:return []
-        # Optional popup bindings do not gate communication or fault recovery.
-        issues=list(self.sim_plc.commissioning_errors(self.settings.value["barcode"],popups=[]))
+        # Optional workflow bindings must never disable the communication channel.
+        issues=[]
         folder=self.layout.folder("plc")
         saved=MappingDraft(folder/"real-active-map.json",self.profile,partial=True)
         try:
@@ -167,14 +168,6 @@ class Runtime:
         if not self.real:return []
         issues=self.write_configuration_issues()
         if not self.read_healthy():issues.append("PLC read groups are not healthy")
-        # Initial verification requires a stopped machine. Once verified, machine
-        # state does not toggle connection permission; operation guards still apply.
-        if not automatic:
-            if not self.control_ready():issues.append("PLC control feedback invalid or emergency stop active")
-            if self.telegram.get("sequence_on") is not False or self.telegram.get("bench_status") not in (0,2):
-                issues.append("Initial verification requires a stopped machine")
-            if self.telegram.get("pc_command")!=0 or self.test or self.pending_ack:
-                issues.append("Initial verification requires no pending test or command")
         return issues
 
     def write_commissioning_warnings(self):
@@ -183,7 +176,7 @@ class Runtime:
         if "popup_id" not in self.sim_plc.aliases and any(p.get("enabled",True) and p.get("trigger")=="popup_id" for p in self.settings.value["popups"]):
             warnings.append("Popup ID unmapped: ID-triggered popups unavailable; other workflows unaffected")
         if self.telegram.get("bench_status")==2 or any(x!=-1 for x in self.telegram.get("faults",[])):
-            warnings.append("Machine fault active: heartbeat and manual reset permitted with approved writes; automatic test commands and downloads inhibited")
+            warnings.append("Machine fault active; machine-operation protections remain active")
         return warnings
 
     def arm_commissioned_writes(self):
@@ -216,11 +209,14 @@ class Runtime:
         # The command occurrence latch prevents replay of an expired request.
         self.invalidate_read()
 
-    def require_healthy_read(self):
+    def require_communication_write(self):
         if not self.read_healthy():
             if self.real:self.invalidate_read()
             raise ValueError("PLC read communication unhealthy; PC writes inhibited")
         if not self.writes_enabled():raise ValueError("Real PLC write access is disabled or awaiting healthy communication")
+
+    def require_healthy_read(self):
+        self.require_communication_write()
         if self.real and not self.control_ready():
             raise ValueError("PLC control operation inhibited by invalid control feedback or emergency stop")
 
@@ -349,8 +345,6 @@ class Runtime:
                             if self.test:await self.db(self.store.end,self.test["id"])
                             self.test=None;self.barcode=None;self.pending_ack=None;self.sequence_actor=None
                 if not self.read_healthy():self.invalidate_read()
-                elif self.real and not self.control_ready():
-                    self.heartbeat_status="PLC control not ready"
                 elif not self.writes_enabled():self.heartbeat_status="read-only"
                 elif not self.lock.locked():
                     async with self.lock:
@@ -610,7 +604,7 @@ class Runtime:
     def fault_reset_block_reason(self):
         if not self.read_healthy():return "PLC read feedback unavailable"
         if self.real and self.telegram.get("bench_status")==3:return "Emergency Stop active — PLC reset inhibited"
-        if not self.writes_enabled():return "PLC read-only — reset requires verified commissioning"
+        if not self.writes_enabled():return "PLC write access unavailable"
         if not self.control_ready():return "PLC control not ready — reset inhibited"
         if not self.fault_feedback_good():return "Fault feedback unavailable"
         if self.real:
@@ -970,8 +964,6 @@ async def edit_popup_config(request: Request, user=Depends(require("configure"))
             live_fields=[k for k,v in r.telegram.items() if type(v) in (int,float,str,bool)]
             popups=validate_popup_bindings(popups,r.settings.value["tags"],r.sim_plc.mapping["rows"],live_fields)
             saved=await asyncio.to_thread(r.settings.save,{**r.settings.value,"popups":popups})
-            if r.real and r.sim_plc.commissioning_errors(saved["barcode"],popups=[]):
-                r.revoke_write_approval()
         except (ValueError,TypeError,KeyError,AttributeError,OverflowError) as exc:
             raise HTTPException(400,str(exc)) from exc
         except OSError as exc:
@@ -1015,8 +1007,6 @@ async def import_popup_config(request: Request, filename: str, user=Depends(requ
             live_fields = [k for k, v in r.telegram.items() if type(v) in (int, float, str, bool)]
             popups = validate_popup_bindings(popups, r.settings.value["tags"], r.sim_plc.mapping["rows"], live_fields)
             saved = await asyncio.to_thread(r.settings.save, {**r.settings.value, "popups": popups})
-            if r.real and r.sim_plc.commissioning_errors(saved["barcode"],popups=[]):
-                r.revoke_write_approval()
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         r.audit.add(user["name"], "popup master imported", len(popups))
@@ -1060,8 +1050,6 @@ async def put_settings(a:dict,user=Depends(require("configure"))):
         prior_barcode=r.settings.value["barcode"]
         try:result=r.settings.save({**a,"tags":a.get("tags",r.settings.value["tags"]),"popups":r.settings.value["popups"]})
         except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
-        if r.real and result["barcode"]!=prior_barcode:
-            r.revoke_write_approval()
         r.audit.add(user["name"],"configuration saved");return result
 
 @app.put("/api/settings/{section}")
@@ -1088,8 +1076,6 @@ async def put_settings_section(section:str,a:dict,user=Depends(require("configur
             next_value={**current,**a}
         try:result=r.settings.save(next_value)
         except (ValueError,KeyError,TypeError,AttributeError) as e:raise HTTPException(400,str(e))
-        if section in ("barcode","recipes") and r.real and result["barcode"]!=current["barcode"]:
-            r.revoke_write_approval()
         r.audit.add(user["name"],"configuration saved",section);return result
 
 def require_profile_editor(user=Depends(require("configure"))):

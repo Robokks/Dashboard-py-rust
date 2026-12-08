@@ -231,7 +231,10 @@ class SimPLC:
             raise ValueError("PC heartbeat requires scalar D INT16/UINT16/INT32/UINT32/REAL32; update legacy Boolean mapping")
         if type(value) is not int or not 0<=value<=1000:raise ValueError("PC heartbeat must be 0–1000")
         previous=self.last_transfers
-        try:await self.events({"pc_heartbeat":value})
+        try:
+            guard=getattr(self,"heartbeat_guard",None)
+            if guard is None:await self.events({"pc_heartbeat":value})
+            else:await self.execute(self.prepare_events({"pc_heartbeat":value}),guard=guard)
         finally:self.last_transfers=previous
         return True
 
@@ -251,13 +254,14 @@ class SimPLC:
     async def events(self,values,*,before_commit=None):
         return await self.execute(self.prepare_events(values), before_commit=before_commit)
 
-    async def execute(self,operations,*,before_commit=None,download_receipts=None):
-        if self.write_guard:self.write_guard()
+    async def execute(self,operations,*,before_commit=None,download_receipts=None,guard=None):
+        guard=self.write_guard if guard is None else guard
+        if guard:guard()
         if self.wire is not None:
             receipts=[]
             if before_commit:before_commit()
             async def wire_write(addr,payload):
-                if self.write_guard:self.write_guard()
+                if guard:guard()
                 if before_commit:before_commit()
                 await self.wire.write_block(addr,payload)
             offset=0
@@ -275,7 +279,7 @@ class SimPLC:
         stage=dict(self.memory)
         receipts=[]
         async def write(addr,payload):
-            if self.write_guard:self.write_guard()
+            if guard:guard()
             device,start=split_address(addr)
             stage.update({(device,start+i):v for i,v in enumerate(payload)})
         async def read(addr,count):
@@ -289,7 +293,7 @@ class SimPLC:
             offset+=len(transfers)
         if before_commit:
             before_commit()
-        if self.write_guard:self.write_guard()
+        if guard:guard()
         self.memory=stage
         self.last_transfers=receipts
         return receipts

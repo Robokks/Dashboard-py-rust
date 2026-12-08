@@ -29,3 +29,6 @@ An existing administrator-saved real PLC map with no legacy approval file defaul
 
 ## Default write enable (current)
 The administrator-saved real map defaults to write enabled every launch after configuration validation and healthy acquisition. No legacy approval file or confirmation checkbox is consulted. Communication or write verification failure pauses access; fresh healthy reads restore it. Existing command occurrence and control guards remain enforced. Manual disable applies to the current session; configuration changes require restart or explicit enable after validation. No machine command is issued by enabling transport writes.
+
+## Communication-only write access
+Workflow completeness, barcode settings, popup settings and machine status no longer gate transport write access. The heartbeat uses communication freshness and mapped address validation, not machine status. Other machine operations keep their own safety checks. The active saved mapping must still match the running configuration. No automatic reset or motion command is issued.

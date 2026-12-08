@@ -415,7 +415,7 @@ def test_manual_write_approval_allows_stopped_fault_not_estop_or_bad_feedback(tm
     r.read_healthy=lambda:healthy
     r.control_ready=lambda:healthy and bench!=3
     r.group_quality=lambda:{"Fault":{"quality":"good"}}
-    assert (not r.write_commissioning_issues()) is expected
+    assert (not r.write_commissioning_issues()) is healthy
     assert (not r.write_commissioning_issues(automatic=True)) is healthy
     assert any("Popup ID unmapped" in w for w in r.write_commissioning_warnings())
 
@@ -432,7 +432,7 @@ def test_fault_reset_guard_allows_stopped_fault_but_not_motion_or_estop():
     assert "Emergency Stop" in r.fault_reset_block_reason()
     r.telegram.update(bench_status=2)
     r.writes_enabled=lambda:False
-    assert "read-only" in r.fault_reset_block_reason()
+    assert "write access unavailable" in r.fault_reset_block_reason()
 
 
 def test_verified_write_preference_survives_reopen_and_disconnect(tmp_path):
@@ -479,3 +479,29 @@ def test_saved_real_map_defaults_enabled_without_old_approval(tmp_path):
     assert not write_approval.default_enabled(p,conn,mapping,saved_map=True)
     write_approval.save(p,conn,mapping)
     assert write_approval.default_enabled(p,conn,mapping,saved_map=True)
+
+
+def test_heartbeat_uses_communication_not_machine_interlock():
+    m={"blocks":{},"rows":[dict(sheet="PCWrite",name="PC HeartBeat",address="D900",type="real32",count=1,source="pc_heartbeat")]}
+    plc=RealPLC(m);calls=[]
+    healthy=True
+    def communication():
+        if not healthy:raise ValueError("PLC offline")
+    def control():raise ValueError("Machine operation inhibited")
+    async def write(addr,payload):calls.append((addr,tuple(payload)))
+    async def read(addr,count):return calls[-1][1]
+    plc.wire=SimpleNamespace(write_block=write,read_block=read)
+    plc.write_guard=control;plc.heartbeat_guard=communication
+    async def scenario():
+        nonlocal healthy
+        assert await plc.heartbeat(1000)
+        assert calls==[("D900",(0,0x447A))]
+        healthy=False
+        with pytest.raises(ValueError,match="PLC offline"):await plc.heartbeat(0)
+        assert len(calls)==1
+        healthy=True
+        assert await plc.heartbeat(0)
+        assert calls[-1]==("D900",(0,0))
+        with pytest.raises(ValueError,match="Machine operation inhibited"):
+            await plc.events({"pc_heartbeat":1})
+    asyncio.run(scenario())
