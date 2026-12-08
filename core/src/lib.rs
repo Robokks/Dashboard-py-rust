@@ -42,15 +42,15 @@ impl PlcAdapter for Simulator {
   let fault=s.faults.iter().any(|x|*x != -1);
   s.bench_status=if fault{2}else if s.sequence_on{1}else{0};
   let running=s.sequence_on&&!fault&&s.interlock_id==0&&s.step==12;
-  // Demo motion in simulation units only. Each head has independent feedback.
+  // Demo motion in millimetres (200 mm simulated stroke). Each head has independent feedback.
   // A disconnected/faulted/idle simulator holds position; no fictitious homing.
   s.lh_servo_velocity=0.;s.rh_servo_velocity=0.;
   if poll_dt>0 && s.connected && running {
    let phase=s.elapsed_ms%10000;
-   let target=if phase<6000{100.}else{0.};
+   let target=if phase<6000{200.}else{0.};
    let dt=poll_dt as f64/1000.;
-   let lh=(target-s.lh_servo_position).clamp(-30.*dt,30.*dt);
-   let rh=(target-s.rh_servo_position).clamp(-24.*dt,24.*dt);
+   let lh=(target-s.lh_servo_position).clamp(-60.*dt,60.*dt);
+   let rh=(target-s.rh_servo_position).clamp(-48.*dt,48.*dt);
    s.lh_servo_position+=lh;s.rh_servo_position+=rh;
    s.lh_servo_velocity=lh/dt;s.rh_servo_velocity=rh/dt;
   }

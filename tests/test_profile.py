@@ -23,3 +23,12 @@ def test_default_seal_press_profile(monkeypatch):
     assert p['title']=='Seal Press Test Rig'
     assert p['mimic_type']=='seal_press'
     assert not {'speed','torque','power'} & set(p['overview']+p['results']+p['digital'])
+
+def test_seal_press_stroke_in_millimetres():
+    p=load_profile(ROOT,"seal-press-demo")
+    units={t["id"]:t["unit"] for t in p["tags"]}
+    for side in ("lh","rh"):
+        axis=p["press_motion"][side]
+        assert (axis["retracted"],axis["extended"],axis["unit"])==(0,200,"mm")
+        assert units[axis["tag"]]=="mm"
+        assert units[side+"_servo_velocity"]=="mm/s"

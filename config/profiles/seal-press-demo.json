@@ -102,12 +102,12 @@
     {
       "id": "lh_servo_position",
       "label": "LH servo position",
-      "unit": "sim"
+      "unit": "mm"
     },
     {
       "id": "rh_servo_position",
       "label": "RH servo position",
-      "unit": "sim"
+      "unit": "mm"
     },
     {
       "id": "lh_servo_press_load",
@@ -122,12 +122,12 @@
     {
       "id": "lh_servo_velocity",
       "label": "LH servo velocity",
-      "unit": "sim/s"
+      "unit": "mm/s"
     },
     {
       "id": "rh_servo_velocity",
       "label": "RH servo velocity",
-      "unit": "sim/s"
+      "unit": "mm/s"
     }
   ],
   "details": [
@@ -272,15 +272,15 @@
       "tag": "lh_servo_position",
       "address": "D1600",
       "retracted": 0,
-      "extended": 100,
-      "unit": "sim"
+      "extended": 200,
+      "unit": "mm"
     },
     "rh": {
       "tag": "rh_servo_position",
       "address": "D1608",
       "retracted": 0,
-      "extended": 100,
-      "unit": "sim"
+      "extended": 200,
+      "unit": "mm"
     }
   },
   "plc_read_blocks": {
