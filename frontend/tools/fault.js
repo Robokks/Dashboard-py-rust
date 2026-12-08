@@ -4,7 +4,7 @@ applyTheme();window.addEventListener('storage',applyTheme);$('closeTool').onclic
 const user=await api('/api/me');
 bindFaultAck();
 const render=createFaultPanel($('faults'));
-subscribe(d=>{render(d.active_fault_details||[],faultFeedbackGood(d),user.permissions.includes('simulate')&&d.writes_enabled===true&&d.control_ready===true,user.permissions.includes('simulate'),d.acknowledged_faults||[],d.fault_reset_block_reason||'');},()=>render([],false,false));
+subscribe(d=>{render(d.active_fault_details||[],faultFeedbackGood(d),user.permissions.includes('simulate')&&d.writes_enabled===true&&d.control_ready===true&&!d.fault_reset_block_reason,user.permissions.includes('simulate'),d.acknowledged_faults||[],d.fault_reset_block_reason||'');},()=>render([],false,false));
 if(user.permissions.includes('configure')){
     $('faultConfig').hidden=false;$('faultConfig').onclick=()=>{$('catalogAdmin').showModal()};
     $('cancelFaultConfig').onclick=()=>$('catalogAdmin').close();

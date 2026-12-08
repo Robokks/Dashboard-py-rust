@@ -392,3 +392,41 @@ def test_plc_reset_ack_datalog_commits_before_matching_ack_without_duplicate(fai
             await r.action({"action":"datalog"},"QA")
             assert calls[2][0]=="database" and calls[2][1]!=first and calls[3]==("ack",{"pc_ack":6})
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("bench,sequence,healthy,expected",[
+    (2,False,True,True),(0,False,True,True),(3,False,True,False),
+    (1,True,True,False),(2,False,False,False)])
+def test_manual_write_approval_allows_stopped_fault_not_estop_or_bad_feedback(tmp_path,monkeypatch,bench,sequence,healthy,expected):
+    from desktop import app as module
+    from desktop.app import Runtime
+    r=Runtime.__new__(Runtime)
+    r.real=True;r.profile={};r.test=None;r.pending_ack=None;r.running_connection={}
+    r.settings=SimpleNamespace(value={"barcode":{},"popups":[{"enabled":True,"trigger":"popup_id"}]})
+    r.sim_plc=SimpleNamespace(mapping={"rows":[]},aliases={},commissioning_errors=lambda barcode,*,popups: [] if popups==[] else ["Missing Telegram bindings: popup_id"])
+    r.layout=SimpleNamespace(folder=lambda name:tmp_path)
+    (tmp_path/"real-active-map.json").touch()
+    monkeypatch.setattr(module,"MappingDraft",lambda path,*args,**kw:SimpleNamespace(path=path,load=lambda:r.sim_plc.mapping))
+    monkeypatch.setattr(module,"load_connection",lambda path:{})
+    r.telegram={"bench_status":bench,"plc_bench_status_code":{0:2,1:1,2:0,3:3}[bench],"sequence_on":sequence,"pc_command":0,"faults_available":True,"faults":[1,11,56],"plc_fault_values":[1,11,56]}
+    r.read_healthy=lambda:healthy
+    r.control_ready=lambda:healthy and bench!=3
+    r.group_quality=lambda:{"Fault":{"quality":"good"}}
+    assert (not r.write_commissioning_issues()) is expected
+    assert r.write_commissioning_issues(automatic=True)
+    assert any("Popup ID unmapped" in w for w in r.write_commissioning_warnings())
+
+def test_fault_reset_guard_allows_stopped_fault_but_not_motion_or_estop():
+    from desktop.app import Runtime
+    r=Runtime.__new__(Runtime);r.real=True;r.test=None;r.pending_ack=None
+    r.read_healthy=lambda:True;r.writes_enabled=lambda:True;r.control_ready=lambda:True;r.fault_feedback_good=lambda:True
+    r.sim_plc=SimpleNamespace(mapping={"rows":[{"sheet":"PCWrite","name":"Reset","source":"fault_reset","address":"M850","type":"boolean","count":1}]})
+    r.telegram={"bench_status":2,"sequence_on":False,"pc_command":0,"faults":[1,11,56]}
+    assert r.fault_reset_block_reason()==""
+    r.telegram["sequence_on"]=True
+    assert r.fault_reset_block_reason()
+    r.telegram.update(sequence_on=False,bench_status=3)
+    assert "Emergency Stop" in r.fault_reset_block_reason()
+    r.telegram.update(bench_status=2)
+    r.writes_enabled=lambda:False
+    assert "read-only" in r.fault_reset_block_reason()

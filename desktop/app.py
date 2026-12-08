@@ -150,9 +150,10 @@ class Runtime:
     def writes_enabled(self):
         return not self.real or self.transport.client.allow_write
 
-    def write_commissioning_issues(self):
+    def write_commissioning_issues(self,*,automatic=False):
         if not self.real:return []
-        issues=list(self.sim_plc.commissioning_errors(self.settings.value["barcode"],popups=self.settings.value["popups"]))
+        # Optional popup bindings do not gate communication or fault recovery.
+        issues=list(self.sim_plc.commissioning_errors(self.settings.value["barcode"],popups=[]))
         folder=self.layout.folder("plc")
         saved=MappingDraft(folder/"real-active-map.json",self.profile,partial=True)
         try:
@@ -162,18 +163,29 @@ class Runtime:
             issues.append("Saved PLC configuration cannot be verified")
         if not self.read_healthy():issues.append("PLC read groups are not healthy")
         elif not self.control_ready():issues.append("PLC ready or control feedback is invalid")
-        if self.telegram.get("sequence_on") is not False or self.telegram.get("bench_status")!=0:
-            issues.append(f"PLC must be idle (raw bench_status={self.telegram.get('plc_bench_status_code')!r}; expected 2; sequence_on={self.telegram.get('sequence_on')!r}; expected False)")
+        allowed_status=(0,) if automatic else (0,2)
+        if self.telegram.get("sequence_on") is not False or self.telegram.get("bench_status") not in allowed_status:
+            expected="2 (idle)" if automatic else "0 (fault) or 2 (idle)"
+            issues.append(f"PLC must be stopped (raw bench_status={self.telegram.get('plc_bench_status_code')!r}; expected {expected}; sequence_on={self.telegram.get('sequence_on')!r}; expected False)")
         if self.telegram.get("pc_command")!=0:issues.append(f"Pending or unavailable PLC command (pc_command={self.telegram.get('pc_command')!r}; expected 0)")
         fault_quality=self.group_quality()["Fault"]
         fault_values=self.telegram.get("plc_fault_values",[])
         active=[f"index {i}: {value}" for i,value in enumerate(fault_values) if value not in (-1,0)]
         if fault_quality["quality"]!="good" or not self.telegram.get("faults_available") or not fault_values:
             issues.append(f"Fault feedback unavailable (quality={fault_quality['quality']}; {fault_quality.get('address') or 'no configured range'}; {fault_quality.get('error') or 'no fresh complete fault array'})")
-        elif active or any(x!=-1 for x in self.telegram.get("faults",[])):
+        elif automatic and (active or any(x!=-1 for x in self.telegram.get("faults",[]))):
             issues.append("Fault feedback must confirm no active faults (raw values: "+", ".join(active[:12])+(f"; {len(active)-12} more" if len(active)>12 else "")+")")
         if self.test or self.pending_ack:issues.append("Test or handshake is still active")
         return issues
+
+    def write_commissioning_warnings(self):
+        if not self.real:return []
+        warnings=[]
+        if "popup_id" not in self.sim_plc.aliases and any(p.get("enabled",True) and p.get("trigger")=="popup_id" for p in self.settings.value["popups"]):
+            warnings.append("Popup ID unmapped: ID-triggered popups unavailable; other workflows unaffected")
+        if self.telegram.get("bench_status")==2 or any(x!=-1 for x in self.telegram.get("faults",[])):
+            warnings.append("Machine fault active: heartbeat and manual reset permitted with approved writes; automatic test commands and downloads inhibited")
+        return warnings
 
     def arm_commissioned_writes(self):
         self.pending_ack=None;self.pc_heartbeat=None
@@ -183,7 +195,7 @@ class Runtime:
     def restore_commissioned_writes(self):
         if not self.restore_write_on_start:return
         self.restore_write_on_start=False
-        issues=self.write_commissioning_issues()
+        issues=self.write_commissioning_issues(automatic=True)
         if issues:
             self.audit.add("system","Saved PLC write approval not restored",issues)
             return
@@ -237,7 +249,7 @@ class Runtime:
                 self.command_latch.observe(valid,self.telegram.get("pc_command"))
             if self.fault_feedback_good():
                 self.acknowledged_faults.intersection_update(set(self.telegram.get("faults",[]))-{-1})
-            self.observe_prompts(self.telegram if not self.real or self.control_ready() and self.telegram.get("faults_available") and not self.sim_plc.commissioning_errors(self.settings.value["barcode"],popups=self.settings.value["popups"]) else {})
+            self.observe_prompts(self.telegram if not self.real or self.control_ready() and self.telegram.get("faults_available") and not self.sim_plc.commissioning_errors(self.settings.value["barcode"],popups=[]) else {})
         return self.telegram
     def observe_prompts(self, telegram):
         if self.plc_reset_mode() and telegram.get("pc_command")==1 and self.command_latch.status not in ("pending","executing"):
@@ -383,6 +395,7 @@ class Runtime:
                 self.require_healthy_read()
                 expected={"barcode":1,"timestamp":2,"datalog":6}[name]
                 if self.error or not sequence_available(s) or s.get("pc_command")!=expected:raise ValueError("No matching active request")
+                if self.real and not self.fault_feedback_good():raise ValueError("Fresh fault feedback required for automatic commands")
                 scan_occurrence = self.barcode_occurrence if name == "barcode" else None
                 if name == "barcode":
                     self.require_barcode_occurrence(a.get("occurrence", scan_occurrence))
@@ -481,7 +494,9 @@ class Runtime:
             elif name=="popup_response":
                 await self.respond_to_popup(a, actor)
             elif name=="download":
-                if s.get("sequence_on") or not s.get("connected"):raise ValueError("Download requires connected idle simulator")
+                if s.get("sequence_on") or not s.get("connected"):raise ValueError("Download requires connected idle machine")
+                if self.real and (s.get("bench_status")!=0 or not self.fault_feedback_good() or any(x!=-1 for x in s.get("faults",[]))):
+                    raise ValueError("Downloads require fresh fault-free idle feedback")
                 self.require_healthy_read()
                 groups=a.get("groups",[])
                 if not isinstance(groups,list) or not groups:raise ValueError("Select download groups")
@@ -497,7 +512,10 @@ class Runtime:
                 self.sim_writes.update({g:recipe[g] for g in groups});self.audit.add(actor,name,{"groups":groups,"verified":self.transfer_receipts})
             elif name in {"start","stop","fault","clear_fault","connect","request","popup","interlock","fault_ack","inject_ack_failure"}:
                 if name=="fault_ack":
-                    if not s.get("connected"):raise ValueError("Simulator offline")
+                    if self.real:
+                        reason=self.fault_reset_block_reason()
+                        if reason:raise ValueError(reason)
+                    if not s.get("connected"):raise ValueError("PLC offline")
                     self.transfer_receipts=await self.sim_plc.events({"fault_reset":True})
                 await self.exchange(a)
                 if name=="fault_ack":
@@ -590,6 +608,12 @@ class Runtime:
         if not self.writes_enabled():return "PLC read-only — reset requires verified commissioning"
         if not self.control_ready():return "PLC control not ready — reset inhibited"
         if not self.fault_feedback_good():return "Fault feedback unavailable"
+        if self.real:
+            if self.telegram.get("sequence_on") is not False or self.telegram.get("bench_status") not in (0,2):return "Machine must be stopped before reset"
+            if not any(x!=-1 for x in self.telegram.get("faults",[])):return "No active faults"
+            if self.telegram.get("pc_command")!=0 or self.pending_ack or self.test:return "Finish pending requests and active test before reset"
+            fields=[r for r in self.sim_plc.mapping["rows"] if r["sheet"]=="PCWrite" and (r["source"] or r["name"])=="fault_reset"]
+            if len(fields)!=1 or (fields[0]["type"],fields[0]["count"])!=("boolean",1) or not fields[0]["address"].startswith("M"):return "Verified scalar M Boolean fault_reset mapping required"
         return ""
 
     async def acknowledge_faults_locally(self,ids,actor):
@@ -619,7 +643,7 @@ class Runtime:
             except Exception as exc:errors.append(exc)
         save_approval=False
         if getattr(self,"real",False) and getattr(self,"remember_write_approval",False) and self.writes_enabled() and not self.lock.locked():
-            try:save_approval=not self.write_commissioning_issues()
+            try:save_approval=not self.write_commissioning_issues(automatic=True)
             except Exception:save_approval=False
         try:
             tasks=[getattr(self,name,None) for name in ("command_task","resource_task","task")]
@@ -947,7 +971,7 @@ async def edit_popup_config(request: Request, user=Depends(require("configure"))
             live_fields=[k for k,v in r.telegram.items() if type(v) in (int,float,str,bool)]
             popups=validate_popup_bindings(popups,r.settings.value["tags"],r.sim_plc.mapping["rows"],live_fields)
             saved=await asyncio.to_thread(r.settings.save,{**r.settings.value,"popups":popups})
-            if r.real and r.sim_plc.commissioning_errors(saved["barcode"],popups=saved["popups"]):
+            if r.real and r.sim_plc.commissioning_errors(saved["barcode"],popups=[]):
                 r.transport.client.allow_write=False;r.restore_write_on_start=False;r.remember_write_approval=False
         except (ValueError,TypeError,KeyError,AttributeError,OverflowError) as exc:
             raise HTTPException(400,str(exc)) from exc
@@ -992,7 +1016,7 @@ async def import_popup_config(request: Request, filename: str, user=Depends(requ
             live_fields = [k for k, v in r.telegram.items() if type(v) in (int, float, str, bool)]
             popups = validate_popup_bindings(popups, r.settings.value["tags"], r.sim_plc.mapping["rows"], live_fields)
             saved = await asyncio.to_thread(r.settings.save, {**r.settings.value, "popups": popups})
-            if r.real and r.sim_plc.commissioning_errors(saved["barcode"],popups=saved["popups"]):
+            if r.real and r.sim_plc.commissioning_errors(saved["barcode"],popups=[]):
                 r.transport.client.allow_write=False;r.restore_write_on_start=False;r.remember_write_approval=False
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -1158,6 +1182,7 @@ async def plc_connection(user=Depends(require("configure"))):
             "active_mode":"real_slmp" if r.real else "virtual_slmp" if r.virtual else "simulator",
             "hardware_enabled":r.real,"writes_enabled":r.writes_enabled(),
             "commissioning_errors":r.write_commissioning_issues() if r.real else [],
+            "commissioning_warnings":r.write_commissioning_warnings() if r.real else [],
             "remember_write_approval":r.remember_write_approval if r.real else False}
 
 @app.put("/api/plc/connection/draft")
@@ -1213,7 +1238,7 @@ async def plc_write_enable(a:dict,user=Depends(require("configure"))):
             r.arm_commissioned_writes()
         else:raise HTTPException(400,"Explicit write enable confirmation required")
         r.audit.add(user["name"],"Real PLC write enable changed",r.writes_enabled())
-        return {"writes_enabled":r.writes_enabled()}
+        return {"writes_enabled":r.writes_enabled(),"commissioning_errors":r.write_commissioning_issues(),"commissioning_warnings":r.write_commissioning_warnings()}
 
 @app.get("/api/sim/digital")
 async def sim_digital(user=Depends(require("simulate"))):
