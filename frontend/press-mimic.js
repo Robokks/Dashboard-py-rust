@@ -5,6 +5,18 @@ export function fraction(value,axis){
     const n=(value-axis.retracted)/(axis.extended-axis.retracted);
     return n>=0&&n<=1?n:null;
 }
+export function fixturePosition(up,down){
+    if(up==='stale'||down==='stale')return 'stale';
+    if(up==='invalid'||down==='invalid')return 'invalid';
+    if(up==='unmapped'||down==='unmapped')return 'unmapped';
+    if(up==='waiting'||down==='waiting')return 'waiting';
+    if(!['on','off'].includes(up)||!['on','off'].includes(down))return 'unavailable';
+    if(up==='on'&&down==='on')return 'conflict';
+    if(up==='on')return 'up';
+    if(down==='on')return 'down';
+    return 'unconfirmed';
+}
+
 export function createPressMimic(doc,config){
     const el=id=>doc.getElementById(id);
     let lastFresh=0,lastRevision=null;
@@ -22,6 +34,28 @@ export function createPressMimic(doc,config){
         on:'Part present',
         off:'Fixture empty'
     };
+    const lift=el('pressFixtureLift'),liftRod=el('fixtureLiftRod'),fixtureLabel=el('fixtureFeedback');
+    const fixtureLabels={
+        up:'UP CONFIRMED',down:'DOWN CONFIRMED',
+        conflict:'LIMIT SWITCH CONFLICT',unconfirmed:'POSITION UNCONFIRMED',
+        stale:'STALE · POSITION HELD',invalid:'INVALID FEEDBACK',
+        unmapped:'LIMIT INPUT UNMAPPED',waiting:'AWAITING LIMIT INPUTS',
+        unavailable:'FEEDBACK UNAVAILABLE'
+    };
+    function renderFixture(state){
+        if(lift.dataset.state===state)return;
+        if(state==='up'||state==='down'){
+            // Schematic travel only, not a measured cylinder stroke.
+            const travel=state==='up'?28:0;
+            lift.setAttribute('transform','translate(0 '+(-travel)+')');
+            liftRod.setAttribute('y',169-travel);
+            liftRod.setAttribute('height',4+travel);
+            lift.dataset.confirmedPosition=state;
+        }
+        lift.dataset.state=state;
+        fixtureLabel.dataset.state=state;
+        fixtureLabel.textContent=fixtureLabels[state];
+    }
     let towerState;
     function renderTower(state){
         if(state===towerState)return;
@@ -38,6 +72,7 @@ export function createPressMimic(doc,config){
     }
     return {
         stale,
+        updateFixture(up,down){renderFixture(fixturePosition(up,down));},
         updatePresence(state){
             if(presence.dataset.state===state)return;
             workpiece.toggleAttribute('hidden',state!=='on');

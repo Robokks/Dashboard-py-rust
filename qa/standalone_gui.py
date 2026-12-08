@@ -68,6 +68,40 @@ def main():
                 context=browser.new_context(viewport={"width":1100,"height":750})
                 page=context.new_page();errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
                 login(page,url)
+                # Exercise actual DI-driven SVG motion with deterministic I/O responses.
+                # Same-named DO signals deliberately oppose DI feedback.
+                fixture={"up":True,"down":False,"quality":"good","connected":True,"present":True}
+                def fixture_feedback(route):
+                    def row(name,value):
+                        return {"name":name,"value":value,"quality":fixture["quality"]}
+                    route.fulfill(json={"connected":fixture["connected"],"groups":{
+                        "DI":[row("FIXTURE CYL.-1 UP",fixture["up"]),row("FIXTURE CYL.-1 DOWN",fixture["down"]),row("TEST UNIT PRESENCE",fixture["present"])],
+                        "DO":[row("FIXTURE CYL.-1 UP",not fixture["up"]),row("FIXTURE CYL.-1 DOWN",not fixture["down"])]}})
+                page.route("**/api/io",fixture_feedback)
+                def expect_fixture(state,position):
+                    page.wait_for_function("""([state,position]) => {
+                        const lift=document.getElementById('pressFixtureLift');
+                        return lift.dataset.state===state && lift.dataset.confirmedPosition===position;
+                    }""",arg=[state,position])
+                expect_fixture("up","up")
+                assert page.locator("#pressFixtureLift").get_attribute("transform")=="translate(0 -28)"
+                assert page.locator("#pressWorkpiece").is_visible()
+                page.screenshot(path=str(out/"fixture-up.png"))
+                fixture.update(up=False,down=False)
+                expect_fixture("unconfirmed","up")
+                fixture.update(up=True,down=True)
+                expect_fixture("conflict","up")
+                fixture.update(up=False,down=True)
+                expect_fixture("down","down")
+                assert page.locator("#pressFixtureLift").get_attribute("transform")=="translate(0 0)"
+                page.screenshot(path=str(out/"fixture-down.png"))
+                fixture.update(connected=False,up=True,down=False)
+                expect_fixture("stale","down")
+                assert page.locator("#pressWorkpiece").is_hidden()
+                fixture.update(connected=True,present=False)
+                expect_fixture("up","up")
+                assert page.locator("#pressWorkpiece").is_hidden()
+                page.unroute("**/api/io",fixture_feedback)
                 # Verify the actual dashboard's enlarged status lamps and responsive layout.
                 for width,height,theme in ((1649,928,"light"),(1366,768,"dark")):
                     page.set_viewport_size({"width":width,"height":height})

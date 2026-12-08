@@ -5,6 +5,8 @@ const keyOf = name => name.trim().replace(/\s+/g, ' ').toLowerCase();
 const groupTitles = {DO: 'Output indications', DI: 'Input feedback'};
 const groupNames = {DO: 'Output', DI: 'Feedback'};
 const presenceChannel = keyOf('TEST UNIT PRESENCE');
+const fixtureUp = keyOf('FIXTURE CYL.-1 UP');
+const fixtureDown = keyOf('FIXTURE CYL.-1 DOWN');
 const mimicGroups = [
     {title: 'LH press', rows: [{label: 'Home', DI: 'LH SERVO HOME'}]},
     {title: 'Fixture cylinder 1', rows: [
@@ -51,7 +53,7 @@ function updateIndicator(indicator, state) {
     indicator.setAttribute('aria-label', description);
 }
 
-export function startOverviewIO(configuration, updatePresence) {
+export function startOverviewIO(configuration, updatePresence, updateFixture) {
     const groups = ['DO', 'DI'];
     const configured = Object.fromEntries(groups.map(group => [
         group, new Set(configuration[group].map(keyOf))
@@ -150,6 +152,7 @@ export function startOverviewIO(configuration, updatePresence) {
             for (const [key, indicator] of indicators[group]) updateIndicator(indicator, state(key));
             if (group === 'DI' && updatePresence) {
                 updatePresence(configured.DI.has(presenceChannel) ? state(presenceChannel) : 'unmapped');
+                if(updateFixture)updateFixture(...[fixtureUp,fixtureDown].map(key=>configured.DI.has(key)?state(key):'unmapped'));
             }
         }
     }

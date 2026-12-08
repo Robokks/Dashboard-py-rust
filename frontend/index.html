@@ -28,7 +28,7 @@
   </div>
 </div>
 </div>
-<main class="operator-main"><section id="main"><div class="split overview-split"><div class="card process-panel"><div class="panel-heading mimic-mode"><span class="mode-line" id="machineMode">Mode —</span></div><svg id="legacyMimic" hidden viewBox="0 0 600 200" width="100%" role="img" aria-label="Illustrative transmission rig"><g fill="#526e84" stroke="#9db6c7" stroke-width="2"><rect x="35" y="65" width="135" height="80" rx="12"/><rect x="430" y="65" width="135" height="80" rx="12"/><rect x="250" y="45" width="100" height="120" rx="9"/><path d="M170 99H250V113H170ZM350 99H430V113H350Z"/></g><g stroke="#263c50" stroke-width="6"><path d="M55 73v65m20-65v65m20-65v65m20-65v65m20-65v65M450 73v65m20-65v65m20-65v65m20-65v65m20-65v65"/></g><g fill="#283f52" stroke="#b3c9d8" stroke-width="6" stroke-dasharray="6 3"><circle cx="280" cy="85" r="22"/><circle cx="319" cy="127" r="26"/></g><path d="M20 168H580" stroke="#526e84" stroke-width="6"/><g fill="var(--fg)" font-size="13" text-anchor="middle"><text x="103" y="188" id="mimic0">INPUT DRIVE</text><text x="300" y="188" id="mimic1">DUT</text><text x="498" y="188" id="mimic2">LOAD DRIVE</text></g></svg><svg id="pressMimic" viewBox="0 0 760 280" width="100%" role="img" aria-label="Live dual-head seal press schematic" aria-describedby="pressPresence" hidden>
+<main class="operator-main"><section id="main"><div class="split overview-split"><div class="card process-panel"><div class="panel-heading mimic-mode"><span class="mode-line" id="machineMode">Mode —</span></div><svg id="legacyMimic" hidden viewBox="0 0 600 200" width="100%" role="img" aria-label="Illustrative transmission rig"><g fill="#526e84" stroke="#9db6c7" stroke-width="2"><rect x="35" y="65" width="135" height="80" rx="12"/><rect x="430" y="65" width="135" height="80" rx="12"/><rect x="250" y="45" width="100" height="120" rx="9"/><path d="M170 99H250V113H170ZM350 99H430V113H350Z"/></g><g stroke="#263c50" stroke-width="6"><path d="M55 73v65m20-65v65m20-65v65m20-65v65m20-65v65M450 73v65m20-65v65m20-65v65m20-65v65m20-65v65"/></g><g fill="#283f52" stroke="#b3c9d8" stroke-width="6" stroke-dasharray="6 3"><circle cx="280" cy="85" r="22"/><circle cx="319" cy="127" r="26"/></g><path d="M20 168H580" stroke="#526e84" stroke-width="6"/><g fill="var(--fg)" font-size="13" text-anchor="middle"><text x="103" y="188" id="mimic0">INPUT DRIVE</text><text x="300" y="188" id="mimic1">DUT</text><text x="498" y="188" id="mimic2">LOAD DRIVE</text></g></svg><svg id="pressMimic" viewBox="0 0 760 280" width="100%" role="img" aria-label="Live dual-head seal press schematic" aria-describedby="pressPresence fixtureFeedback" hidden>
 <defs>
  <linearGradient id="metal" x2="0" y2="1"><stop stop-color="#dce4e9"/><stop offset=".5" stop-color="#a0b0bc"/><stop offset="1" stop-color="#647685"/></linearGradient>
  <linearGradient id="ram" x2="0" y2="1"><stop stop-color="#f1f5f9"/><stop offset=".55" stop-color="#a2b5c6"/><stop offset="1" stop-color="#607687"/></linearGradient>
@@ -38,14 +38,18 @@
  <rect x="24" y="180" width="712" height="22" rx="3" fill="#468a72"/>
  <rect x="67" y="202" width="626" height="31" rx="2" fill="#64748b"/>
  <path d="M90 233v16h65v-16M605 233v16h65v-16" fill="#64748b"/>
- <path d="M313 179l20-33h94l20 33z" fill="#7461a7"/>
  <rect x="307" y="173" width="146" height="7" rx="2" fill="#8b79bb"/>
+ <!-- Cylinder base is fixed. Lift the saddle and any present workpiece together. -->
+ <rect id="fixtureLiftRod" x="369" y="169" width="22" height="4" rx="2" fill="url(#ram)"/>
+ <g id="pressFixtureLift" transform="translate(0 0)" data-state="waiting">
+ <path d="M313 173l20-27h94l20 27z" fill="#7461a7"/>
  <g id="pressWorkpiece" hidden>
  <rect x="326" y="75" width="108" height="90" rx="12" fill="#465461"/>
  <rect x="343" y="65" width="74" height="109" rx="8" fill="#536471"/>
  <path d="M352 77v83m13-83v83m15-83v83m15-83v83m13-83v83" stroke="#253745" stroke-width="5"/>
  <rect x="313" y="107" width="19" height="26" rx="3" fill="url(#metal)"/>
  <rect x="428" y="107" width="19" height="26" rx="3" fill="url(#metal)"/>
+ </g>
  </g>
  <g id="lhFixed"><rect x="28" y="94" width="41" height="52" rx="5" fill="#364756"/><rect x="67" y="83" width="112" height="74" rx="6" fill="url(#metal)"/><path d="M86 92v56m20-56v56m20-56v56m20-56v56" stroke="#718393" stroke-width="3"/><path d="M156 180v-19l24-84h18v103z" fill="#a34d80"/><rect x="173" y="106" width="24" height="28" rx="3" fill="#7c8796"/></g>
  <use href="#lhFixed" transform="translate(760 0) scale(-1 1)"/>
@@ -54,7 +58,7 @@
  <g id="lhHead"><rect x="228" y="101" width="21" height="38" rx="4" fill="#879bad"/><rect x="249" y="106" width="10" height="28" rx="3" fill="#2e8f9b"/></g>
  <g id="rhHead"><rect x="511" y="101" width="21" height="38" rx="4" fill="#879bad"/><rect x="501" y="106" width="10" height="28" rx="3" fill="#2e8f9b"/></g>
 </g>
-<g fill="var(--fg)" font-size="13" text-anchor="middle"><text x="123" y="27" font-weight="bold">LH PRESS</text><text x="637" y="27" font-weight="bold">RH PRESS</text><text id="lhFeedback" x="123" y="48">No feedback</text><text id="rhFeedback" x="637" y="48">No feedback</text><text id="pressFeedbackStatus" x="380" y="268">AWAITING FEEDBACK</text></g>
+<g fill="var(--fg)" font-size="13" text-anchor="middle"><text x="123" y="27" font-weight="bold">LH PRESS</text><text x="637" y="27" font-weight="bold">RH PRESS</text><text id="lhFeedback" x="123" y="48">No feedback</text><text id="rhFeedback" x="637" y="48">No feedback</text><text x="380" y="12" font-size="12" font-weight="bold">FIXTURE CYLINDER 1</text><text id="fixtureFeedback" x="380" y="29" font-size="11" font-weight="650" data-state="waiting">POSITION UNCONFIRMED</text><text id="pressFeedbackStatus" x="380" y="268">AWAITING FEEDBACK</text></g>
 </svg>
 <span id="pressPresence" data-state="waiting" hidden>Awaiting presence input</span>
 <aside id="pressTower" class="press-tower" aria-label="Machine tower lamp" hidden>
@@ -106,4 +110,4 @@
     <div id="popupButtons"></div>
   </footer>
 </dialog>
-<script type="module" src="/assets/dashboard.js?v=34"></script></body></html>
+<script type="module" src="/assets/dashboard.js?v=35"></script></body></html>

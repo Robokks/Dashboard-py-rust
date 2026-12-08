@@ -1,8 +1,8 @@
 import {createFaultPanel,bindFaultAck,faultFeedbackGood} from './fault-panel.js?v=3';
 import {$,api,node,table,send,applyTheme,toggleTheme,subscribe} from './common.js';
 import {createDisplayConfig} from './display-config.js?v=4';
-import {createPressMimic} from './press-mimic.js?v=2';
-import {startOverviewIO} from './overview-io.js?v=2';
+import {createPressMimic} from './press-mimic.js?v=3';
+import {startOverviewIO} from './overview-io.js?v=3';
 import {createInstructionPopup} from './instruction-popup.js?v=12';
 const user=await api('/api/me').catch(()=>{location.replace('/login');throw Error('Login required')});
 const profile=await api('/api/profile');
@@ -29,8 +29,8 @@ if(!sealPress)profile.mimic.forEach((v,i)=>{$('mimic'+i).textContent=v;});
 const press=sealPress?createPressMimic(document,profile.press_motion):null;
 const resultParameters=$('resultParameters');
 resultParameters.hidden=Boolean(press && profile.overview_io);
-if(profile.overview_io)startOverviewIO(profile.overview_io,press?.updatePresence);
-else press?.updatePresence('unmapped');
+if(profile.overview_io)startOverviewIO(profile.overview_io,press?.updatePresence,press?.updateFixture);
+else {press?.updatePresence('unmapped');press?.updateFixture('unmapped','unmapped');}
 let page='main',history=[],lastFault=[],barcodeOccurrence=null,lastSequenceOn=false;
 function card(parent,k,n,u){let a=node('div');a.className='card';a.dataset.key=k;let v=node('div','—');v.className='number';a.append(node('small',n),v,node('small',u));parent.append(a)}profile.overview.forEach(k=>card($('metrics'),...tags.get(k)));const details=$('details');
 profile.details.forEach(t=>card(details,...t));
