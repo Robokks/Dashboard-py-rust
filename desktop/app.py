@@ -17,7 +17,7 @@ from .configuration.settings import Settings
 from .configuration.shifts import ShiftSchedule
 from .security.auth import Accounts
 from .recording.logging_engine import LoggingEngine
-from .operator.workflow import choose_recipe, PopupManager, sequence_available
+from .operator.workflow import choose_recipe, PopupManager, sequence_available, PLCResetCommand
 from .operator.popup_config import normalize_popups, MEDIA_TYPES, operator_popup, resolve_media, validate_button_binding, validate_popup_bindings
 from .security.audit import Audit
 from .recording import viewers
@@ -54,13 +54,18 @@ class Runtime:
         self.restore_write_on_start=False;self.remember_write_approval=False
         self.telegram={};self.test=None;self.barcode=None;self.faults=set();self.error=None;self.acknowledged_faults=set()
         self.popup_manager = PopupManager()
+        self.command_latch=PLCResetCommand()
         self.barcode_occurrence = None
         self.profile=load_profile(ROOT)
         self.backend=os.getenv("DASHBOARD_DB_BACKEND","sqlite").lower()
     async def db(self,fn,*args):
         with self.probes.measure("Database","DB."+getattr(fn,"__name__","OPEN_STORAGE").upper(),self.key()):
             return await asyncio.get_running_loop().run_in_executor(self.dbpool,fn,*args)
-    def key(self):return self.session+":"+str(self.telegram.get("request_id",0))
+    def plc_reset_mode(self):
+        return bool(getattr(self,"real",False) and getattr(getattr(self,"sim_plc",None),"plc_resets_command",False))
+    def key(self):
+        if self.plc_reset_mode():return self.session+":"+str(self.command_latch.token)
+        return self.session+":"+str(self.telegram.get("request_id",0))
     async def start(self):
         data=Path(os.getenv("DASHBOARD_DATA",str(Path.home()/".dashboard-sim")));data.mkdir(parents=True,exist_ok=True)
         data=data/self.profile["id"];data.mkdir(parents=True,exist_ok=True)
@@ -178,6 +183,7 @@ class Runtime:
         self.audit.add("system","PLC write approval restored after clean restart",True)
 
     def invalidate_read(self):
+        self.command_latch.invalidate()
         self.last_good_read=None;self.heartbeat_status="blocked"
         if self.real:
             self.transport.client.allow_write=False
@@ -218,11 +224,16 @@ class Runtime:
                 if action["action"]=="poll":self.restore_commissioned_writes()
             elif not self.telegram.get("connected"):self.invalidate_read()
             elif action["action"]=="poll":self.last_good_read=monotonic();self.error=None
+            if self.plc_reset_mode():
+                valid=self.control_ready() and self.writes_enabled() and self.fault_feedback_good() and all(x==-1 for x in self.telegram.get("faults",[]))
+                self.command_latch.observe(valid,self.telegram.get("pc_command"))
             if self.fault_feedback_good():
                 self.acknowledged_faults.intersection_update(set(self.telegram.get("faults",[]))-{-1})
             self.observe_prompts(self.telegram if not self.real or self.control_ready() and self.telegram.get("faults_available") and not self.sim_plc.commissioning_errors(self.settings.value["barcode"],popups=self.settings.value["popups"]) else {})
         return self.telegram
     def observe_prompts(self, telegram):
+        if self.plc_reset_mode() and telegram.get("pc_command")==1 and self.command_latch.status not in ("pending","executing"):
+            telegram={**telegram,"pc_command":None}
         self.popup_manager.observe(self.settings.value, telegram)
         key = self.key() if self.popup_manager.barcode_active else None
         if key != self.scan_key:
@@ -265,6 +276,7 @@ class Runtime:
             s=self.telegram
             if not s.get("connected") or not s.get("sequence_on") or s.get("bench_status") in (2,3):continue
             cmd=s.get("pc_command",0)
+            if self.plc_reset_mode() and not self.command_latch.pending(cmd):continue
             key=(self.key(),cmd,self.barcode_occurrence if cmd==1 else None)
             if key!=prior:prior=key;attempts=0;self.command_error=None;self.command_retries=0
             if attempts>=5:continue
@@ -378,61 +390,69 @@ class Runtime:
                         raise ValueError("Request already prepared with different barcode data")
                     if workflow["combined_timestamp"] and self.test and self.barcode!=component:
                         raise ValueError("An active master record already exists for different component data")
-                if self.pending_ack!=request:
-                    if name=="barcode":
-                        events={"serial":component[0]}
-                        if not serial_only:events.update(part=component[1],model=component[2])
-                        before=lambda: self.require_barcode_occurrence(scan_occurrence)
-                        self.recipe=None
-                        try:
-                            if workflow["profile_download"]:
-                                recipe_name=choose_recipe(self.settings.value,serial,component[1])
-                                recipe=await self.selected_recipe(recipe_name,["profile"])
-                                self.transfer_receipts=await self.sim_plc.download(recipe,["profile"],events,before_commit=before)
-                                self.recipe=recipe_name
-                                self.sim_writes["recipe"]=recipe["profile"]
+                no_ack=self.plc_reset_mode()
+                token=self.command_latch.claim(expected) if no_ack else None
+                try:
+                    if self.pending_ack!=request:
+                        if name=="barcode":
+                            events={"serial":component[0]}
+                            if not serial_only:events.update(part=component[1],model=component[2])
+                            before=lambda: self.require_barcode_occurrence(scan_occurrence)
+                            self.recipe=None
+                            try:
+                                if workflow["profile_download"]:
+                                    recipe_name=choose_recipe(self.settings.value,serial,component[1])
+                                    recipe=await self.selected_recipe(recipe_name,["profile"])
+                                    self.transfer_receipts=await self.sim_plc.download(recipe,["profile"],events,before_commit=before)
+                                    self.recipe=recipe_name
+                                    self.sim_writes["recipe"]=recipe["profile"]
+                                else:
+                                    self.transfer_receipts=await self.sim_plc.events(events,before_commit=before)
+                                    self.sim_writes.pop("recipe",None)
+                            except DownloadVerificationError as exc:
+                                self.transfer_receipts=exc.receipts
+                                self.audit.add(actor,"barcode download verification failed",exc.receipts)
+                                raise
+                            self.barcode=component
+                            self.sim_writes.update(events)
+                            if workflow["combined_timestamp"]:
+                                registered=await self.db(self.store.register,request[0],*component,actor,self.shifts.current())
+                                if self.key()!=request[0] or not sequence_available(self.telegram) or self.telegram.get("pc_command")!=1:
+                                    await self.db(self.store.end,registered["id"])
+                                    raise ValueError("Barcode request changed during master-log commit")
+                                self.test=registered
+                                # A combined request always creates the master log. Only
+                                # write a PLC timestamp/record ID if explicitly mapped.
+                                timestamp_mapped=any(r["sheet"]=="PCWrite" and (r["source"] or r["name"])=="timestamp" for r in self.sim_plc.mapping["rows"])
+                                if timestamp_mapped:
+                                    self.transfer_receipts+=await self.sim_plc.events({"timestamp":registered["id"]},before_commit=before)
+                                    self.sim_writes["timestamp"]=registered["id"]
+                        elif name=="timestamp":
+                            if not self.barcode:raise ValueError("Barcode not completed")
+                            if workflow["combined_timestamp"]:
+                                if not self.test:raise ValueError("Combined barcode registration not completed")
+                                # A legacy command 2 may still arrive; acknowledge the
+                                # existing master record without registering another.
+                                if not no_ack:self.pending_ack=request
                             else:
-                                self.transfer_receipts=await self.sim_plc.events(events,before_commit=before)
-                                self.sim_writes.pop("recipe",None)
-                        except DownloadVerificationError as exc:
-                            self.transfer_receipts=exc.receipts
-                            self.audit.add(actor,"barcode download verification failed",exc.receipts)
-                            raise
-                        self.barcode=component
-                        self.sim_writes.update(events)
-                        if workflow["combined_timestamp"]:
-                            registered=await self.db(self.store.register,request[0],*component,actor,self.shifts.current())
-                            if self.key()!=request[0] or not sequence_available(self.telegram) or self.telegram.get("pc_command")!=1:
-                                await self.db(self.store.end,registered["id"])
-                                raise ValueError("Barcode request changed during master-log commit")
-                            self.test=registered
-                            # A combined request always creates the master log. Only
-                            # write a PLC timestamp/record ID if explicitly mapped.
-                            timestamp_mapped=any(r["sheet"]=="PCWrite" and (r["source"] or r["name"])=="timestamp" for r in self.sim_plc.mapping["rows"])
-                            if timestamp_mapped:
-                                self.transfer_receipts+=await self.sim_plc.events({"timestamp":registered["id"]},before_commit=before)
-                                self.sim_writes["timestamp"]=registered["id"]
-                    elif name=="timestamp":
-                        if not self.barcode:raise ValueError("Barcode not completed")
-                        if workflow["combined_timestamp"]:
-                            if not self.test:raise ValueError("Combined barcode registration not completed")
-                            # A legacy command 2 may still arrive; acknowledge the
-                            # existing master record without registering another.
-                            self.pending_ack=request
+                                await self.register_timestamp(actor)
                         else:
-                            await self.register_timestamp(actor)
-                    else:
-                        if not self.test:raise ValueError("Master record required")
-                        report_data=self.sim_plc.report(s)
-                        await self.db(self.store.report,self.key(),self.test["id"],{**s,"report_data":report_data})
-                    # Preparation and DB commit are complete. ACK retries must not
-                    # repeat the download, scanner transfer or report commit.
-                    self.pending_ack=request
-                if not self.telegram.get("connected") or self.key()!=request[0] or self.telegram.get("pc_command")!=expected or not self.telegram.get("sequence_on") or self.telegram.get("bench_status") in (2,3):
-                    raise ValueError("Request changed before acknowledgement")
-                await self.ack(expected,s["request_id"],scan_occurrence)
-                self.pending_ack=None
-                self.audit.add(actor,name,self.key())
+                            if not self.test:raise ValueError("Master record required")
+                            report_data=self.sim_plc.report(s)
+                            await self.db(self.store.report,self.key(),self.test["id"],{**s,"report_data":report_data})
+                        # Preparation and DB commit are complete. ACK retries must not
+                        # repeat the download, scanner transfer or report commit.
+                        if not no_ack:self.pending_ack=request
+                    if not no_ack:
+                        if not self.telegram.get("connected") or self.key()!=request[0] or self.telegram.get("pc_command")!=expected or not self.telegram.get("sequence_on") or self.telegram.get("bench_status") in (2,3):
+                            raise ValueError("Request changed before acknowledgement")
+                        await self.ack(expected,s["request_id"],scan_occurrence)
+                        self.pending_ack=None
+                    self.audit.add(actor,name,request[0])
+                    if no_ack:self.command_latch.finish(token,True)
+                except BaseException:
+                    if no_ack:self.command_latch.finish(token,False)
+                    raise
             elif name=="clear_popup":
                 popup = self.popup_manager.state()
                 request = (a.get("id"), a.get("trigger"), a.get("value"))
@@ -514,6 +534,7 @@ class Runtime:
 
     async def ack(self,command,request_id,scan_occurrence=None):
         """Retry only ACK, never the committed database operation."""
+        if self.plc_reset_mode():raise ValueError("PLC-reset mode forbids PC acknowledgement")
         # The isolated event is staged once per ACK invocation; Rust owns consumption.
         before_commit = (lambda: self.require_barcode_occurrence(scan_occurrence)) if scan_occurrence else None
         if self.virtual and not self.sim_plc.prepare_events({"pc_ack":command}):raise ValueError("PC acknowledgement is not mapped")
@@ -570,7 +591,7 @@ class Runtime:
         fault_good=quality is None or quality["Fault"]["quality"]=="good"
         telegram={**self.telegram,"io":self.io_diagnostics.read(self.sim_plc,self.telegram,self.read_healthy(),quality)}
         if not fault_good:telegram.update(faults_available=False,faults=[])
-        return {"acknowledged_faults":sorted(self.acknowledged_faults),"fault_reset_block_reason":self.fault_reset_block_reason(),"barcode_workflow":{k:self.settings.value["barcode"][k] for k in ("scanner_enabled","default_serial","scan_order","profile_download","combined_timestamp")},"group_quality":quality,"tcp_connected":tcp_connected,"data_available":bool(self.telegram.get("data_available",self.last_good_read is not None)),"current_shift":self.shifts.current(),"slmp_data_valid":self.read_healthy(),"control_ready":self.control_ready(),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":telegram,"active_fault_details":self.fault_catalog.active(telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
+        return {"command_protocol":"plc_reset_no_ack" if self.plc_reset_mode() else "request_id_ack","command_latch_status":self.command_latch.status if self.plc_reset_mode() else None,"acknowledged_faults":sorted(self.acknowledged_faults),"fault_reset_block_reason":self.fault_reset_block_reason(),"barcode_workflow":{k:self.settings.value["barcode"][k] for k in ("scanner_enabled","default_serial","scan_order","profile_download","combined_timestamp")},"group_quality":quality,"tcp_connected":tcp_connected,"data_available":bool(self.telegram.get("data_available",self.last_good_read is not None)),"current_shift":self.shifts.current(),"slmp_data_valid":self.read_healthy(),"control_ready":self.control_ready(),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":telegram,"active_fault_details":self.fault_catalog.active(telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
         """Release every started resource, including after partial startup failure."""
         errors=[]

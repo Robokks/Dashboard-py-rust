@@ -36,6 +36,7 @@ function render(){
   }
   $('groupTitle').textContent=groups.find(([id])=>id===group)[1];
   $('mappingNote').textContent=mode==='simulator'?'Virtual simulator address namespace: SIM.*. Count = 1 for a scalar; greater than 1 for an array.':mode==='hardware'?'Actual PLC map. Add only the groups and addresses you need. Save, then restart to acquire them.':'Virtual SLMP draft. Demo addresses are synthetic and never used automatically for real PLC.';
+  if(mode==='hardware'&&group==='Telegram')$('mappingNote').textContent='For a PLC that automatically clears its command to zero and has no ACK or request ID, use source pc_command_no_ack for the actual command tag. Remove any PCWrite pc_ack mapping. Otherwise use pc_command with the verified ACK and request ID.';
   if(mode!=='simulator'&&group==='PCWrite')$('mappingNote').textContent='PC heartbeat: source pc_heartbeat, count 1, D INT16/UINT16/INT32/UINT32/REAL32. REAL32 uses two consecutive words. Counts 0–1000 on healthy authorized acquisition cycles. Match the verified PLC data type.';
   if(analog()) $('mappingNote').textContent='Read-only numeric feedback. Map AI/AO to a D-word array or existing D address; Source can identify the Telegram tag for units. No output writes.';
   if(digital()) $('mappingNote').textContent=legacyDigital()?'Legacy individual addresses. Use Convert to array to consolidate compatible addresses. No output writes.':'Read the complete DI/DO array once per cycle; map each named signal to a zero-based bit index. Save and Apply to simulator.';

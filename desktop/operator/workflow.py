@@ -91,3 +91,44 @@ class PopupManager:
                 return None  # Idempotent replay after an HTTP failure or a second click.
             raise ValueError("Another response was already recorded for this popup")
         return _button(self.instruction, label)
+
+
+class PLCResetCommand:
+    """No ACK/ID protocol. Only a fresh observed zero arms one command.
+    A nonzero command after startup, communication loss or nonzero-to-nonzero
+    change is ambiguous: refuse replay until zero. Claim before any side effect.
+    """
+    def __init__(self):
+        self.invalidate()
+
+    def invalidate(self):
+        self.command=None
+        self.token=None
+        self.status="waiting_zero"
+
+    def observe(self, valid, command):
+        if not valid or type(command) is not int:
+            self.invalidate()
+        elif command==0:
+            self.command=0
+            self.token=None
+            self.status="ready"
+        elif self.status=="ready" and self.command==0:
+            self.command=command
+            self.token=uuid4().hex
+            self.status="pending" if command in (1,2,6) else "unsupported"
+        elif command!=self.command:
+            self.invalidate()
+
+    def pending(self, command):
+        return self.status=="pending" and self.command==command
+
+    def claim(self, command):
+        if not self.pending(command):
+            raise ValueError("PLC command not armed or already processed; wait for PLC zero")
+        self.status="executing"
+        return self.token
+
+    def finish(self, token, success):
+        if self.token==token and self.status=="executing":
+            self.status="completed" if success else "failed"

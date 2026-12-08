@@ -293,3 +293,40 @@ def test_popup_id_required_only_for_enabled_popup_id_triggers():
         result=missing(catalog)
         assert "popup_id" not in result
         assert "heartbeat" in result and "request_id" in result
+
+
+def test_plc_reset_no_ack_requires_explicit_command_binding():
+    row=dict(sheet="Telegram",name="T0_PLC TO PC COMMAND",index=0,type="uint16",count=1,source="pc_command_no_ack")
+    m={"blocks":{"telegram":{"array_address":"D100[1]","word_order":"low_first"}},"rows":[row]}
+    plc=RealPLC(m)
+    assert plc.plc_resets_command and plc.aliases["pc_command"]==row["name"]
+    errors=plc.commissioning_errors()
+    assert all("request_id" not in e and "pc_ack" not in e for e in errors)
+    with pytest.raises(ValueError,match="forbids"):plc.prepare_events({"pc_ack":6})
+    m["rows"].append(dict(sheet="PCWrite",name="ACK",address="D860",type="uint16",count=1,source="pc_ack"))
+    assert any("Remove PCWrite pc_ack" in e for e in RealPLC(m).commissioning_errors())
+
+def test_plc_reset_command_latch_no_duplicate_or_replay():
+    from desktop.operator.workflow import PLCResetCommand
+    c=PLCResetCommand()
+    c.observe(True,6)
+    assert not c.pending(6)
+    c.observe(True,0);c.observe(True,6)
+    first=c.claim(6);c.finish(first,True)
+    for _ in range(4):
+        c.observe(True,6)
+        assert not c.pending(6)
+    c.observe(True,0);c.observe(True,6)
+    second=c.claim(6)
+    assert first!=second
+    c.finish(second,False);c.observe(True,6)
+    assert not c.pending(6)
+    c.observe(False,None);c.observe(True,6)
+    assert not c.pending(6)
+    c.observe(True,0);c.observe(True,1)
+    third=c.claim(1)
+    c.observe(True,2)
+    assert not c.pending(2)
+    c.observe(True,0);c.observe(True,2)
+    c.finish(third,True)
+    assert c.pending(2)
