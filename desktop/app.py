@@ -622,6 +622,28 @@ async def logout(request:Request,response:Response,user=Depends(require("view"))
 @app.get("/api/state")
 async def state(user=Depends(require("view"))):return app.state.runtime.state()
 
+@app.get("/api/diagnostics/telegram-map")
+async def telegram_diagnostic_map(user=Depends(require("view"))):
+    """Describe the running acquisition map, not an unsaved editor draft."""
+    from .plc.plc_blocks import WIDTHS, address
+    r=app.state.runtime
+    result={}
+    for group,block,sim_base,sim_count in (
+        ("Telegram",r.sim_plc.plan.telegram,1600,200),
+        ("Fault",r.sim_plc.plan.fault,1500,50)):
+        if block is None:
+            result[group]=None
+            continue
+        start=address(block.start) if r.real else sim_base
+        count=block.count if r.real else sim_count
+        sources={row["name"]:row["source"] or row["name"] for row in r.sim_plc.mapping["rows"] if row["sheet"]==group}
+        result[group]={"start":start,"count":count,"fields":[
+            {"name":field.name,"source":sources.get(field.name,field.name),
+             "offset":address(block.start)-start+field.offset,"type":field.kind,
+             "count":field.count,"width":WIDTHS[field.kind],"word_order":field.word_order}
+            for field in block.fields]}
+    return result
+
 def raw_tcp_client():
     r=app.state.runtime
     client=getattr(r.transport,"client",None)

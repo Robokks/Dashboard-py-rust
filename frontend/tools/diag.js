@@ -4,6 +4,47 @@ applyTheme();$('closeTool').onclick=()=>window.close();
 let latest=null,paused=false,online=false,view='overview',last=0,rendered=0;
 const history=[];
 const raw=setupRawTCP();
+let telegramMap=null,telegramMapError='';
+async function loadTelegramMap(){
+    try{telegramMap=await api('/api/diagnostics/telegram-map');telegramMapError=''}
+    catch(e){telegramMapError=e.message}
+    if(view==='telegramData')renderTelegram();
+}
+function renderTelegram(){
+    const d=latest||{},group=$('telegramGroup').value,format=$('telegramFormat').value;
+    const map=telegramMap?.[group],sample=d.telegram||{};
+    const words=group==='Fault'?sample.fault_words:sample.telegram_words;
+    const q=d.group_quality?.[group];
+    const quality=!online?'stale':q?.quality??(d.read_healthy?'good':'stale');
+    const complete=Array.isArray(words)&&map&&words.length===map.count;
+    const good=online&&quality==='good'&&complete;
+    const status=$('telegramQuality');
+    status.textContent=telegramMap&&!map?'NOT CONFIGURED':!online?'DISPLAY STREAM DISCONNECTED':!complete&&quality==='good'?'INCOMPLETE ARRAY':quality.replaceAll('_',' ').toUpperCase();
+    status.dataset.state=good?'ok':quality==='invalid'?'error':'neutral';
+    $('telegramSummary').textContent=telegramMapError?'Active map unavailable: '+telegramMapError:!telegramMap?'Loading active PLC mapping…':!map?'No configured '+group+' array':('D'+map.start+'['+map.count+'] · '+(good?words.length+' words received':'No current complete array')+(q?.last_success?' · Last successful read: '+new Date(q.last_success).toLocaleTimeString():'')+(q?.error?' · '+q.error:'')+(paused?' · Paused snapshot':''));
+    const labels=format==='raw'?['Index','Address','UINT16','INT16','HEX']:['Parameter','Address','Index','Type','Raw words','Value'];
+    const header=node('tr');for(const label of labels)header.append(node('th',label));$('telegramHeader').replaceChildren(header);
+    const filter=$('filter').value.trim().toLowerCase();
+    let data=[];
+    if(map&&format==='raw'){
+        for(let i=0;i<map.count;i++){
+            const v=good?words[i]:null;
+            data.push([String(i),'D'+(map.start+i),v==null?'—':String(v),v==null?'—':String(v>=32768?v-65536:v),v==null?'—':'0x'+v.toString(16).toUpperCase().padStart(4,'0')]);
+        }
+    }else if(map){
+        for(const field of map.fields){
+            const value=group==='Fault'?sample.faults:sample.mapped_tags?.[field.name];
+            for(let i=0;i<field.count;i++){
+                const offset=field.offset+i*field.width;
+                const v=good?(Array.isArray(value)?value[i]:value):null;
+                const name=field.name+(field.count>1?'['+i+']':'');
+                data.push([name,'D'+(map.start+offset),String(offset),field.type.toUpperCase(),good?words.slice(offset,offset+field.width).join(' / '):'—',v==null?'—':typeof v==='number'?String(v):typeof v==='boolean'?(v?'TRUE':'FALSE'):String(v)]);
+            }
+        }
+    }
+    rows('telegram',data.filter(row=>row.slice(0,format==='raw'?2:4).some(v=>String(v).toLowerCase().includes(filter))));
+}
+
 function plcHealth(d){if(d.group_quality&&d.tcp_connected){const q=Object.values(d.group_quality);if(q.some(x=>x.quality==='good')&&q.some(x=>!['good','not_configured'].includes(x.quality)))return 'Partial group feedback'}return d.read_healthy?'Valid data':d.tcp_connected?(d.data_available?'TCP connected · data invalid':'TCP connected · no mapped data'):'Disconnected / stale'}
 const num=(v,d=2)=>typeof v==='number'&&Number.isFinite(v)?v.toLocaleString('en-US',{maximumFractionDigits:d}):'—';
 const mb=v=>typeof v==='number'&&Number.isFinite(v)?num(v/1048576,1)+' MiB':'—';
@@ -13,7 +54,7 @@ function values(id,data){const body=document.createDocumentFragment();for(const 
 function card(name,state,number,detail,kind){const box=node('article');box.className='card engine-card';const label=node('span',state);label.className='diag-status';label.dataset.state=kind;const n=node('strong',number);n.className='engine-number';box.append(node('span',name),label,n,node('small',detail));return box}
 function meter(name,pct){const b=node('div');b.className='resource-meter';const title=node('div');title.append(node('span',name),node('strong',Number.isFinite(pct)?num(pct,1)+'%':'—'));const track=node('div');track.className='meter-track';const fill=node('div');fill.style.width=(Number.isFinite(pct)?Math.min(100,Math.max(0,pct)):0)+'%';track.append(fill);b.append(title,track);return b}
 function chart(){if(view!=='overview')return;const c=$('timingChart'),w=c.clientWidth,h=c.clientHeight;if(!w||!h)return;const dpi=window.devicePixelRatio||1;c.width=Math.round(w*dpi);c.height=Math.round(h*dpi);const ctx=c.getContext('2d');ctx.scale(dpi,dpi);const css=getComputedStyle(document.body),left=48,right=w-12,top=12,bottom=h-25;const max=Math.ceil(Math.max(10,...history.flat().filter(Number.isFinite))/10)*10;ctx.font='11px Segoe UI';ctx.fillStyle=css.getPropertyValue('--muted');ctx.strokeStyle=css.getPropertyValue('--line');ctx.textAlign='right';for(let i=0;i<=4;i++){const y=bottom-(bottom-top)*i/4;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillText(num(max*i/4,1),left-7,y+4)}ctx.textAlign='left';ctx.fillText('ms',3,10);ctx.fillText('−60 s',left,bottom+17);ctx.textAlign='right';ctx.fillText('Now',right,bottom+17);for(let s=0;s<3;s++){ctx.beginPath();ctx.strokeStyle=['#2589ce','#d97706','#8795a5'][s];ctx.lineWidth=s===2?1:2;ctx.setLineDash(s===2?[5,4]:[]);let active=false;history.forEach((a,i)=>{const v=a[s];if(!Number.isFinite(v)){active=false;return}const x=right-(history.length-1-i)*(right-left)/59,y=bottom-Math.max(0,v)/max*(bottom-top);if(active)ctx.lineTo(x,y);else ctx.moveTo(x,y);active=true});ctx.stroke()}ctx.setLineDash([])}
-function render(){if(!latest)return;const d=latest,m=d.probes?.metrics??{},r=d.resources??{},l=d.logger??{},b=d.barcode_scanner??{},s=d.telegram??{};if(view==='overview'){
+function render(){if(view==='telegramData'){renderTelegram();return}if(!latest)return;const d=latest,m=d.probes?.metrics??{},r=d.resources??{},l=d.logger??{},b=d.barcode_scanner??{},s=d.telegram??{};if(view==='overview'){
 $('engineCards').replaceChildren(card('PLC engine',plcHealth(d),num(d.poll_interval_ms,1)+' ms','Actual polling interval',d.read_healthy?'ok':d.tcp_connected?'neutral':'error'),card('Database',d.database_error?'Error':m.Database?.count?'Observed':'Idle',num(m.Database?.mean_ms)+' ms','Mean execution',d.database_error?'error':'neutral'),card('Display','Streaming',num(m.Display?.mean_ms)+' ms','Mean stream execution','ok'),card('Datalogger',l.error?'Error':l.state??'Waiting',num(l.written,0),'Samples written',l.error?'error':l.state==='recording'?'ok':'neutral'));
 $('meters').replaceChildren(meter('CPU usage',r.system_cpu),meter('RAM usage',r.system_ram),meter('Disk usage',r.disk_total>0&&Number.isFinite(r.disk_free)?100*(1-r.disk_free/r.disk_total):null));
 values('resources',[['Application CPU',Number.isFinite(r.process_cpu)?num(r.process_cpu,1)+'%':'—'],['Application RAM',mb(r.process_rss)],['Free disk',mb(r.disk_free)],['Network sent (total)',mb(r.network_sent)],['Network received (total)',mb(r.network_received)]]);
@@ -25,12 +66,12 @@ if(health){for(const [group,q] of Object.entries(health)){const tr=node('tr'),td
 values('comm',[['Mode',d.mode],['TCP socket',d.mode==='SIMULATION ONLY'?'Not applicable':d.tcp_connected?'Connected':'Disconnected'],['PLC read health',plcHealth(d)],['Mapped PLC ready flag',d.mode==='REAL SLMP'?(s.plc_ready_flag==null?'Not mapped':s.plc_ready_flag?'True':'False'):'Not applicable'],['Control interlock',d.control_ready?'Ready':'Inhibited'],['PC write enable',d.writes_enabled?'Enabled':'Disabled'],['PLC error',d.error??'None reported'],['PC heartbeat counter',d.pc_heartbeat?.value],['PC heartbeat status',d.pc_heartbeat?.status],['PC heartbeat target (ms)',d.pc_heartbeat?.interval_ms],['Transport',d.ipc],['Database backend',d.database_backend],['Target poll (ms)',d.poll_target_ms],['Actual poll (ms)',d.poll_interval_ms],['Poll overruns',d.poll_overruns],['Command retries',d.command_retries],['ACK retries',d.ack_retries],['Restarts',d.simulator_restarts],['Database error',d.database_error??'None reported'],['Command error',d.command_error??'None reported']]);
 values('services',[['Logger state',l.state],['Written samples',l.written],['Dropped samples',l.dropped],['Regular file',l.regular],['Critical file',l.critical],['Logger error',l.error??'None reported'],['Barcode',b.connected?'Connected':'Disconnected'],['Barcode dropped',b.dropped],['Barcode error',b.error??'None reported']]);
 rows('receipts',(d.transfer_receipts??[]).map(v=>[v.group,v.address,v.count,v.verified===true?'Match':v.status?v.status.replaceAll('_',' '):'Not verified']));
-const q=$('filter').value.toLowerCase(),tags=[];for(const [k,v] of Object.entries(s)){if(['io','digital_io','analog_io'].includes(k))continue;if(!k.toLowerCase().includes(q))continue;const group=k==='faults'||k==='fault_words'?'Fault':'Telegram';const groupGood=d.group_quality?d.group_quality[group].quality==='good':d.read_healthy;const quality=x=>!groupGood?'UNAVAILABLE / '+(d.group_quality?.[group]?.quality||'stale').toUpperCase():x==null?'—':x;if(Array.isArray(v))v.forEach((x,i)=>tags.push([k,i,quality(x)]));else if(v&&typeof v==='object')Object.entries(v).forEach(([i,x])=>tags.push([k,i,quality(x)]));else tags.push([k,'—',quality(v)])}for(const [group,list] of Object.entries(s.io||{}))for(const channel of list){if((group+' '+channel.name+' '+channel.address).toLowerCase().includes(q))tags.push([group+' · '+channel.name,channel.address,channel.quality==='good'?channel.value:channel.quality.toUpperCase()])}rows('telegram',tags)
+}else if(view==='telegramData'){renderTelegram()
 }else if(view==='trace')rows('events',(d.probes?.events??[]).slice(-50).reverse().map(e=>[e.engine,e.point,num(e.ms),e.error??'Completed',e.tracking_id]))}
 function connection(){const el=$('connectionState');el.textContent=!online?'Connection lost · stale data':paused?'Paused · snapshot':'Live stream';el.dataset.state=!online?'error':paused?'neutral':'ok'}
-for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>{view=b.dataset.view;for(const x of document.querySelectorAll('[data-view]'))x.setAttribute('aria-current',String(x===b));for(const id of ['overview','communication','trace','rawTCP'])$(id).hidden=id!==view;raw.visible(view==='rawTCP');render()};
-$('filter').oninput=render;
-$('pauseDiag').onclick=()=>{paused=!paused;$('pauseDiag').textContent=paused?'Resume display':'Pause display';$('pauseDiag').setAttribute('aria-pressed',String(paused));if(!paused){history.length=0;last=0}connection()};
+for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>{view=b.dataset.view;for(const x of document.querySelectorAll('[data-view]'))x.setAttribute('aria-current',String(x===b));for(const id of ['overview','communication','telegramData','trace','rawTCP'])$(id).hidden=id!==view;raw.visible(view==='rawTCP');if(view==='telegramData')loadTelegramMap();render()};
+$('filter').oninput=render;$('telegramGroup').onchange=render;$('telegramFormat').onchange=render;
+$('pauseDiag').onclick=()=>{paused=!paused;$('pauseDiag').textContent=paused?'Resume display':'Pause display';$('pauseDiag').setAttribute('aria-pressed',String(paused));if(!paused){history.length=0;last=0}connection();render()};
 window.addEventListener('storage',()=>{applyTheme();chart()});window.addEventListener('resize',chart);
 subscribe(d=>{if(!online){online=true;connection()}if(paused)return;latest=d;const now=performance.now();if(now-last>=1000||!history.length){history.push([d.poll_interval_ms,d.probes?.metrics?.PLC?.last_ms,d.poll_target_ms]);if(history.length>60)history.shift();last=now}if(now-rendered>=500||!rendered){render();rendered=now}},()=>{online=false;connection();history.length=0;last=0;if(latest){latest={...latest,read_healthy:false,tcp_connected:false,group_quality:latest.group_quality?Object.fromEntries(Object.entries(latest.group_quality).map(([g,q])=>[g,{...q,quality:q.quality==='not_configured'?'not_configured':'stale',error:'Display stream disconnected'}])):null};render()}});
 
