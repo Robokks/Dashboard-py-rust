@@ -52,13 +52,16 @@ def test_tcp_batch_read_write_and_end_code():
             client.monitor.start()
             plan=PlcReadPlan({"telegram":{"start":"D1600","count":20,"word_order":"low_first","fields":[]},
                 "fault":{"start":"D1500","count":50,"word_order":"low_first","fields":[{"name":"faults","address":"D1500","type":"int16","count":50}]}})
+            assert client.last_response_tick is None
             assert (await plan.read(client.read_words))["faults"]==[-1]*49+[205]
+            assert client.last_response_tick is not None
             assert calls==[(0x0401,0,1600,20),(0x0401,0,1500,50)]
             transfers=plan_writes([{"name":"cal","address":"D2000","type":"real32","count":2},{"name":"enable","address":"M100","type":"boolean","count":3}],{"cal":[1.25,2.5],"enable":[True,False,True]})
             await write_verified(transfers,client.write_block,client.read_block)
             assert calls[-4:]==[(0x1401,0,2000,4),(0x0401,0,2000,4),(0x1401,1,100,3),(0x0401,1,100,3)]
             with pytest.raises(SLMPError) as e:await client.read_block("D9999",1)
             assert e.value.code==0xC056 and client.writer is None
+            assert client.last_response_tick is None
             assert await client.read_block("M100",3)==(True,False,True)
             trace=client.monitor.snapshot()
             tx=next(e for e in trace["events"] if e["direction"]=="TX")
@@ -92,6 +95,7 @@ def test_timeout_does_not_retry_write():
         try:
             with pytest.raises(TimeoutError):await client.write_block("D2000",(1,))
             assert len(requests)==1 and client.writer is None
+            assert client.last_response_tick is None
             await asyncio.wait_for(finished.wait(),1)
         finally:
             await client.close();listener.close();await listener.wait_closed()

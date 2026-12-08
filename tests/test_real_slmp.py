@@ -534,3 +534,32 @@ def test_heartbeat_uses_communication_not_machine_interlock():
         with pytest.raises(ValueError,match="Machine operation inhibited"):
             await plc.events({"pc_heartbeat":1})
     asyncio.run(scenario())
+
+
+def test_plc_online_is_independent_of_group_and_machine_status():
+    from desktop.app import Runtime
+    from time import monotonic
+    r=Runtime()
+    r.real=True;r.profile={"poll_ms":50}
+    client=SimpleNamespace(connected=True,timeout=1.0,last_response_tick=None)
+    r.transport=SimpleNamespace(client=client)
+    try:
+        assert not r.plc_online()
+        client.last_response_tick=monotonic()
+        r.read_healthy=lambda:False
+        r.telegram={"bench_status":3,"faults":[4]}
+        assert r.plc_online()
+        assert not r.read_healthy()
+        client.last_response_tick=monotonic()-.75
+        assert r.plc_online()
+        client.last_response_tick=monotonic()-2
+        assert not r.plc_online()
+        client.last_response_tick=monotonic()
+        client.connected=False
+        assert not r.plc_online()
+        client.connected=True
+        client.last_response_tick=None
+        assert not r.plc_online()
+        client.last_response_tick=monotonic()
+        assert r.plc_online()
+    finally:r.dbpool.shutdown()

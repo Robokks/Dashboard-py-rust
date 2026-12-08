@@ -63,7 +63,7 @@ class SLMP3E:
         self.host=host;self.port=port;self.timeout=timeout
         self.allow_write=allow_write;self.physical=physical;self.lock=asyncio.Lock()
         self.reader=None;self.writer=None
-        self.monitor=TCPMonitor();self.transaction=0
+        self.monitor=TCPMonitor();self.transaction=0;self.last_response_tick=None
 
     @property
     def connected(self):
@@ -78,7 +78,7 @@ class SLMP3E:
 
     async def _close(self):
         writer=self.writer
-        self.reader=self.writer=None
+        self.reader=self.writer=None;self.last_response_tick=None
         if writer:
             self.monitor.record("EVENT",message="TCP closed")
             writer.close()
@@ -129,8 +129,12 @@ class SLMP3E:
                     received+=body
                     self.monitor.record("RX",received,message=description,transaction=tid,end_code=f"0x{code:04X}",elapsed_ms=round((monotonic()-start)*1000,3))
                     rx_recorded=True
-                    if code:raise SLMPError(code)
+                    if code:
+                        # A well-formed negative response confirms the PLC is reachable.
+                        self.last_response_tick=monotonic()
+                        raise SLMPError(code)
                     if n!=expected+2:raise ValueError("Unexpected SLMP payload length")
+                    self.last_response_tick=monotonic()
                     return body[2:]
             except BaseException as exc:
                 if not rx_recorded:

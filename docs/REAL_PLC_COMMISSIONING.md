@@ -35,3 +35,6 @@ Workflow completeness, barcode settings, popup settings and machine status no lo
 
 ## Host fault-reset request
 The main dashboard and fault viewer use communication health, write access and the configured Boolean `fault_reset` request mapping. Machine status and fault presence do not independently block transmission of this operator request. The PLC remains responsible for accepting or rejecting it, including safety-related reset authorization; no fault memory or safety feedback is overwritten. Verify the PLC program implements safe reset behavior and prevents unexpected restart before commissioning on physical hardware. A sent pulse does not mean the fault cleared. No automatic rising-edge replay occurs after a communication failure.
+
+## PLC connection indicator
+The header uses `plc_online`: a connected SLMP socket and a recent valid PLC response, with a freshness window based on the configured communication timeout and polling interval. A rejected read with a well-formed SLMP response does not by itself mean the PLC is disconnected. Group quality, acquisition freshness, and write permission remain separate diagnostics; failed reads still inhibit writes until recovery. The status is not a machine-ready indicator. A disconnected socket or expired response is offline. No write is retried automatically.
