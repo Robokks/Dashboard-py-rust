@@ -139,7 +139,7 @@ class Runtime:
 
     def write_commissioning_issues(self):
         if not self.real:return []
-        issues=list(self.sim_plc.commissioning_errors(self.settings.value["barcode"]))
+        issues=list(self.sim_plc.commissioning_errors(self.settings.value["barcode"],popups=self.settings.value["popups"]))
         folder=self.layout.folder("plc")
         saved=MappingDraft(folder/"real-active-map.json",self.profile,partial=True)
         try:
@@ -150,10 +150,15 @@ class Runtime:
         if not self.read_healthy():issues.append("PLC read groups are not healthy")
         elif not self.control_ready():issues.append("PLC ready or control feedback is invalid")
         if self.telegram.get("sequence_on") is not False or self.telegram.get("bench_status")!=0:
-            issues.append("PLC must be idle")
-        if self.telegram.get("pc_command")!=0:issues.append("Pending or unavailable PLC command")
-        if not self.telegram.get("faults_available") or any(x!=-1 for x in self.telegram.get("faults",[])):
-            issues.append("Fault feedback must confirm no active faults")
+            issues.append(f"PLC must be idle (raw bench_status={self.telegram.get('plc_bench_status_code')!r}; expected 2; sequence_on={self.telegram.get('sequence_on')!r}; expected False)")
+        if self.telegram.get("pc_command")!=0:issues.append(f"Pending or unavailable PLC command (pc_command={self.telegram.get('pc_command')!r}; expected 0)")
+        fault_quality=self.group_quality()["Fault"]
+        fault_values=self.telegram.get("plc_fault_values",[])
+        active=[f"index {i}: {value}" for i,value in enumerate(fault_values) if value not in (-1,0)]
+        if fault_quality["quality"]!="good" or not self.telegram.get("faults_available") or not fault_values:
+            issues.append(f"Fault feedback unavailable (quality={fault_quality['quality']}; {fault_quality.get('address') or 'no configured range'}; {fault_quality.get('error') or 'no fresh complete fault array'})")
+        elif active or any(x!=-1 for x in self.telegram.get("faults",[])):
+            issues.append("Fault feedback must confirm no active faults (raw values: "+", ".join(active[:12])+(f"; {len(active)-12} more" if len(active)>12 else "")+")")
         if self.test or self.pending_ack:issues.append("Test or handshake is still active")
         return issues
 
@@ -215,7 +220,7 @@ class Runtime:
             elif action["action"]=="poll":self.last_good_read=monotonic();self.error=None
             if self.fault_feedback_good():
                 self.acknowledged_faults.intersection_update(set(self.telegram.get("faults",[]))-{-1})
-            self.observe_prompts(self.telegram if not self.real or self.control_ready() and self.telegram.get("faults_available") and not self.sim_plc.commissioning_errors(self.settings.value["barcode"]) else {})
+            self.observe_prompts(self.telegram if not self.real or self.control_ready() and self.telegram.get("faults_available") and not self.sim_plc.commissioning_errors(self.settings.value["barcode"],popups=self.settings.value["popups"]) else {})
         return self.telegram
     def observe_prompts(self, telegram):
         self.popup_manager.observe(self.settings.value, telegram)
@@ -902,6 +907,8 @@ async def edit_popup_config(request: Request, user=Depends(require("configure"))
             live_fields=[k for k,v in r.telegram.items() if type(v) in (int,float,str,bool)]
             popups=validate_popup_bindings(popups,r.settings.value["tags"],r.sim_plc.mapping["rows"],live_fields)
             saved=await asyncio.to_thread(r.settings.save,{**r.settings.value,"popups":popups})
+            if r.real and r.sim_plc.commissioning_errors(saved["barcode"],popups=saved["popups"]):
+                r.transport.client.allow_write=False;r.restore_write_on_start=False;r.remember_write_approval=False
         except (ValueError,TypeError,KeyError,AttributeError,OverflowError) as exc:
             raise HTTPException(400,str(exc)) from exc
         except OSError as exc:
@@ -945,6 +952,8 @@ async def import_popup_config(request: Request, filename: str, user=Depends(requ
             live_fields = [k for k, v in r.telegram.items() if type(v) in (int, float, str, bool)]
             popups = validate_popup_bindings(popups, r.settings.value["tags"], r.sim_plc.mapping["rows"], live_fields)
             saved = await asyncio.to_thread(r.settings.save, {**r.settings.value, "popups": popups})
+            if r.real and r.sim_plc.commissioning_errors(saved["barcode"],popups=saved["popups"]):
+                r.transport.client.allow_write=False;r.restore_write_on_start=False;r.remember_write_approval=False
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         r.audit.add(user["name"], "popup master imported", len(popups))

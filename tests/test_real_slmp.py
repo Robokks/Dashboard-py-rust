@@ -282,3 +282,14 @@ def test_real_xy_group_acquisition_uses_hex_and_reports_quality():
         q=plc.acquisition.snapshot(True,1)
         assert q["DI"]["address"]=="X10[2]" and q["DO"]["quality"]=="good"
     asyncio.run(scenario())
+
+def test_popup_id_required_only_for_enabled_popup_id_triggers():
+    plc=RealPLC({"blocks":{},"rows":[]})
+    def missing(popups):
+        return next(e for e in plc.commissioning_errors(popups=popups) if e.startswith("Missing Telegram"))
+    assert "popup_id" in missing(None)
+    assert "popup_id" in missing([{"trigger":"popup_id","enabled":True}])
+    for catalog in ([],[{"trigger":"step","enabled":True}],[{"trigger":"popup_id","enabled":False}]):
+        result=missing(catalog)
+        assert "popup_id" not in result
+        assert "heartbeat" in result and "request_id" in result

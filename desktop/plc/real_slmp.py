@@ -63,8 +63,13 @@ class RealPLC(SimPLC):
                 events.add(source)
                 if source=="pc_heartbeat" and (dev!="D" or kind not in HEARTBEAT_WORD_TYPES or n!=1):raise ValueError("pc_heartbeat requires D INT16/UINT16/INT32/UINT32/REAL32 count 1")
                 if source=="pc_ack" and (dev,kind,n)!=("D","uint16",1):raise ValueError("pc_ack requires D UINT16 count 1")
-    def commissioning_errors(self,barcode=None):
-        missing=REQUIRED-set(self.aliases)
+    def commissioning_errors(self,barcode=None,*,popups=None):
+        required=set(REQUIRED)
+        # A popup ID is unnecessary only when no enabled popup uses that trigger.
+        # None retains the conservative requirement for callers without a catalog.
+        if popups is not None and not any(p.get('enabled',True) and p.get('trigger')=='popup_id' for p in popups):
+            required.discard('popup_id')
+        missing=required-set(self.aliases)
         errors=["Missing Telegram bindings: "+", ".join(sorted(missing))] if missing else []
         if self.plan.fault is None:errors.append("Fault array is not configured")
         fields={r["source"] or r["name"]:r for r in self.mapping["rows"] if r["sheet"]=="PCWrite"}
