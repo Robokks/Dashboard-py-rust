@@ -115,7 +115,8 @@ def test_group_read_quality_isolation_and_recovery():
         await t.exchange({"action":"poll"},plc)
         assert plc.acquisition.snapshot(True,1)["DI"]["quality"]=="good" and not t.client.allow_write
         assert plc.acquisition.snapshot(False,1)["Telegram"]["quality"]=="stale"
-        assert plc.acquisition.snapshot(True,0)["Telegram"]["quality"]=="stale"
+        plc.acquisition.status["Telegram"]["last_tick"]-=2
+        assert plc.acquisition.snapshot(True,1)["Telegram"]["quality"]=="stale"
     asyncio.run(scenario())
 
 def test_group_read_length_failure_does_not_hide_fault_feedback():

@@ -1,10 +1,10 @@
 import {$,api,warn,send,applyTheme,subscribe} from '../common.js';
-import {createFaultPanel,bindFaultAck} from '../fault-panel.js';
+import {createFaultPanel,bindFaultAck,faultFeedbackGood} from '../fault-panel.js?v=2';
 applyTheme();window.addEventListener('storage',applyTheme);$('closeTool').onclick=()=>window.close();
 const user=await api('/api/me');
 bindFaultAck();
 const render=createFaultPanel($('faults'));
-subscribe(d=>{render(d.active_fault_details||[],!!d.telegram.connected&&!d.error);},()=>render([],false));
+subscribe(d=>{render(d.active_fault_details||[],faultFeedbackGood(d),user.permissions.includes('simulate')&&d.writes_enabled===true&&d.control_ready===true);},()=>render([],false,false));
 if(user.permissions.includes('configure')){
     $('faultConfig').hidden=false;$('faultConfig').onclick=()=>{$('catalogAdmin').showModal()};
     $('cancelFaultConfig').onclick=()=>$('catalogAdmin').close();
