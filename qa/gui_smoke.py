@@ -93,7 +93,7 @@ def main():
                 assert page.locator("#operatorScreen option").count() == 3
                 assert page.locator("[role=tab]").count() == 0
                 assert page.locator("#resultParameters").is_hidden()
-                assert page.locator("#rigTitle").inner_text() == "Seal Press Test Rig"
+                assert page.locator("#rigTitle").inner_text() == "Bearing Press Test Rig"
                 assert page.locator("#pressMimic").is_visible()
                 assert not page.locator("#legacyMimic").is_visible()
                 assert page.locator("#metrics .card").count() == 5

@@ -20,7 +20,7 @@ def test_default_seal_press_profile(monkeypatch):
     monkeypatch.delenv('DASHBOARD_PROFILE', raising=False)
     p=load_profile(ROOT)
     assert p['id']=='seal-press-demo'
-    assert p['title']=='Seal Press Test Rig'
+    assert p['title']=='Bearing Press Test Rig'
     assert p['mimic_type']=='seal_press'
     assert not {'speed','torque','power'} & set(p['overview']+p['results']+p['digital'])
 

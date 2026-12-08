@@ -198,7 +198,7 @@
     "101": "Guard interlock (simulated)"
   },
   "id": "seal-press-demo",
-  "title": "Seal Press Test Rig",
+  "title": "Bearing Press Test Rig",
   "mimic": [
     "Press head",
     "Seal / workpiece",

@@ -427,7 +427,7 @@ def main():
             evaluate(view, "document.getElementById('loginPassword').value='native-test-password';document.getElementById('loginSubmit').click();true")
             wait_until(lambda: evaluate(view, "Boolean(document.getElementById('health')?.textContent.includes('online'))"), "Native main window not connected")
             assert evaluate(view, "document.getElementById('operatorScreen').options.length") == 3
-            assert evaluate(view, "document.getElementById('rigTitle').textContent") == "Seal Press Test Rig"
+            assert evaluate(view, "document.getElementById('rigTitle').textContent") == "Bearing Press Test Rig"
             wait_until(lambda: evaluate(view, """document.getElementById('clientLogo').naturalWidth > 0 &&
                        !document.getElementById('clientLogo').hidden &&
                        document.getElementById('clientBrandText').hidden"""),
