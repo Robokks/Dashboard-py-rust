@@ -77,6 +77,8 @@ def main():
                 assert page.locator(".login-shell").bounding_box()["width"] <= 420
                 assert page.locator(".login-side").count() == 0
                 assert not page.locator(".login-help").evaluate("el => el.open")
+                page.wait_for_function("document.getElementById('loginRig').textContent === 'Bearing Press Test Rig'")
+                assert page.title() == "Bearing Press Test Rig — Login"
                 page.screenshot(path=str(output / "01-login.png"))
                 page.locator("#loginPassword").fill("incorrect-password")
                 page.locator("#loginSubmit").click()

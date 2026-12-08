@@ -68,6 +68,10 @@ def main():
                 context=browser.new_context(viewport={"width":1100,"height":750})
                 page=context.new_page();errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
                 login(page,url)
+                page.goto(url+"/login")
+                page.wait_for_function("document.getElementById('loginRig').textContent === 'Bearing Press Test Rig'")
+                assert page.title()=="Bearing Press Test Rig — Login"
+                page.goto(url)
                 # Exercise actual DI-driven SVG motion with deterministic I/O responses.
                 # Same-named DO signals deliberately oppose DI feedback.
                 fixture={"up":True,"down":False,"quality":"good","connected":True,"present":True}

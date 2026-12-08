@@ -422,6 +422,7 @@ def main():
                        "Clean light login did not finish loading")
             splash.close()
             assert not splash.progress.timer.isActive()
+            wait_until(lambda: evaluate(view, "document.getElementById('loginRig').textContent === 'Bearing Press Test Rig'"), "Updated rig name missing on login")
             screenshot(view, output / "native-login.png")
             check_maximized_login(view, output)
             evaluate(view, "document.getElementById('loginPassword').value='native-test-password';document.getElementById('loginSubmit').click();true")

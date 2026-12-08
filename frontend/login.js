@@ -30,6 +30,7 @@ window.addEventListener('pagehide', () => clearInterval(clockTimer), {once: true
 try {
     const profile = await api('/api/profile');
     $('loginRig').textContent = profile.title;
+    document.title = profile.title + ' — Login';
     if(profile.application_name){
         document.title=profile.application_name+' — Login';
         $('loginHeading').textContent=profile.application_name+' login';
