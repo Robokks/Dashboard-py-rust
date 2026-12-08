@@ -264,3 +264,21 @@ def test_real_heartbeat_real32_rejects_overlapping_second_word():
           dict(sheet="PCWrite",name="Other",address="D901",type="uint16",count=1,source="other")]
     with pytest.raises(ValueError,match="overlaps"):
         RealPLC({"blocks":{},"rows":rows})
+
+def test_real_xy_group_acquisition_uses_hex_and_reports_quality():
+    m={"blocks":{"di":{"array_address":"X10[2]"},"do":{"array_address":"YF[2]"}},"rows":[
+        dict(sheet="DI",name="Input",index=0,type="boolean",count=1,source=""),
+        dict(sheet="DO",name="Output",index=1,type="boolean",count=1,source="")]}
+    async def scenario():
+        plc=RealPLC(m);t=RealTransport("192.168.5.1",5015,1);calls=[]
+        async def read(addr,count):
+            calls.append((addr,count))
+            return (True,False) if addr=="X10" else (False,True)
+        t.client=SimpleNamespace(read_block=read,connected=True,allow_write=False)
+        snapshot=await t.exchange({"action":"poll"},plc)
+        assert calls==[("X10",2),("YF",2)]
+        assert snapshot["io"]["DI"][0]["value"] is True
+        assert snapshot["io"]["DO"][0]["address"]=="Y10" and snapshot["io"]["DO"][0]["value"] is True
+        q=plc.acquisition.snapshot(True,1)
+        assert q["DI"]["address"]=="X10[2]" and q["DO"]["quality"]=="good"
+    asyncio.run(scenario())

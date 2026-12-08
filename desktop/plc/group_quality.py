@@ -3,6 +3,7 @@ from datetime import datetime,timezone
 from time import monotonic
 from .plc_blocks import address,checked_words
 from .slmp import SLMPError
+from .digital_acquisition import format_device_address
 
 GROUPS=("Telegram","Fault","DI","DO","AI","AO","Report")
 
@@ -38,7 +39,7 @@ class GroupAcquisition:
         self.groups=groups
         self.cycle_failed=False
         self.status={g:{"quality":"stale" if keys else "not_configured",
-                        "address":", ".join(f"{d}{s}[{n}]" for d,s,n in ranges(keys)),
+                        "address":", ".join(f"{format_device_address(d,s)}[{n}]" for d,s,n in ranges(keys)),
                         "last_success":None,"last_tick":None,"read_ms":None,"error":None,
                         "points":len(keys)} for g,keys in groups.items()}
     async def acquire(self,client):
@@ -55,7 +56,7 @@ class GroupAcquisition:
                 for dev,base,count in ranges(keys-set(cache)):
                     block_keys=[(dev,base+i) for i in range(count)]
                     try:
-                        data=await client.read_block(f"{dev}{base}",count)
+                        data=await client.read_block(format_device_address(dev,base),count)
                         if dev=="D":data=checked_words(data,count)
                         elif not isinstance(data,(list,tuple)) or len(data)!=count or any(type(v) is not bool for v in data):
                             raise ValueError("Invalid bit block length or encoding")

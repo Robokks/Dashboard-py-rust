@@ -1,6 +1,6 @@
 """SLMP binary 3E block adapter for software-in-the-loop qualification.
 
-Supports Q-compatible 24-bit D/M addressing, direct CPU route, TCP only.
+Supports Q-compatible 24-bit D/M and read-only hexadecimal X/Y addressing, direct CPU route, TCP only.
 Non-loopback endpoints require explicit physical mode. Writes default to disabled.
 No automatic write retry: a timed-out write has an unknown outcome.
 """
@@ -11,6 +11,7 @@ from typing import Protocol
 from time import monotonic
 from .tcp_monitor import TCPMonitor
 from .plc_transactions import split_address
+from .digital_acquisition import parse_digital_address, format_device_address, BIT_DEVICES
 
 class BlockAdapter(Protocol):
     async def read_block(self,address:str,count:int)->tuple: ...
@@ -23,14 +24,22 @@ class SLMPError(RuntimeError):
         super().__init__(f"SLMP end code 0x{code:04X}")
 
 ROUTE=bytes.fromhex("00 FF FF 03 00")
-CODES={"D":0xA8,"M":0x90}
+CODES={"D":0xA8,"M":0x90,"X":0x9C,"Y":0x9D}
+
+def split_read_address(addr):
+    if isinstance(addr,str) and addr.startswith(("X","Y")):
+        device,point,bit=parse_digital_address(addr)
+        return device,point
+    return split_address(addr)
 
 def request(address,count,payload=None):
-    device,offset=split_address(address)
+    device,offset=split_read_address(address)
+    if payload is not None and device in ("X","Y"):
+        raise PermissionError("Physical X/Y devices are read-only")
     if type(count) is not int or not 1<=count<=960 or offset+count>1<<24:
         raise ValueError("Invalid SLMP point range")
     command=0x0401 if payload is None else 0x1401
-    body=struct.pack("<HHH",4,command,int(device=="M"))+offset.to_bytes(3,"little")+bytes([CODES[device]])+struct.pack("<H",count)
+    body=struct.pack("<HHH",4,command,int(device in BIT_DEVICES))+offset.to_bytes(3,"little")+bytes([CODES[device]])+struct.pack("<H",count)
     if payload is not None:
         if not isinstance(payload,(list,tuple)) or len(payload)!=count:
             raise ValueError("Payload length mismatch")
@@ -98,10 +107,10 @@ class SLMP3E:
                 if self.physical and not self.connected:
                     self.allow_write=False
                     raise ConnectionError("Physical write requires an existing healthy TCP connection")
-            device="D" if packet[18]==CODES["D"] else "M"
+            device=next(d for d,code in CODES.items() if code==packet[18])
             offset=int.from_bytes(packet[15:18],"little")
             count=struct.unpack_from("<H",packet,19)[0]
-            description=("Read " if command==0x0401 else "Write ")+f"{device}{offset} [{count}]"
+            description=("Read " if command==0x0401 else "Write ")+f"{format_device_address(device,offset)} [{count}]"
             try:
                 async with asyncio.timeout(self.timeout):
                     if not self.connected:
@@ -137,7 +146,7 @@ class SLMP3E:
 
     async def read_block(self,address,count):
         packet=request(address,count)
-        device,_=split_address(address)
+        device,_=split_read_address(address)
         raw=await self._exchange(packet,2*count if device=="D" else (count+1)//2)
         if device=="D":return struct.unpack(f"<{count}H",raw)
         nibbles=[n for byte in raw for n in (byte>>4,byte&15)]

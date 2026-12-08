@@ -217,3 +217,25 @@ def test_heartbeat_types_over_loopback_slmp(kind,words):
         finally:await transport.close()
     try:asyncio.run(run())
     finally:server.shutdown();server.server_close();worker.join()
+
+def test_physical_xy_read_only_over_loopback_slmp():
+    mapping=demo_map(load_profile(Path(__file__).resolve().parents[1]))
+    mapping["rows"]=[r for r in mapping["rows"] if r["sheet"] not in ("DI","DO")]
+    for group,dev in (("DI","X"),("DO","Y")):
+        mapping["blocks"][group.lower()]={"array_address":dev+"F[18]"}
+        mapping["rows"].append(dict(sheet=group,name=dev+"10",index=1,type="boolean",count=1,source=""))
+    memory=Memory(mapping);server=Server(0,memory)
+    worker=threading.Thread(target=server.serve_forever,daemon=True);worker.start()
+    async def run():
+        plc=SimPLC(mapping);transport=VirtualTransport("127.0.0.1",server.server_address[1],.5)
+        try:
+            memory.edit("DI","X10",True);memory.edit("DO","Y10",True)
+            result=await transport.exchange({"action":"poll"},plc)
+            assert result["io"]["DI"][0]["value"] is True
+            assert result["io"]["DO"][0]["value"] is True
+            for dev in ("X","Y"):
+                with pytest.raises(PermissionError):await transport.client.write_block(dev+"10",(False,))
+                assert await transport.client.read_block(dev+"10",1)==(True,)
+        finally:await transport.close()
+    try:asyncio.run(run())
+    finally:server.shutdown();server.server_close();worker.join()

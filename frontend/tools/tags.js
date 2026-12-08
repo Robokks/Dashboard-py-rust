@@ -10,10 +10,13 @@ const analog=()=>mode!=='simulator'&&['AI','AO'].includes(group);
 const block=()=>mode!=='simulator'&&['Telegram','Fault','DI','DO','AI','AO'].includes(group)?currentMap().blocks[group.toLowerCase()]:null;
 const legacyDigital=()=>digital()&&!block()&&rows().some(r=>r.sheet===group&&'address' in r);
 const arrayMode=()=>Boolean(block())||(mode==='hardware'&&['Telegram','Fault'].includes(group))||(digital()&&!legacyDigital())||(analog()&&!rows().some(r=>r.sheet===group&&'address' in r));
+const pointNumber=(dev,value)=>parseInt(value,['X','Y'].includes(dev)?16:10);
+const pointText=(dev,value)=>value.toString(['X','Y'].includes(dev)?16:10).toUpperCase();
+const validPoint=(dev,value)=>((dev==='D'||dev==='M')?/^[0-9]{1,7}$/:/^[0-9A-F]{1,6}$/).test(value);
 function digitalArrayInfo(value){
-  const m=/^([DM])([0-9]{1,7})\[([1-9][0-9]{0,2})\]$/.exec(value);
-  if(!m||Number(m[3])>960)return null;
-  return {device:m[1],start:Number(m[2]),count:Number(m[3]),capacity:Number(m[3])*(m[1]==='D'?16:1)};
+  const m=/^([DMXY])([0-9A-F]{1,7})\[([1-9][0-9]{0,2})\]$/.exec(value);
+  if(!m||!validPoint(m[1],m[2])||Number(m[3])>960||pointNumber(m[1],m[2])+Number(m[3])>0x1000000||(m[1]==='X'&&group!=='DI')||(m[1]==='Y'&&group!=='DO'))return null;
+  return {device:m[1],start:pointNumber(m[1],m[2]),count:Number(m[3]),capacity:Number(m[3])*(m[1]==='D'?16:1)};
 }
 function changed(){dirty=true;$('applySimulator').disabled=true;$('saveTags').disabled=busy;$('tagSummary').textContent=rows().length+' tags • Unsaved changes'}
 function field(row,key,kind='text'){
@@ -40,12 +43,12 @@ function render(){
   $('convertDigital').hidden=!legacyDigital();
   $('tagAddressHeading').textContent=useArray?(digital()?'Local bit index':'Local word index'):'PLC address';
   $('localMappingNote').hidden=!useArray;
-  $('localMappingNote').textContent=digital()?'M100[64] = 64 bits. D1700[4] = 64 packed bits (index 16 = D1701 bit 0). Index starts at 0.':'Local array index mapping — no individual PLC reads. Index 0 is the first word; REAL32 uses two consecutive words.';
+  $('localMappingNote').textContent=digital()?'X0[32] / Y0[32] = 32 physical bits, X/Y hexadecimal (index 16 = X10/Y10). M100[64] = 64 bits. D1700[4] = 64 packed bits. X/Y read-only.':'Local array index mapping — no individual PLC reads. Index 0 is the first word; REAL32 uses two consecutive words.';
   if(useArray){
     const arr=$('arrayAddress'),order=$('wordOrder');
     order.closest('label').hidden=digital();
     $('arrayLengthLabel').textContent=digital()?'Array capacity (Boolean values)':'Array length (16-bit words)';
-    arr.placeholder=digital()?'M100[64] or D1700[4]':'D1600[200]';
+    arr.placeholder=digital()?(group==='DI'?'X0[32] or M100[64]':'Y0[32] or M100[64]'):'D1600[200]';
     const showLength=()=>{const info=digital()?digitalArrayInfo(arr.value):null;const match=/^D[0-9]{1,7}\[([1-9][0-9]{0,2})\]$/.exec(arr.value);$('arrayLength').value=digital()?(info?.capacity??'Invalid array'):(match&&Number(match[1])<=960?match[1]:'Invalid array')};
     arr.value=b?.array_address??'';order.value=b?.word_order??'low_first';showLength();
     arr.oninput=()=>{if(digital()){if(!arr.value&&!rows().some(r=>r.sheet===group))delete currentMap().blocks[group.toLowerCase()];else currentMap().blocks[group.toLowerCase()]={array_address:arr.value}}else if(analog()){if(!arr.value&&!rows().some(r=>r.sheet===group))delete currentMap().blocks[group.toLowerCase()];else currentMap().blocks[group.toLowerCase()]={array_address:arr.value,word_order:order.value}}else if(!arr.value&&!rows().some(r=>r.sheet===group)&&mode==='hardware')delete currentMap().blocks[group.toLowerCase()];else currentMap().blocks[group.toLowerCase()]={array_address:arr.value,word_order:order.value};showLength();changed()};
@@ -73,12 +76,12 @@ $('mappingMode').onchange=async()=>{if(!state||busy||!(await allowDiscard())){$(
 $('addTag').onclick=()=>{const local=arrayMode();if(digital()&&local&&!block())currentMap().blocks[group.toLowerCase()]={array_address:''};if((analog()||['Telegram','Fault'].includes(group))&&local&&!block())currentMap().blocks[group.toLowerCase()]={array_address:'',word_order:'low_first'};const used=new Set(rows().filter(r=>r.sheet===group).map(r=>r.index));let index=0;while(digital()&&used.has(index))index++;rows().push({sheet:group,name:'',...(local?{index}:{address:mode==='simulator'?'SIM.':'D'}),type:mode==='simulator'?'real':digital()?'boolean':'real32',count:1,source:''});changed();render();$('tagRows').lastElementChild.querySelector('input').focus()};
 $('convertDigital').onclick=()=>{
   if(!legacyDigital()||busy)return;
-  const list=rows().filter(r=>r.sheet===group), parsed=list.map(r=>/^([DM])([0-9]+)(?:\.([0-9]+))?$/.exec(r.address));
-  if(parsed.some(m=>!m)||!parsed.every(m=>m[1]===parsed[0][1]&&(m[1]==='M'?m[3]===undefined:m[3]!==undefined))){$('error').textContent='Cannot safely convert mixed devices or D 0/1 words. Recreate those mappings using an explicit packed array.';return;}
-  const dev=parsed[0][1],start=Math.min(...parsed.map(m=>Number(m[2]))),count=Math.max(...parsed.map(m=>Number(m[2])))-start+1;
-  if(count>960){$('error').textContent='Existing channels span more than 960 points. Keep the legacy map or reassign in the PLC.';return;}
-  currentMap().blocks[group.toLowerCase()]={array_address:dev+start+'['+count+']'};
-  list.forEach((r,i)=>{const m=parsed[i];r.index=(Number(m[2])-start)*(dev==='D'?16:1)+(dev==='D'?Number(m[3]):0);delete r.address});changed();render();$('error').textContent='Array created; verify start, length and indexes before saving.';
+  const list=rows().filter(r=>r.sheet===group), parsed=list.map(r=>/^([DMXY])([0-9A-F]{1,7})(?:\.([0-9]+))?$/.exec(r.address));
+  if(parsed.some(m=>!m)||!parsed.every(m=>m[1]===parsed[0][1]&&validPoint(m[1],m[2])&&(m[1]!=='D'?m[3]===undefined:m[3]!==undefined&&Number(m[3])<=15))){$('error').textContent='Cannot safely convert mixed devices or D 0/1 words. Recreate those mappings using an explicit packed array.';return;}
+  const dev=parsed[0][1],start=Math.min(...parsed.map(m=>pointNumber(dev,m[2]))),count=Math.max(...parsed.map(m=>pointNumber(dev,m[2])))-start+1;
+  if(count>960||start+count>0x1000000||(dev==='X'&&group!=='DI')||(dev==='Y'&&group!=='DO')){$('error').textContent='Existing channels span more than 960 points. Keep the legacy map or reassign in the PLC.';return;}
+  currentMap().blocks[group.toLowerCase()]={array_address:dev+pointText(dev,start)+'['+count+']'};
+  list.forEach((r,i)=>{const m=parsed[i];r.index=(pointNumber(dev,m[2])-start)*(dev==='D'?16:1)+(dev==='D'?Number(m[3]):0);delete r.address});changed();render();$('error').textContent='Array created; verify start, length and indexes before saving.';
 };
 $('saveTags').onclick=async()=>{busy=true;$('saveTags').disabled=true;$('addTag').disabled=true;$('mappingMode').disabled=true;try{await api('/api/tags/editor','PUT',{mode,value:mode==='simulator'?state.simulator:currentMap()});await load();$('error').textContent=mode==='hardware'?'Real PLC tags saved. Restart to acquire the updated map.':'Configuration saved'}catch(e){warn(e)}finally{busy=false;$('mappingMode').disabled=false;render()}};
 $('applySimulator').onclick=async()=>{if(dirty||busy)return;busy=true;render();try{await api('/api/tags/apply-simulator','POST',{});await load();$('error').textContent='Array mapping applied to simulator'}catch(e){warn(e)}finally{busy=false;render()}};

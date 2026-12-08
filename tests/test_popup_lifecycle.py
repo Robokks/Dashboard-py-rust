@@ -160,10 +160,10 @@ def test_mapped_bit_and_word_readback_and_cancellation(simulator, monkeypatch):
     occurrence = send("popup", id=105)["popup"]["occurrence"]
     key = {"id": 105, "occurrence": occurrence, "button": "Accept"}
 
-    async def bad_readback(transfers, write, read):
+    async def bad_readback(transfers, write, read, *, receipts=None):
         async def swapped_bit(address, count):
             return tuple(not bit for bit in await read(address, count))
-        await write_verified(transfers, write, swapped_bit)
+        await write_verified(transfers, write, swapped_bit, receipts=receipts)
 
     with monkeypatch.context() as patch:
         patch.setattr("desktop.sim_plc.write_verified", bad_readback)
@@ -178,8 +178,8 @@ def test_mapped_bit_and_word_readback_and_cancellation(simulator, monkeypatch):
     send("popup", id=0)
     key = {"id": 105, "occurrence": send("popup", id=105)["popup"]["occurrence"], "button": "Reject"}
 
-    async def fault_during_verification(transfers, write, read):
-        await write_verified(transfers, write, read)
+    async def fault_during_verification(transfers, write, read, *, receipts=None):
+        await write_verified(transfers, write, read, receipts=receipts)
         await runtime.exchange({"action": "fault", "index": 0, "id": 205})
 
     with monkeypatch.context() as patch:
@@ -193,8 +193,8 @@ def test_mapped_bit_and_word_readback_and_cancellation(simulator, monkeypatch):
     assert [runtime.sim_plc.memory["D", n] for n in (3000, 3001)] == [0x2345, 0x0001]
     assert rejected["transfer_receipts"] == [{"group": "inspection_code", "address": "D3000", "count": 2, "verified": True}]
 
-    async def stop_during_scan(transfers, write, read):
-        await write_verified(transfers, write, read)
+    async def stop_during_scan(transfers, write, read, *, receipts=None):
+        await write_verified(transfers, write, read, receipts=receipts)
         if runtime.telegram["sequence_on"]:
             await runtime.exchange({"action": "stop"})
 

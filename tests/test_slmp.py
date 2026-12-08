@@ -96,3 +96,11 @@ def test_timeout_does_not_retry_write():
         finally:
             await client.close();listener.close();await listener.wait_closed()
     asyncio.run(scenario())
+
+def test_physical_io_frames_and_write_rejection():
+    assert request("X10",32).hex().endswith("01001000009c2000")
+    assert request("Y0",3).hex().endswith("01000000009d0300")
+    for dev in ("X","Y"):
+        with pytest.raises(PermissionError):request(dev+"0",1,(True,))
+        client=SLMP3E("127.0.0.1",5000,allow_write=True)
+        with pytest.raises(PermissionError):asyncio.run(client.write_block(dev+"0",(True,)))

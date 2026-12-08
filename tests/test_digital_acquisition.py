@@ -83,3 +83,24 @@ def test_packed_array_reuses_telegram_and_validates_index(tmp_path):
     assert plan.simulator_snapshot({"connected":True,"telegram_words":raw}, {})["DI"][0]["value"] is True
     mapping["rows"][-1]["index"]=64
     with pytest.raises(ValueError,match="index"):validate_map(mapping)
+
+@pytest.mark.parametrize("group,dev",[("DI","X"),("DO","Y")])
+def test_physical_hex_arrays_and_legacy_addresses(group,dev):
+    plan=DigitalReadPlan([indexed(group,"First",0),indexed(group,"Boundary",1),indexed(group,"Last",17)],
+                         {group:{"array_address":dev+"F[18]"}})
+    calls=[]
+    async def read(addr,count):
+        calls.append((addr,count))
+        return [True]+[False]*16+[True]
+    result=asyncio.run(plan.read(read))
+    assert calls==[(dev+"F",18)]
+    assert [r["address"] for r in result[group]]==[dev+"F",dev+"10",dev+"20"]
+    assert [r["value"] for r in result[group]]==[True,False,True]
+    legacy=DigitalReadPlan([row(group,"A",dev+"F"),row(group,"B",dev+"10")])
+    assert legacy.blocks({})==[(dev,15,2)]
+    assert legacy.simulator_snapshot({"connected":True},{},{(dev,15,None):True})[group][0]["value"] is True
+
+@pytest.mark.parametrize("addr",["XG","X1000000","X0.1","D1A","M1A","Y0"])
+def test_reject_bad_di_address(addr):
+    with pytest.raises(ValueError):
+        DigitalReadPlan([row("DI","Bad",addr)])

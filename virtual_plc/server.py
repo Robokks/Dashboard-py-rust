@@ -5,6 +5,7 @@ from desktop.slmp import ROUTE
 from desktop.sim_plc import SimPLC, CONTROL, FLAGS
 from desktop.plc_blocks import BlockPlan, WIDTHS, address
 from desktop.plc_transactions import encode, split_address
+from desktop.plc.digital_acquisition import BIT_DEVICES, format_device_address
 
 class Memory:
     def __init__(self,mapping):
@@ -31,7 +32,7 @@ class Memory:
         self._control("connected",1)
         self._control("machine_mode",0)
     def read(self,device,start,count):
-        return tuple(self.words.get((device,start+i),False if device=="M" else 0) for i in range(count))
+        return tuple(self.words.get((device,start+i),False if device in BIT_DEVICES else 0) for i in range(count))
     def put(self,device,start,payload):
         self.words.update({(device,start+i):v for i,v in enumerate(payload)})
     def _control(self,name,value):
@@ -79,7 +80,7 @@ class Memory:
             if "digital" in field:
                 c=field["digital"]
                 if type(value) is not bool:raise ValueError("Enter true or false")
-                if c.bit is None:self.put(c.device,c.point,(value if c.device=="M" else int(value),))
+                if c.bit is None:self.put(c.device,c.point,(value if c.device in BIT_DEVICES else int(value),))
                 else:
                     raw=self.read("D",c.point,1)[0];self.put("D",c.point,((raw | (1<<c.bit)) if value else (raw & ~(1<<c.bit)),))
             else:
@@ -105,12 +106,14 @@ class Memory:
                 self.fail_next-=1;self.errors+=1;return 0xC051,b""
             if len(body)<12:return 0xC061,b""
             _,cmd,sub=struct.unpack_from("<HHH",body)
-            start=int.from_bytes(body[6:9],"little");device={0xA8:"D",0x90:"M"}.get(body[9]);count=struct.unpack_from("<H",body,10)[0]
-            if not device or sub!=int(device=="M") or not 1<=count<=960 or start+count>1<<24:return 0xC056,b""
+            start=int.from_bytes(body[6:9],"little");device={0xA8:"D",0x90:"M",0x9C:"X",0x9D:"Y"}.get(body[9]);count=struct.unpack_from("<H",body,10)[0]
+            if not device or sub!=int(device in BIT_DEVICES) or not 1<=count<=960 or start+count>1<<24:return 0xC056,b""
             if cmd==0x0401 and len(body)==12:
                 self.reads+=1;raw=self.read(device,start,count)
                 payload=struct.pack(f"<{count}H",*raw) if device=="D" else bytes((int(raw[i])<<4)|(int(raw[i+1]) if i+1<count else 0) for i in range(0,count,2))
             elif cmd==0x1401:
+                # Physical I/O can be edited locally for simulation, never over SLMP writes.
+                if device in ("X","Y"):return 0xC056,b""
                 # Never allow client writes to input Telegram/fault memory.
                 if device=="D" and start<1800 and start+count>1500:return 0xC056,b""
                 expected=2*count if device=="D" else (count+1)//2
@@ -129,7 +132,7 @@ class Memory:
                         if ack and ack==self.control("pc_command"):
                             self._control("pc_ack",ack);self._control("pc_command",0)
                             if ack==2:self._control("step",12)
-                self.trace.appendleft(f"{time.strftime('%H:%M:%S')}  WRITE  {device}{start}[{count}]")
+                self.trace.appendleft(f"{time.strftime('%H:%M:%S')}  WRITE  {format_device_address(device,start)}[{count}]")
             else:return 0xC059,b""
             return 0,payload
 
