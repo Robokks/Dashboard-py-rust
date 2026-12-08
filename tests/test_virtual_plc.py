@@ -131,6 +131,10 @@ def test_dashboard_lifecycle_over_real_slmp(tmp_path,monkeypatch):
             assert memory.control("pc_ack")==6
             assert len(c.get("/api/reports/"+uid).json()["report"])==1
             memory.fault(0,205);wait(c,lambda s:s["telegram"].get("bench_status")==2)
+            response=c.post("/api/faults/acknowledge",json={"ids":[205]})
+            assert response.status_code==200 and response.json()=={"acknowledged_faults":[205],"plc_write":False}
+            assert memory.read("D",1500,1)==(205,)
+            assert c.post("/api/faults/acknowledge",json={"ids":[999]}).status_code==409
             send("fault_ack");assert memory.read("D",1500,1)==(205,)
             memory.fault(0,-1);memory.machine(False)
             wait(c,lambda s:s["test"] is None and not s["telegram"].get("sequence_on"))

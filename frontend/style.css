@@ -1024,3 +1024,5 @@ dialog#fault.fault-viewer[open],.fault-tool-window .fault-viewer{display:flex;fl
 .press-tower li[data-lamp="estop"] { --lamp-color: #dc2626; }
 
 .fault-array-notice{grid-column:1/-1;margin:0;padding:4px 8px;font-weight:650;font-size:12px;border-radius:4px;background:var(--raised);color:var(--muted)}.fault-array-notice[data-state=active]{color:#fff;background:#a72d34}.fault-array-notice[hidden]{display:none!important}
+
+.fv-ack-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.fault-reset-reason{margin:3px 18px;color:var(--muted);font-size:12px}.fault-reset-reason:empty{display:none}.fv-footer .fv-ack-actions button{white-space:normal}

@@ -52,7 +52,7 @@ class Runtime:
         self.dbpool=ThreadPoolExecutor(max_workers=1);self.session=uuid.uuid4().hex
         self.last_good_read=None;self.heartbeat_due=0.0;self.pc_heartbeat=None;self.heartbeat_status="waiting"
         self.restore_write_on_start=False;self.remember_write_approval=False
-        self.telegram={};self.test=None;self.barcode=None;self.faults=set();self.error=None
+        self.telegram={};self.test=None;self.barcode=None;self.faults=set();self.error=None;self.acknowledged_faults=set()
         self.popup_manager = PopupManager()
         self.barcode_occurrence = None
         self.profile=load_profile(ROOT)
@@ -213,6 +213,8 @@ class Runtime:
                 if action["action"]=="poll":self.restore_commissioned_writes()
             elif not self.telegram.get("connected"):self.invalidate_read()
             elif action["action"]=="poll":self.last_good_read=monotonic();self.error=None
+            if self.fault_feedback_good():
+                self.acknowledged_faults.intersection_update(set(self.telegram.get("faults",[]))-{-1})
             self.observe_prompts(self.telegram if not self.real or self.control_ready() and self.telegram.get("faults_available") and not self.sim_plc.commissioning_errors(self.settings.value["barcode"]) else {})
         return self.telegram
     def observe_prompts(self, telegram):
@@ -240,7 +242,7 @@ class Runtime:
             self.session=uuid.uuid4().hex;self.scanner.generation=None
             self.last_good_read=None;self.heartbeat_due=0.0;self.pc_heartbeat=None;self.heartbeat_status="waiting"
             self.sim_plc=SimPLC(self.sim_plc.mapping);self.sim_plc.write_guard=self.require_healthy_read;self.transfer_receipts=[];self.sim_writes={};self.pending_ack=None
-            self.scan_fields={};self.scan_key=None;self.faults.clear()
+            self.scan_fields={};self.scan_key=None;self.faults.clear();self.acknowledged_faults.clear()
             self.logger.submit({**self.telegram,"sequence_on":False,"connected":False},old)
             if old:
                 try:await self.db(self.store.end,old["id"])
@@ -532,6 +534,30 @@ class Runtime:
                 if attempt==4:raise
                 await asyncio.sleep(.1)
         raise RuntimeError("Acknowledgement verification failed")
+    def fault_feedback_good(self):
+        if self.real:
+            return self.group_quality()["Fault"]["quality"]=="good" and self.telegram.get("faults_available") is True
+        return self.read_healthy() and self.telegram.get("faults_available",True)
+
+    def fault_reset_block_reason(self):
+        if not self.read_healthy():return "PLC read feedback unavailable"
+        if self.real and self.telegram.get("bench_status")==3:return "Emergency Stop active — PLC reset inhibited"
+        if not self.writes_enabled():return "PLC read-only — reset requires verified commissioning"
+        if not self.control_ready():return "PLC control not ready — reset inhibited"
+        if not self.fault_feedback_good():return "Fault feedback unavailable"
+        return ""
+
+    async def acknowledge_faults_locally(self,ids,actor):
+        async with self.lock:
+            if not self.fault_feedback_good():raise ValueError("Fresh fault feedback required")
+            active=set(self.telegram.get("faults",[]))-{-1}
+            if not isinstance(ids,list) or any(type(i) is not int for i in ids) or not ids or set(ids)!=active:
+                raise ValueError("Active faults changed; review the current fault list")
+            new=active-self.acknowledged_faults
+            if new:self.audit.add(actor,"local fault acknowledgement (no PLC write)",sorted(new))
+            self.acknowledged_faults.update(active)
+            return sorted(self.acknowledged_faults)
+
     def state(self):
         client=getattr(self.transport,"client",None)
         tcp_connected=client.connected if self.virtual and client is not None else False
@@ -539,7 +565,7 @@ class Runtime:
         fault_good=quality is None or quality["Fault"]["quality"]=="good"
         telegram={**self.telegram,"io":self.io_diagnostics.read(self.sim_plc,self.telegram,self.read_healthy(),quality)}
         if not fault_good:telegram.update(faults_available=False,faults=[])
-        return {"barcode_workflow":{k:self.settings.value["barcode"][k] for k in ("scanner_enabled","default_serial","scan_order","profile_download","combined_timestamp")},"group_quality":quality,"tcp_connected":tcp_connected,"data_available":bool(self.telegram.get("data_available",self.last_good_read is not None)),"current_shift":self.shifts.current(),"slmp_data_valid":self.read_healthy(),"control_ready":self.control_ready(),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":telegram,"active_fault_details":self.fault_catalog.active(telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
+        return {"acknowledged_faults":sorted(self.acknowledged_faults),"fault_reset_block_reason":self.fault_reset_block_reason(),"barcode_workflow":{k:self.settings.value["barcode"][k] for k in ("scanner_enabled","default_serial","scan_order","profile_download","combined_timestamp")},"group_quality":quality,"tcp_connected":tcp_connected,"data_available":bool(self.telegram.get("data_available",self.last_good_read is not None)),"current_shift":self.shifts.current(),"slmp_data_valid":self.read_healthy(),"control_ready":self.control_ready(),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":telegram,"active_fault_details":self.fault_catalog.active(telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"barcode_scanner":dict(self.scanner.status),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
         """Release every started resource, including after partial startup failure."""
         errors=[]
@@ -712,6 +738,13 @@ async def action(a:dict,user=Depends(require("simulate"))):
         raise HTTPException(409,{"message":str(e),"transfer_receipts":e.receipts}) from e
     except (ValueError,RuntimeError) as e:raise HTTPException(409,str(e))
     except Exception:raise HTTPException(503,"Engine operation failed; see diagnostics")
+
+@app.post("/api/faults/acknowledge")
+async def acknowledge_faults(a:dict,user=Depends(require("simulate"))):
+    if set(a)!={"ids"}:raise HTTPException(400,"Expected active fault IDs")
+    try:ids=await app.state.runtime.acknowledge_faults_locally(a["ids"],user["name"])
+    except ValueError as e:raise HTTPException(409,str(e))
+    return {"acknowledged_faults":ids,"plc_write":False}
 
 @app.get("/api/fault-catalog")
 async def fault_catalog(user=Depends(require("configure"))):
