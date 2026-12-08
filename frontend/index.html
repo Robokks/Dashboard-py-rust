@@ -38,17 +38,21 @@
  <rect x="24" y="180" width="712" height="22" rx="3" fill="#468a72"/>
  <rect x="67" y="202" width="626" height="31" rx="2" fill="#64748b"/>
  <path d="M90 233v16h65v-16M605 233v16h65v-16" fill="#64748b"/>
- <rect x="307" y="173" width="146" height="7" rx="2" fill="#8b79bb"/>
- <!-- Cylinder base is fixed. Lift the saddle and any present workpiece together. -->
- <rect id="fixtureLiftRod" x="369" y="169" width="22" height="4" rx="2" fill="url(#ram)"/>
- <g id="pressFixtureLift" transform="translate(0 0)" data-state="waiting">
- <path d="M313 173l20-27h94l20 27z" fill="#7461a7"/>
+ <!-- The central assembly shares x=380. In the UP position the workpiece
+      ports and both press heads share y=120. DOWN lowers the entire saddle. -->
+ <g id="pressFixtureAssembly" transform="translate(380 0)">
+ <title id="fixtureTooltip">Fixture position unconfirmed</title>
+ <rect x="-73" y="173" width="146" height="7" rx="2" fill="#8b79bb"/>
+ <rect id="fixtureLiftRod" x="-11" y="169" width="22" height="4" rx="2" fill="url(#ram)"/>
+ <g id="pressFixtureLift" transform="translate(0 0)" data-state="waiting" opacity=".65">
+ <path id="fixtureSaddle" d="M-67 173l20-12h94l20 12z" fill="#7461a7"/>
  <g id="pressWorkpiece" hidden>
- <rect x="326" y="75" width="108" height="90" rx="12" fill="#465461"/>
- <rect x="343" y="65" width="74" height="109" rx="8" fill="#536471"/>
- <path d="M352 77v83m13-83v83m15-83v83m15-83v83m13-83v83" stroke="#253745" stroke-width="5"/>
- <rect x="313" y="107" width="19" height="26" rx="3" fill="url(#metal)"/>
- <rect x="428" y="107" width="19" height="26" rx="3" fill="url(#metal)"/>
+ <rect x="-54" y="87" width="108" height="74" rx="10" fill="#465461"/>
+ <rect x="-37" y="77" width="74" height="84" rx="8" fill="#536471"/>
+ <path d="M-28 89v60m14-60v60m14-60v60m14-60v60m14-60v60" stroke="#253745" stroke-width="5"/>
+ <rect id="fixtureLeftPort" x="-67" y="137" width="19" height="22" rx="3" fill="url(#metal)"/>
+ <rect id="fixtureRightPort" x="48" y="137" width="19" height="22" rx="3" fill="url(#metal)"/>
+ </g>
  </g>
  </g>
  <g id="lhFixed"><rect x="28" y="94" width="41" height="52" rx="5" fill="#364756"/><rect x="67" y="83" width="112" height="74" rx="6" fill="url(#metal)"/><path d="M86 92v56m20-56v56m20-56v56m20-56v56" stroke="#718393" stroke-width="3"/><path d="M156 180v-19l24-84h18v103z" fill="#a34d80"/><rect x="173" y="106" width="24" height="28" rx="3" fill="#7c8796"/></g>
@@ -58,9 +62,10 @@
  <g id="lhHead"><rect x="228" y="101" width="21" height="38" rx="4" fill="#879bad"/><rect x="249" y="106" width="10" height="28" rx="3" fill="#2e8f9b"/></g>
  <g id="rhHead"><rect x="511" y="101" width="21" height="38" rx="4" fill="#879bad"/><rect x="501" y="106" width="10" height="28" rx="3" fill="#2e8f9b"/></g>
 </g>
-<g fill="var(--fg)" font-size="13" text-anchor="middle"><text x="123" y="27" font-weight="bold">LH PRESS</text><text x="637" y="27" font-weight="bold">RH PRESS</text><text id="lhFeedback" x="123" y="48">No feedback</text><text id="rhFeedback" x="637" y="48">No feedback</text><text x="380" y="12" font-size="12" font-weight="bold">FIXTURE CYLINDER 1</text><text id="fixtureFeedback" x="380" y="29" font-size="11" font-weight="650" data-state="waiting">POSITION UNCONFIRMED</text><text id="pressFeedbackStatus" x="380" y="268">AWAITING FEEDBACK</text></g>
+<g fill="var(--fg)" font-size="13" text-anchor="middle"><text x="185" y="27" font-weight="bold">LH PRESS</text><text x="575" y="27" font-weight="bold">RH PRESS</text><text id="lhFeedback" x="185" y="48">No feedback</text><text id="rhFeedback" x="575" y="48">No feedback</text><text id="pressFeedbackStatus" x="380" y="268">AWAITING FEEDBACK</text></g>
 </svg>
 <span id="pressPresence" data-state="waiting" hidden>Awaiting presence input</span>
+<span id="fixtureFeedback" data-state="waiting" hidden>Fixture position unconfirmed</span>
 <aside id="pressTower" class="press-tower" aria-label="Machine tower lamp" hidden>
   <ul>
     <li data-lamp="run"><span class="lamp-bulb" aria-hidden="true"></span>Machine Run</li>
@@ -110,4 +115,4 @@
     <div id="popupButtons"></div>
   </footer>
 </dialog>
-<script type="module" src="/assets/dashboard.js?v=35"></script></body></html>
+<script type="module" src="/assets/dashboard.js?v=36"></script></body></html>

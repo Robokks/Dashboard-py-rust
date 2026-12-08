@@ -34,7 +34,7 @@ export function createPressMimic(doc,config){
         on:'Part present',
         off:'Fixture empty'
     };
-    const lift=el('pressFixtureLift'),liftRod=el('fixtureLiftRod'),fixtureLabel=el('fixtureFeedback');
+    const lift=el('pressFixtureLift'),liftRod=el('fixtureLiftRod'),fixtureLabel=el('fixtureFeedback'),fixtureTooltip=el('fixtureTooltip');
     const fixtureLabels={
         up:'UP CONFIRMED',down:'DOWN CONFIRMED',
         conflict:'LIMIT SWITCH CONFLICT',unconfirmed:'POSITION UNCONFIRMED',
@@ -55,6 +55,8 @@ export function createPressMimic(doc,config){
         lift.dataset.state=state;
         fixtureLabel.dataset.state=state;
         fixtureLabel.textContent=fixtureLabels[state];
+        fixtureTooltip.textContent='Fixture: '+fixtureLabels[state];
+        lift.setAttribute('opacity',state==='up'||state==='down'?'1':'.65');
     }
     let towerState;
     function renderTower(state){

@@ -1,7 +1,7 @@
 import {createFaultPanel,bindFaultAck,faultFeedbackGood} from './fault-panel.js?v=3';
 import {$,api,node,table,send,applyTheme,toggleTheme,subscribe} from './common.js';
 import {createDisplayConfig} from './display-config.js?v=4';
-import {createPressMimic} from './press-mimic.js?v=3';
+import {createPressMimic} from './press-mimic.js?v=4';
 import {startOverviewIO} from './overview-io.js?v=3';
 import {createInstructionPopup} from './instruction-popup.js?v=12';
 const user=await api('/api/me').catch(()=>{location.replace('/login');throw Error('Login required')});

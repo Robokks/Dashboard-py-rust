@@ -86,14 +86,37 @@ def main():
                 expect_fixture("up","up")
                 assert page.locator("#pressFixtureLift").get_attribute("transform")=="translate(0 -28)"
                 assert page.locator("#pressWorkpiece").is_visible()
+                assert page.locator("#fixtureFeedback").is_hidden()
+                alignment=page.evaluate("""() => {
+                    const svg=document.getElementById('pressMimic');
+                    const center=(id) => {
+                        const e=document.getElementById(id),b=e.getBBox();
+                        return new DOMPoint(b.x+b.width/2,b.y+b.height/2)
+                            .matrixTransform(e.getCTM()).matrixTransform(svg.getCTM().inverse());
+                    };
+                    const left=center('fixtureLeftPort'),right=center('fixtureRightPort');
+                    const lh=center('lhRod'),rh=center('rhRod');
+                    const piece=center('pressWorkpiece');
+                    const bottom=document.getElementById('pressWorkpiece').getBBox();
+                    const saddle=document.getElementById('fixtureSaddle').getBBox();
+                    return {left:left.y,right:right.y,lh:lh.y,rh:rh.y,
+                            midpoint:(left.x+right.x)/2,piece:piece.x,
+                            seat:bottom.y+bottom.height-saddle.y,
+                            label:!![...svg.querySelectorAll('text')].find(e=>e.textContent.includes('FIXTURE CYLINDER')||e.textContent.includes('UP CONFIRMED'))};
+                }""")
+                assert all(abs(alignment[k]-120)<0.01 for k in ("left","right","lh","rh")),alignment
+                assert abs(alignment["midpoint"]-380)<0.01 and abs(alignment["piece"]-380)<0.01,alignment
+                assert abs(alignment["seat"])<0.01 and not alignment["label"],alignment
                 page.screenshot(path=str(out/"fixture-up.png"))
                 fixture.update(up=False,down=False)
                 expect_fixture("unconfirmed","up")
                 fixture.update(up=True,down=True)
                 expect_fixture("conflict","up")
+                assert page.locator("#pressFixtureLift").get_attribute("opacity")==".65"
                 fixture.update(up=False,down=True)
                 expect_fixture("down","down")
                 assert page.locator("#pressFixtureLift").get_attribute("transform")=="translate(0 0)"
+                assert page.locator("#pressFixtureLift").get_attribute("opacity")=="1"
                 page.screenshot(path=str(out/"fixture-down.png"))
                 fixture.update(connected=False,up=True,down=False)
                 expect_fixture("stale","down")
