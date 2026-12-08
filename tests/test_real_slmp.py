@@ -460,6 +460,21 @@ def test_verified_write_preference_survives_reopen_and_disconnect(tmp_path):
     r.restore_commissioned_writes()
     assert r.writes_enabled() and not r.restore_write_on_start
     r.revoke_write_approval()
-    assert not r.writes_enabled() and not p.exists()
+    assert not r.writes_enabled() and p.read_text(encoding='ascii')=='disabled'
+    assert not write_approval.default_enabled(p,conn,r.sim_plc.mapping,saved_map=True)
     r.restore_commissioned_writes()
     assert not r.writes_enabled()
+
+
+def test_saved_real_map_defaults_enabled_without_old_approval(tmp_path):
+    from desktop.plc import write_approval
+    p=tmp_path/"approval";conn={"engine":"real_slmp","port":5025};mapping={"rows":[]}
+    assert not write_approval.default_enabled(p,conn,mapping,saved_map=False)
+    assert not p.exists()
+    assert write_approval.default_enabled(p,conn,mapping,saved_map=True)
+    assert write_approval.default_enabled(p,conn,mapping,saved_map=True)
+    assert not write_approval.default_enabled(p,{**conn,"port":5026},mapping,saved_map=True)
+    write_approval.disable(p)
+    assert not write_approval.default_enabled(p,conn,mapping,saved_map=True)
+    write_approval.save(p,conn,mapping)
+    assert write_approval.default_enabled(p,conn,mapping,saved_map=True)

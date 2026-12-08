@@ -23,3 +23,6 @@ An administrator may explicitly enable the verified active map with fresh health
 
 ## Persistent verified write preference (supersedes restart restrictions above)
 Initial administrator verification saves approval immediately, bound to the active PLC endpoint, map and barcode workflow. Reopening does not consume this approval. A fresh healthy read restores connection write access without requiring idle status or cleared faults. Read communication failure pauses access and healthy reads restore it; existing command occurrence guards prevent held request replay in PLC-reset mode. Manual disable, changed configuration or an uncertain physical write revoke approval. Operation-specific control checks, including E-stop and fault reset checks, remain enforced. A previously lost approval must be confirmed once after upgrading. 
+
+## Default enabled migration
+An existing administrator-saved real PLC map with no legacy approval file defaults to enabled, as requested for the Bearing Press Test Rig. The runtime still validates the saved map, required bindings and fresh healthy acquisition before allowing writes. Explicit disable persists as a separate disabled marker, not a deleted approval. Changed fingerprints and ambiguous writes require renewed verification. No motion command is generated at startup.

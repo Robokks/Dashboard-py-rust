@@ -99,10 +99,12 @@ class Runtime:
             self.sim_plc=RealPLC(approved.load())
         else:self.sim_plc=SimPLC(self.mapping_file.load() if self.mapping_file.path.exists() else demo_map(self.profile))
         self.write_approval_path=folder("security")/"plc-write-approval"
-        # Keep the verified configuration preference across application launches.
-        self.remember_write_approval=self.real and write_approval.matches(self.write_approval_path,{**connection,"barcode_workflow":self.settings.value["barcode"]},self.sim_plc.mapping)
+        # Default ON for an existing administrator-saved real map, not a demo
+        # or missing map. Never send writes before a fresh healthy acquisition.
+        self.remember_write_approval=self.real and write_approval.default_enabled(
+            self.write_approval_path,{**connection,"barcode_workflow":self.settings.value["barcode"]},
+            self.sim_plc.mapping,saved_map=approved.path.is_file())
         self.restore_write_on_start=self.remember_write_approval
-        if not self.remember_write_approval:self.write_approval_path.unlink(missing_ok=True)
         self.sim_plc.write_guard=self.require_healthy_read
         if self.virtual:
             port=connection["slmp"]["port"]
@@ -200,7 +202,7 @@ class Runtime:
         self.transport.client.allow_write=False
         self.restore_write_on_start=False;self.remember_write_approval=False
         self.command_latch.invalidate()
-        self.write_approval_path.unlink(missing_ok=True)
+        write_approval.disable(self.write_approval_path)
 
     def restore_commissioned_writes(self):
         if not self.restore_write_on_start or not self.remember_write_approval:return
