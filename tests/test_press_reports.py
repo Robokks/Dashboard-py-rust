@@ -298,3 +298,30 @@ def test_failure_nlp_uses_summary_and_existing_selection():
     demo=p.demo_rows({})
     a=p.summary(demo,{"analysis":"failure"})["failure"]
     assert any(m["confirmed"] for m in a["parameters"])
+
+
+def test_relative_day_pass_and_failure_trend():
+    today=date(2026,12,9)
+    ctx={"mode":"summary","filters":{"result":"NOT OK","presentation":"table"}}
+    q=p.interpret("yesterday pass trend",ctx,today)
+    assert q["mode"]=="summary" and q["filters"]=={"analysis":"pass_trend","presentation":"both","from_date":"2026-12-08","to_date":"2026-12-08"}
+    rows=[{"started":"2026-12-08T08:00:00+05:30","overall_result":v} for v in ("OK","OK","NOT OK","Not tested")]
+    a=p.quality_trend(rows,q["filters"])
+    assert len(a["groups"])==24
+    assert a["groups"][8]["ok"]==2 and a["groups"][8]["nok"]==1
+    assert a["groups"][8]["pass_rate"]==pytest.approx(200/3)
+    assert a["groups"][9]["pass_rate"] is None
+    q=p.interpret("day before yesterday and yesterday failure trend",ctx,today)
+    assert q["mode"]=="summary"
+    assert q["filters"]=={"analysis":"failure","presentation":"both","from_date":"2026-12-07","to_date":"2026-12-08"}
+    a=p.quality_trend(rows,q["filters"])
+    assert [g["label"] for g in a["groups"]]==["2026-12-07","2026-12-08"]
+    assert a["groups"][0]["failure_rate"] is None
+    assert a["groups"][1]["failure_rate"]==pytest.approx(100/3)
+    assert p.interpret("the day before yesterday shift B")["filters"]["shift"]=="B"
+    for command,sheet in (("yesterday pass trend","Pass trend"),("day before yesterday and yesterday failure trend","Failure trend")):
+        f=p.interpret(command,{"mode":"summary"})["filters"]
+        records=p.demo_rows(f)
+        book=load_workbook(BytesIO(e.export_excel(records,"summary",f)))
+        assert len(book[sheet]._charts)==2
+        assert e.export_pdf(records,"summary",f).startswith(b"%PDF")

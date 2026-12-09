@@ -170,6 +170,22 @@ def main():
                     page.screenshot(path=str(out/"bearing-nlp-failure-analysis.png"))
                     page.locator("#clearFailure").click()
                     page.wait_for_function("document.querySelector('#failurePanel').hidden && !document.querySelector('#nlpSend').disabled")
+                    page.locator("#nlpQuery").fill("yesterday pass trend")
+                    page.locator("#nlpSend").click()
+                    page.wait_for_function("document.querySelector('#qualityTrendTitle').textContent.startsWith('Pass trend') && !document.querySelector('#nlpSend').disabled")
+                    assert page.locator("#summaryPanel").is_visible()
+                    assert page.locator("#qualityTrendRows tr").count()==24
+                    assert page.locator("#qualityTrendGraphs svg").count()==2
+                    page.locator("#nlpQuery").fill("day before yesterday and yesterday failure trend")
+                    page.locator("#nlpSend").click()
+                    page.wait_for_function("document.querySelector('#qualityTrendTitle').textContent.startsWith('Failure trend') && !document.querySelector('#nlpSend').disabled")
+                    assert page.locator("#summaryPanel").is_visible()
+                    assert page.locator("#failurePanel").is_visible()
+                    assert page.locator("#qualityTrendRows tr").count()==2
+                    assert page.locator("#qualityTrendGraphs svg").count()==2
+                    assert page.locator("#reportResult").input_value()==""
+                    page.locator("#qualityTrendPanel").scroll_into_view_if_needed()
+                    page.screenshot(path=str(out/"bearing-two-day-failure-trend.png"))
                     previous_count=page.locator("#matchCount").inner_text()
                     page.locator("#nlpQuery").fill("Find serial x' OR 1=1 --")
                     page.locator("#nlpSend").click()

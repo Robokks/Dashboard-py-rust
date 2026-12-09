@@ -107,16 +107,17 @@ def filters(raw):
         if k=="result" and v not in RESULTS:raise ValueError("Invalid result")
         if k=="group_by" and v not in ("date","shift","model","operator"):raise ValueError("Invalid grouping")
         if k in ("metric","failure_metric") and v not in METRICS:raise ValueError("Invalid measurement")
-        if k=="analysis" and v!="failure":raise ValueError("Invalid analysis")
+        if k=="analysis" and v not in ("failure","pass_trend"):raise ValueError("Invalid analysis")
         if k=="presentation" and v not in ("graph","table","both"):raise ValueError("Invalid presentation")
         out[k]=v
     if out.get("from_date","")>out.get("to_date","9999-12-31") or out.get("to_date")=="9999-12-31":raise ValueError("Invalid date range")
     if "lsl" in out and "usl" in out and out["lsl"]>=out["usl"]:raise ValueError("LSL must be below USL")
     return out
 
-DATE_TOKEN=r"\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}[-/]\d{1,2}[-/]\d{4}|\d{1,2}[- ](?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[- ]\d{4}|today|yesterday|tomorrow)\b"
+DATE_TOKEN=r"\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}[-/]\d{1,2}[-/]\d{4}|\d{1,2}[- ](?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[- ]\d{4}|(?:the\s+)?day\s+before\s+yesterday|today|yesterday|tomorrow)\b"
 def parse_date(token,today):
-    low=token.casefold()
+    low=" ".join(token.casefold().split())
+    if low in ("day before yesterday","the day before yesterday"):return today-timedelta(days=2)
     if low in ("today","yesterday","tomorrow"):
         return today+timedelta(days={"today":0,"yesterday":-1,"tomorrow":1}[low])
     token=token.replace("/","-")
@@ -243,12 +244,16 @@ def interpret(query,previous=None,today=None):
         if len(named)==1 and named[0] in METRICS:f["failure_metric"]=named[0]
         # A failure analysis normally retains the population so that the trend
         # includes passing measurements. An explicit NOT OK filter still works.
+    pass_pattern=r"\b(?:pass(?:ed|ing)?|ok|yield)\s+(?:rate\s+)?(?:trends?|graphs?|charts?)\b|\btrend\s+(?:of|for)\s+(?:pass(?:ed)?|ok|yield)\b"
+    pass_trend=bool(re.search(pass_pattern,low)) and not failure_request
+    if pass_trend:
+        f["analysis"]="pass_trend";f.pop("failure_metric",None);mode="summary"
     is_graph=bool(re.search(r"\b(graphs?|charts?|plot)\b",low))
     is_table=bool(re.search(r"\b(tables?|tabular)\b",low))
     if is_graph or is_table:
         f["presentation"]="both" if is_graph and is_table else "graph" if is_graph else "table"
         if mode=="reports":mode="summary"
-    if failure_request and not re.search(r"\b(?:graph|chart|table)\s+only\b|\bonly\s+(?:graphs?|charts?|tables?)\b",low):f["presentation"]="both"
+    if (failure_request or pass_trend) and not re.search(r"\b(?:graph|chart|table)\s+only\b|\bonly\s+(?:graphs?|charts?|tables?)\b",low):f["presentation"]="both"
     if explicit_summary or (mode!="spc" and re.search(r"\b(production|statistics|average|compare|trend|rejection rate)\b",low)):mode="summary"
     measurement_text,groups=extract_measurements(q)
     if groups:f["measure_groups"]=groups
@@ -311,7 +316,9 @@ def interpret(query,previous=None,today=None):
             else:
                 old=[f.pop(key)] if key in f else []
                 merge_list(f,"include_"+key,old+vals)
-        rs=result_tokens(re.sub(r"\b(?:failed|failures|rejected)\b","",clause,flags=re.I) if failure_request and polarity=="base" else clause)
+        result_text=re.sub(r"\b(?:failed|failures|rejected)\b","",clause,flags=re.I) if failure_request and polarity=="base" else clause
+        if pass_trend and polarity=="base":result_text=re.sub(pass_pattern,"",result_text,flags=re.I)
+        rs=result_tokens(result_text)
         if rs:
             consumed=True
             if polarity=="base" and len(rs)==1:f["result"]=rs[0]
@@ -332,7 +339,7 @@ def interpret(query,previous=None,today=None):
         for kind in ("position","load"):
             if re.search(r"\b"+side+r"\b",low) and kind in low:f["metric"]=side+"_press_"+kind
     if explicit_individual:mode="reports"
-    elif failure_request or f.get("analysis")=="failure":mode="summary";f.pop("metric",None)
+    elif failure_request or pass_trend or f.get("analysis") in ("failure","pass_trend"):mode="summary";f.pop("metric",None)
     elif explicit_spc or (is_graph and "metric" in f):mode="spc"
     elif explicit_summary:mode="summary"
     if mode=="summary" and not explicit_spc and not explicit_individual:
@@ -434,6 +441,31 @@ def failure_analysis(rows,metric=None):
     return {"parameters":parameters,"events":events,"unidentified":unidentified,"overall_nok":sum(r.get("overall_result")=="NOT OK" for r in rows),
             "note":"Counts are parameter events, not unique failed tests. PLC parameter NOT OK and recorded-limit violations are separate evidence and may overlap. Trend uses recorded final measurements, not within-cycle samples."}
 
+def quality_trend(rows,f):
+    # Count the full selected population, not merely passed/failed rows.
+    # Group by the recorded test-start timestamp in IST.
+    stamps=[(r,timestamp(r.get("started"))) for r in rows]
+    stamps=[(r,t) for r,t in stamps if t is not None]
+    days={t.date().isoformat() for _,t in stamps}
+    single=bool(f.get("from_date") and f.get("from_date")==f.get("to_date")) or (not f.get("from_date") and not f.get("to_date") and len(days)==1)
+    buckets=defaultdict(list)
+    for r,t in stamps:buckets[t.strftime("%Y-%m-%d %H:00" if single else "%Y-%m-%d")].append(r)
+    if single:
+        day=f.get("from_date") or next(iter(days),None)
+        if day:
+            for h in range(24):buckets[f"{day} {h:02}:00"]
+    elif f.get("from_date") and f.get("to_date"):
+        start=date.fromisoformat(f["from_date"]);end=date.fromisoformat(f["to_date"])
+        if (end-start).days<=3660:
+            for i in range((end-start).days+1):buckets[(start+timedelta(days=i)).isoformat()]
+    groups=[]
+    for k,v in sorted(buckets.items()):
+        c=counts(v);known=c["ok"]+c["nok"]
+        groups.append({"label":k,**c,"failure_rate":100*c["nok"]/known if known else None})
+    outcome="nok" if f.get("analysis")=="failure" else "ok"
+    return {"interval":"hour" if single else "day","outcome":outcome,"groups":groups,
+            "note":"Test start time (IST). Rate = selected outcome / (OK + NOT OK). Empty or unclassified-only intervals have no rate. Unknown, incomplete and not tested are reported separately. Report selection filters apply."}
+
 def summary(rows,raw):
     f=filters(raw);group=f.get("group_by","date");groups=defaultdict(list)
     for r in rows:groups[(r["started"] or "")[:10] if group=="date" else r.get(group) or "Unassigned"].append(r)
@@ -443,7 +475,7 @@ def summary(rows,raw):
     return {"counts":counts(rows),"group_by":group,"groups":[{"label":k,**counts(v)} for k,v in sorted(groups.items())],"measurements":stats,
             "side_results":{side:dict(Counter(r[side+"_result"] for r in rows)) for side in ("lh","rh")},
             "cycle_seconds":{"min":min(cycles) if cycles else None,"max":max(cycles) if cycles else None,"mean":statistics.mean(cycles) if cycles else None},
-            "repeated_serials":sum(n>1 for n in repeats.values()),"failure":failure_analysis(rows,f.get("failure_metric")) if f.get("analysis")=="failure" else None}
+            "repeated_serials":sum(n>1 for n in repeats.values()),"failure":failure_analysis(rows,f.get("failure_metric")) if f.get("analysis")=="failure" else None,"quality_trend":quality_trend(rows,f) if f.get("analysis") in ("failure","pass_trend") else None}
 
 
 # Generate once per calendar day per process. The SQLite database is private to

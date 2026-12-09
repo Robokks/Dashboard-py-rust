@@ -2,6 +2,7 @@
 from io import BytesIO
 from pathlib import Path
 from datetime import datetime
+import math
 from reportlab.lib.utils import ImageReader
 from xml.sax.saxutils import escape
 from openpyxl import Workbook
@@ -158,6 +159,15 @@ def export_excel(rows,mode,filters):
             chart=BarChart();chart.title="Production results";chart.grouping="stacked";chart.overlap=100;chart.y_axis.title="Tests";chart.add_data(Reference(gs,min_col=3,max_col=7,min_row=5,max_row=gs.max_row),titles_from_data=True);chart.set_categories(Reference(gs,min_col=1,min_row=6,max_row=gs.max_row))
             for series,col in zip(chart.series,("21875D","C2413A","8794A4","C69028","64748B")):series.graphicalProperties.solidFill=col
             gs.add_chart(chart,"I5");gs.print_area=f"A1:Q{max(gs.max_row,22)}"
+        if s["quality_trend"]:
+            a=s["quality_trend"];failed=a["outcome"]=="nok";label="Failure" if failed else "Pass"
+            ws=fill_sheet(book,label+" trend",["Time (IST)","Total","OK","NOT OK","Unknown","Incomplete","Not tested","Pass %","Failure %"],[[g[k] for k in ("label","total","ok","nok","unknown","incomplete","not_tested","pass_rate","failure_rate")] for g in a["groups"]],demo)
+            if a["groups"] and filters.get("presentation")!="table":
+                for col,title,anchor,is_rate in ((4 if failed else 3,label+" count","K5",False),(9 if failed else 8,label+" rate (%)","K21",True)):
+                    chart=LineChart() if is_rate else BarChart();chart.title=title;chart.add_data(Reference(ws,min_col=col,min_row=5,max_row=ws.max_row),titles_from_data=True);chart.set_categories(Reference(ws,min_col=1,min_row=6,max_row=ws.max_row))
+                    if is_rate:chart.y_axis.scaling.min=0;chart.y_axis.scaling.max=100;chart.display_blanks="gap";chart.series[0].marker.symbol="circle"
+                    ws.add_chart(chart,anchor)
+                ws.print_area=f"A1:S{max(ws.max_row,38)}"
         if s["failure"]:
             a=s["failure"]
             fill_sheet(book,"Failure breakdown",["Parameter","Measurements","Assessed","PLC NOT OK","Outside recorded limits"],[[m[k] for k in ("label","recorded","assessed","confirmed","outside")] for m in a["parameters"]],demo)
@@ -326,6 +336,32 @@ def export_pdf(rows,mode,filters):
             table(["Group","Total","OK","NOT OK","Unknown","Incomplete","Not tested","Pass %"],[[g[k] for k in ("label","total","ok","nok","unknown","incomplete","not_tested","pass_rate")] for g in s["groups"]])
         section("ADDITIONAL STATISTICS")
         table(["Repeated serials","Min duration (s)","Average duration (s)","Max duration (s)"],[[s["repeated_serials"],s["cycle_seconds"]["min"],s["cycle_seconds"]["mean"],s["cycle_seconds"]["max"]]])
+        if s["quality_trend"]:
+            a=s["quality_trend"];failed=a["outcome"]=="nok";label="Failure" if failed else "Pass"
+            story.append(PageBreak());section(label.upper()+" TREND");story.append(para(a["note"],small))
+            if filters.get("presentation")!="table":
+                color=colors.HexColor("#C2413A" if failed else "#21875D")
+                for key,title,rate in ((a["outcome"],label+" count",False),("failure_rate" if failed else "pass_rate",label+" rate (%)",True)):
+                    d=Drawing(700,150);gs=a["groups"];mx=100 if rate else max([1]+[g[key] for g in gs])
+                    w=610/max(1,len(gs));x=lambda i:58+(i+.5)*w;y=lambda v:24+105*v/mx
+                    for i in range(5):
+                        v=mx*i/4;d.add(Line(58,y(v),668,y(v),strokeColor=colors.HexColor("#CED9E2")));d.add(String(15,y(v)-3,f"{v:g}",fontSize=8))
+                    segment=[]
+                    for i,g in enumerate(gs):
+                        v=g[key]
+                        if v is None:
+                            if len(segment)>1:d.add(PolyLine(segment,strokeColor=color))
+                            segment=[];continue
+                        if not rate:d.add(Rect(x(i)-w*.35,24,w*.7,105*v/mx,fillColor=color,strokeColor=None))
+                        else:
+                            segment.append((x(i),y(v)));d.add(Rect(x(i)-2,y(v)-2,4,4,fillColor=color,strokeColor=None))
+                    if len(segment)>1:d.add(PolyLine(segment,strokeColor=color))
+                    d.add(String(58,138,title,fontSize=11))
+                    for i,g in enumerate(gs):
+                        if i%max(1,math.ceil(len(gs)/8))==0 or i==len(gs)-1:d.add(String(x(i),10,g["label"][-5:],fontSize=7,textAnchor="middle"))
+                    story.append(d)
+            if filters.get("presentation")!="graph":
+                table(["Time (IST)","Total","OK","NOT OK","Unknown","Incomplete","Not tested","Pass %","Failure %"],[[g[k] for k in ("label","total","ok","nok","unknown","incomplete","not_tested","pass_rate","failure_rate")] for g in a["groups"]])
         if s["failure"]:
             a=s["failure"];story.append(PageBreak());section("FAILURE ANALYSIS")
             story.append(para(a["note"],small))
