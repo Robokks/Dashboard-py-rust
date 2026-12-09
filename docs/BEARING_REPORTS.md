@@ -22,3 +22,8 @@ Examples: "Generate graph shift-wise between 01/12/2026 and 09/12/2026 include s
 Summary Report supports exact individual inspection drill-down by serial, repeat, date, shift and record ID. Return to summary restores the prior filters and results.
 
 Load demo data seeds a private in-memory SQLite database with 315 synthetic tests (15/day, 21 calendar dates including today, with today's timestamps limited to elapsed time). Three models and historical A/B/C shifts are populated, with OK and NOT OK results and varying measurements. The demo uses the same query engine as production; no records are written to the actual database. Seed is stable per process/calendar day, refreshed on the next day's query.
+
+
+## SQL injection regression coverage
+
+Ask AI produces validated structured filters, never SQL. SQLite uses fixed statements with bound placeholders; SQLAlchemy binds values for relational adapters. Report IDs and rollover lookups use bound values, and rollover identifiers must match the generated naming pattern. SQL-shaped NLP requests are rejected rather than silently broadened; quoted identifiers remain literal values. No keyword filter is relied upon as the database security boundary. Regression fixtures check exact-match and include/exclude values, malformed filters, HTTP permissions and the MySQL/MSSQL dialect compilation. Live MySQL/SQL Server server qualification remains necessary; use dedicated SELECT-only database credentials for standalone report access.

@@ -105,6 +105,21 @@ def main():
                     page.wait_for_function("document.querySelector('#nlpStatus').textContent.includes('shift: A') && !document.querySelector('#nlpSend').disabled")
                     assert page.locator("#summaryPanel").is_visible()
                     assert not page.locator("#individualPanel").is_visible()
+                    page.locator("#nlpQuery").fill("today B shift summary report")
+                    page.locator("#nlpSend").click()
+                    page.wait_for_function("document.querySelector('#nlpStatus').textContent.includes('shift: B') && !document.querySelector('#nlpSend').disabled")
+                    assert page.locator("#summaryPanel").is_visible()
+                    expected=page.request.post(url+"/api/reports/query",data={"filters":{"from_date":page.locator("#fromDate").input_value(),"to_date":page.locator("#toDate").input_value(),"shift":"B"},"demo":True}).json()["rows"]
+                    assert page.locator("#matchCount").inner_text()==str(len(expected))+" matching tests"
+                    assert page.locator("#drillTest option").count()==len(expected)
+                    assert all("Shift B" in label for label in page.locator("#drillTest option").all_text_contents())
+                    page.screenshot(path=str(out/"bearing-nlp-reverse-shift.png"))
+                    previous_count=page.locator("#matchCount").inner_text()
+                    page.locator("#nlpQuery").fill("Find serial x' OR 1=1 --")
+                    page.locator("#nlpSend").click()
+                    page.wait_for_function("document.querySelector('#nlpStatus').textContent.includes('Unable to complete request') && !document.querySelector('#nlpSend').disabled")
+                    assert page.locator("#matchCount").inner_text()==previous_count
+                    assert page.locator("#summaryPanel").is_visible()
                     page.locator("#nlpQuery").fill("View individual report serial DEMO-0015")
                     page.locator("#nlpSend").click()
                     page.wait_for_function("!document.querySelector('#individualPanel').hidden && !document.querySelector('#nlpSend').disabled")

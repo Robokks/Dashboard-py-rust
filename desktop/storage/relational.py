@@ -88,7 +88,7 @@ class RelationalStore:
         with self.engine.connect() as c:
             return [dict(x) for x in c.execute(select(self.master).order_by(self.master.c.started.desc()).limit(1000)).mappings()]
 
-    def report_history(self,filters):
+    def report_statement(self,filters):
         from datetime import date,datetime,time,timedelta,timezone
         from desktop.configuration.shifts import IST
         t=self.master;query=select(t)
@@ -99,7 +99,10 @@ class RelationalStore:
             if k in filters:
                 boundary=datetime.combine(date.fromisoformat(filters[k])+timedelta(days=offset),time.min,IST).astimezone(timezone.utc).isoformat()
                 query=query.where(t.c.started>=boundary if k=="from_date" else t.c.started<boundary)
-        with self.engine.connect() as c:rows=[dict(x) for x in c.execute(query.order_by(t.c.started.desc(),t.c.id).limit(10001)).mappings()]
+        return query.order_by(t.c.started.desc(),t.c.id).limit(10001)
+
+    def report_history(self,filters):
+        with self.engine.connect() as c:rows=[dict(x) for x in c.execute(self.report_statement(filters)).mappings()]
         if len(rows)>10000:raise ValueError("More than 10000 tests match; narrow the date range")
         return rows
 

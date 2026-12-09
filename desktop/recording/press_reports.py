@@ -124,7 +124,19 @@ def result_tokens(text):
 
 def interpret(query,previous=None,today=None):
     if not isinstance(query,str) or not query.strip() or len(query)>500:raise ValueError("Enter a report request (maximum 500 characters)")
-    q=query.strip();low=re.sub(r'"[^"]+"',"",q).lower();today=today or datetime.now(IST).date()
+    q=query.strip().replace("’","'").replace("–","-").replace("—","-")
+    # Normalize the natural reverse spelling ("B shift", "A and B shifts").
+    # Quoted identifiers remain literal.
+    chunks=re.split(r'("[^"]*")',q)
+    for i in range(0,len(chunks),2):
+        chunks[i]=re.sub(r"\b([ABC](?:\s*(?:,|and\b|or\b|/|&)\s*[ABC])*)\s+shifts?\b",r"shift \1",chunks[i],flags=re.I)
+    q="".join(chunks)
+    low=re.sub(r'"[^"]+"',"",q).lower();today=today or datetime.now(IST).date()
+    # Reject SQL-shaped commands rather than silently interpreting them as broad
+    # report requests. This is UX validation, not the SQL injection boundary:
+    # repositories still bind every value, including quoted literal identifiers.
+    if re.search(r"(?i)(?:;|--|/\*|\*/|\bunion\s+select\b|\bor\s+\d+\s*=\s*\d+|\b(?:select|delete|drop|truncate|insert|update|alter|exec(?:ute)?)\s+(?:\*|from\b|table\b|database\b|into\b|set\b|master\b))",low):
+        raise ValueError("Use report search commands, not SQL; quoted identifiers are treated as literal values")
     prior=previous or {}
     if not isinstance(prior,dict) or prior.get("mode","reports") not in ("reports","summary","spc"):raise ValueError("Invalid report context")
     reuse=bool(re.search(r"\b(same|current report|current summary|current spc|that report|this report|this summary|this spc)\b",low))
@@ -171,12 +183,19 @@ def interpret(query,previous=None,today=None):
     elif "this week" in date_text.lower():f.update(from_date=(today-timedelta(days=today.weekday())).isoformat(),to_date=today.isoformat())
     for polarity,clause in clauses:
         consumed=False
-        for m in re.finditer(FIELD_PATTERN,clause,re.I):
+        field_text=re.sub(r'"[^"]+"',lambda m:" "*len(m.group()),clause)
+        # Ignore field names inside IDs such as DEMO-MODEL-2, but preserve
+        # the original clause offsets for reading values.
+        field_text=re.sub(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+",lambda m:" "*len(m.group()),field_text)
+        for m in re.finditer(FIELD_PATTERN,field_text,re.I):
             key=next(k for k in ("serial","model","shift","operator") if m.group().lower().startswith(k))
             tail=clause[m.end():]
             if re.match(r"[- ]wise\b",tail,re.I):continue
             vals=identifiers(tail)
-            if not vals:continue
+            if not vals:
+                if key=="shift" and re.match(r"\s+(?:all\b|wise\b|summary\b|reports?\b|comparison\b|performance\b|results?\b|production\b|based\b)",tail,re.I) is None and not re.search(r"\b(?:by|per|each)\s+$",field_text[:m.start()],re.I):
+                    raise ValueError("Specify a shift, for example shift A or A shift")
+                continue
             consumed=True
             if polarity=="base" and len(vals)==1 and key not in f:f[key]=vals[0]
             elif polarity=="exclude":merge_list(f,"exclude_"+key,vals)

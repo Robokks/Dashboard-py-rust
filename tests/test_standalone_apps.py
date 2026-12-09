@@ -62,3 +62,23 @@ def test_report_query_nlp_and_bulk(project):
         assert c.post("/api/reports/bulk/xlsx",json={"filters":q["filters"],"mode":"summary"}).content.startswith(b"PK")
         assert c.post("/api/reports/bulk/pdf",json={"filters":q["filters"],"mode":"summary"}).content.startswith(b"%PDF")
         assert c.post("/api/reports/query",json={"filters":{"sql":"select *"}}).status_code==400
+
+
+def test_report_http_injection_rejected_or_literal(project):
+    root,uid=project
+    with TestClient(create_app("report_viewer")) as c:
+        assert sign_in(c,"reader","test-reader-password").status_code==200
+        for route in ("/api/reports/query","/api/reports/bulk/xlsx","/api/reports/bulk/pdf"):
+            for f in ({"sql":"SELECT * FROM master"},{"group_by":"serial; SELECT 1"},{"metric":"unknown"},{"repeat_no":"0 OR 1=1"},{"from_date":"2026-12-09' OR '1'='1"},{"include_shift":[1]},{"exclude_serial":"not-a-list"}):
+                assert c.post(route,json={"filters":f,"mode":"summary"}).status_code==400
+        for probe in ("' OR '1'='1","x' UNION SELECT NULL --","x'; SELECT * FROM master; --"):
+            for field in ("serial","model","shift","operator"):
+                r=c.post("/api/reports/query",json={"filters":{field:probe}})
+                assert r.status_code==200 and r.json()["rows"]==[]
+            r=c.post("/api/reports/nlp",json={"query":"Find serial "+probe})
+            assert r.status_code==400
+        r=c.post("/api/reports/nlp",json={"query":'Find serial "x OR 1=1" and export PDF'})
+        assert r.status_code==200
+        assert c.post("/api/reports/query",json={"filters":r.json()["filters"]}).json()["rows"]==[]
+        assert c.get("/api/reports/"+uid).status_code==200
+        assert len(c.get("/api/reports").json())==1

@@ -157,3 +157,26 @@ def test_nlp_preserves_active_page_and_explicit_navigation():
     q=p.interpret("Show yesterday shift B",spc,today)
     assert q["mode"]=="spc" and q["filters"]["metric"]=="lh_press_load" and q["filters"]["lsl"]==12000
     assert p.interpret("Show summary",spc,today)["mode"]=="summary"
+
+
+@pytest.mark.parametrize("command,shift",[
+    ("today B shift summary report","B"),
+    ("today A shift report","A"),
+    ("yesterday C shift","C"),
+    ("today shift b","b"),
+])
+def test_real_user_shift_word_order(command,shift):
+    from datetime import datetime
+    today=datetime.now(p.IST).date()
+    ctx={"mode":"summary","filters":{}}
+    parsed=p.interpret(command,ctx,today)
+    assert parsed["mode"]=="summary"
+    assert parsed["filters"]["shift"].upper()==shift.upper()
+    actual=p.demo_rows(parsed["filters"])
+    expected=[r for r in p.demo_rows({}) if r["shift"].upper()==shift.upper() and r["started"][:10]==parsed["filters"]["from_date"]]
+    assert {r["id"] for r in actual}=={r["id"] for r in expected}
+
+def test_shift_list_reverse_order_and_literal_identifier():
+    q=p.interpret("today A and B shifts summary",today=date(2026,12,9))
+    assert q["filters"]["include_shift"]==["A","B"]
+    assert p.interpret('Find model "M shift B"')["filters"]=={"model":"M shift B"}
