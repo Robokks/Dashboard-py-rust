@@ -252,3 +252,49 @@ def test_compound_date_shift_operator_and_numeric():
     assert e.export_excel(actual,"summary",f).startswith(b"PK")
     with pytest.raises(ValueError):p.interpret("LH load between 13 and 12 kN")
     with pytest.raises(ValueError):p.filters({"measure_groups":[[{"field":"sql","op":"eq","value":1}]]})
+
+
+def test_failure_analysis_evidence_and_missing_cause(tmp_path):
+    store=Store(tmp_path/"failure_evidence.sqlite")
+    try:
+        for idx,values in enumerate([
+            {"overall_result":"NOT OK","lh_result":"NOT OK","lh_press_load":13500,"lh_press_load_result":"NOT OK","lh_press_load_usl":13000},
+            {"overall_result":"NOT OK","rh_result":"NOT OK","rh_press_position":126.5,"rh_press_position_usl":126},
+            {"overall_result":"NOT OK","lh_result":"NOT OK","lh_press_position":125.2},
+            {"overall_result":"OK","lh_press_load":12400,"lh_press_load_result":"OK","lh_press_load_usl":13000},
+            None]):
+            master=store.register("test"+str(idx),"S"+str(idx),"P","M","Operator","A")
+            if values is not None:store.report("final"+str(idx),master["id"],{"report_sources":values})
+            store.end(master["id"])
+        f=p.interpret("failure report with trend graph what parameter failed",{"mode":"summary"})["filters"]
+        assert f=={"analysis":"failure","presentation":"both"}
+        rows=p.query(store,f);a=p.summary(rows,f)["failure"]
+        ms={m["key"]:m for m in a["parameters"]}
+        assert a["overall_nok"]==3
+        assert ms["lh_press_load"]["confirmed"]==1 and ms["lh_press_load"]["outside"]==1
+        assert ms["rh_press_position"]["confirmed"]==0 and ms["rh_press_position"]["outside"]==1
+        assert ms["lh_press_position"]["confirmed"]==0 and ms["lh_press_position"]["assessed"]==0
+        assert [r["serial"] for r in a["unidentified"]]==["S2"]
+        assert {r["serial"] for r in a["events"]}=={"S0","S1"}
+        assert len(ms["lh_press_load"]["points"])==2
+        book=load_workbook(BytesIO(e.export_excel(rows,"summary",f)))
+        assert "Failure evidence" in book.sheetnames and "Cause not recorded" in book.sheetnames
+        assert len(book["Trend lh_press_load"]._charts)==1
+        assert e.export_pdf(rows,"summary",f).startswith(b"%PDF")
+        assert e.export_pdf([],"summary",f).startswith(b"%PDF")
+        with pytest.raises(ValueError):p.filters({"failure_metric":"sql"})
+    finally:store.close()
+
+def test_failure_nlp_uses_summary_and_existing_selection():
+    today=date(2026,12,9)
+    q=p.interpret("Generate failure trend for LH load last week",{"mode":"summary"},today)
+    assert q["mode"]=="summary"
+    assert q["filters"]["analysis"]=="failure" and q["filters"]["failure_metric"]=="lh_press_load"
+    assert q["filters"]["from_date"]=="2026-11-30" and q["filters"]["to_date"]=="2026-12-06"
+    ctx={"mode":"summary","filters":{"from_date":"2026-12-01","to_date":"2026-12-09","shift":"A"}}
+    q=p.interpret("Which parameter failed?",ctx,today)
+    assert q["mode"]=="summary" and q["filters"]["shift"]=="A" and q["filters"]["analysis"]=="failure"
+    assert p.interpret("Export PDF",q,today)["filters"]==q["filters"]
+    demo=p.demo_rows({})
+    a=p.summary(demo,{"analysis":"failure"})["failure"]
+    assert any(m["confirmed"] for m in a["parameters"])

@@ -133,6 +133,18 @@ def main():
                     assert page.locator("#matchCount").inner_text()==str(len(expected_all))+" matching tests"
                     assert page.locator("#drillTest option").count()==len(expected_all)
                     page.screenshot(path=str(out/"bearing-nlp-all-shifts.png"))
+                    page.locator("#nlpQuery").fill("failure report with trend graph what parameter failed last 20 days")
+                    page.locator("#nlpSend").click()
+                    page.wait_for_function("!document.querySelector('#failurePanel').hidden && !document.querySelector('#nlpSend').disabled")
+                    assert page.locator("#summaryPanel").is_visible()
+                    assert not page.locator("#spcPanel").is_visible()
+                    assert page.locator("#failureCounts tr").count()==4
+                    assert page.locator("#failureGraphs svg").count()==5
+                    assert page.locator("#failureEvents tr").count()>1
+                    page.locator("#failurePanel").scroll_into_view_if_needed()
+                    page.screenshot(path=str(out/"bearing-nlp-failure-analysis.png"))
+                    page.locator("#clearFailure").click()
+                    page.wait_for_function("document.querySelector('#failurePanel').hidden && !document.querySelector('#nlpSend').disabled")
                     previous_count=page.locator("#matchCount").inner_text()
                     page.locator("#nlpQuery").fill("Find serial x' OR 1=1 --")
                     page.locator("#nlpSend").click()

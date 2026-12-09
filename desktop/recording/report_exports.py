@@ -158,6 +158,25 @@ def export_excel(rows,mode,filters):
             chart=BarChart();chart.title="Production results";chart.grouping="stacked";chart.overlap=100;chart.y_axis.title="Tests";chart.add_data(Reference(gs,min_col=3,max_col=7,min_row=5,max_row=gs.max_row),titles_from_data=True);chart.set_categories(Reference(gs,min_col=1,min_row=6,max_row=gs.max_row))
             for series,col in zip(chart.series,("21875D","C2413A","8794A4","C69028","64748B")):series.graphicalProperties.solidFill=col
             gs.add_chart(chart,"I5");gs.print_area=f"A1:Q{max(gs.max_row,22)}"
+        if s["failure"]:
+            a=s["failure"]
+            fill_sheet(book,"Failure breakdown",["Parameter","Measurements","Assessed","PLC NOT OK","Outside recorded limits"],[[m[k] for k in ("label","recorded","assessed","confirmed","outside")] for m in a["parameters"]],demo)
+            fill_sheet(book,"Failure evidence",["Serial","Start (IST)","Shift","Parameter","Actual","Unit","Lower limit","Upper limit","PLC feedback","Outside limits","Overall"],[[r["serial"],date_label(r["started"]),r["shift"],r["parameter"],r["value"],r["unit"],r["lower"],r["upper"],r["feedback"],"Yes" if r["outside"] else "No",r["overall"]] for r in a["events"]],demo)
+            fill_sheet(book,"Cause not recorded",["Serial","Start (IST)","Shift","Failed side","Reason"],[[r["serial"],date_label(r["started"]),r["shift"],r["side"],r["reason"]] for r in a["unidentified"]],demo)
+            days=sorted({p["date"] for m in a["parameters"] for p in m["daily"]})
+            daily=[(day,sum(p["confirmed"] for m in a["parameters"] for p in m["daily"] if p["date"]==day),sum(p["outside"] for m in a["parameters"] for p in m["daily"] if p["date"]==day)) for day in days]
+            ws=fill_sheet(book,"Daily failure trend",["Date","PLC parameter NOT OK","Outside recorded limits"],daily,demo)
+            if days and filters.get("presentation")!="table":
+                chart=LineChart();chart.title="Daily parameter failure events";chart.y_axis.title="Events";chart.add_data(Reference(ws,min_col=2,max_col=3,min_row=5,max_row=ws.max_row),titles_from_data=True);chart.set_categories(Reference(ws,min_col=1,min_row=6,max_row=ws.max_row));ws.add_chart(chart,"E5");ws.print_area=f"A1:M{max(ws.max_row,22)}"
+            for m in a["parameters"]:
+                ws=fill_sheet(book,"Trend "+m["key"],["Serial","Start (IST)","Actual ("+m["unit"]+")","Recorded LSL","Recorded USL","PLC NOT OK actual","Outside limits actual"],[[p["serial"],date_label(p["started"]),p["value"],p["lower"],p["upper"],p["value"] if p["feedback"]=="NOT OK" else None,p["value"] if p["outside"] else None] for p in m["points"]],demo)
+                if m["points"] and filters.get("presentation")!="table":
+                    chart=LineChart();chart.title=m["label"]+" - final measurements";chart.y_axis.title=m["unit"];chart.add_data(Reference(ws,min_col=3,max_col=7,min_row=5,max_row=ws.max_row),titles_from_data=True);chart.set_categories(Reference(ws,min_col=1,min_row=6,max_row=ws.max_row))
+                    for series,col in zip(chart.series,("347DB7","B8860B","B8860B","C2413A","D89122")):series.graphicalProperties.line.solidFill=col
+                    for series,col in zip(chart.series[-2:],("C2413A","D89122")):
+                        series.graphicalProperties.line.noFill=True;series.marker.symbol="circle";series.marker.size=5;series.marker.graphicalProperties.solidFill=col;series.marker.graphicalProperties.line.solidFill=col
+                    ws.add_chart(chart,"I5");ws.print_area=f"A1:Q{max(ws.max_row,22)}"
+            fill_sheet(book,"Failure notes",["Note","Value"],[["Interpretation",a["note"]],["Overall NOT OK",a["overall_nok"]],["Cause not recorded",len(a["unidentified"])]],demo)
     elif mode=="spc":
         fill_sheet(book,"Measurement stats",["Parameter","Unit","N","Min","Mean","Max","SD","LCL","UCL","LSL","USL","Cp","Cpk"],[[m[k] for k in ("label","unit","n","min","mean","max","sd","lcl","ucl","lsl","usl","cp","cpk")] for m in s["measurements"].values()],demo)
         for key,m in s["measurements"].items():
@@ -198,6 +217,50 @@ def production_chart(groups):
             h=125*g[key]/mx;d.add(Rect(x,bottom,max(1,w-4),h,fillColor=colors.HexColor(col),strokeColor=None));bottom+=h
         if len(selected)<=12:d.add(String(x,8,str(g["label"])[:12],fontSize=8))
     d.add(String(55,164,"OK / NOT OK / Unknown / Incomplete / Not tested (first 30 groups)",fontSize=10))
+    return d
+
+def failure_plot(m):
+    d=Drawing(700,160)
+    points=m["points"]
+    if not points:
+        d.add(String(20,80,"No recorded measurements",fontSize=11));return d
+    vals=[p[k] for p in points for k in ("value","lower","upper") if p[k] is not None]
+    lo=min(vals);hi=max(vals);span=hi-lo or 1;lo-=span*.08;hi+=span*.08
+    x=lambda i:58+610*i/max(1,len(points)-1)
+    y=lambda v:25+110*(v-lo)/(hi-lo)
+    for i in range(5):
+        v=lo+(hi-lo)*i/4;yy=y(v)
+        d.add(Line(58,yy,668,yy,strokeColor=colors.HexColor("#CED9E2")))
+        d.add(String(2,yy-3,f"{v:.2f}",fontSize=8))
+    for key,col in (("value","#347DB7"),("lower","#B8860B"),("upper","#B8860B")):
+        segment=[]
+        for i,p in enumerate(points):
+            if p[key] is None:
+                if len(segment)>1:d.add(PolyLine(segment,strokeColor=colors.HexColor(col),strokeWidth=1))
+                segment=[]
+            else:segment.append((x(i),y(p[key])))
+        if len(segment)>1:d.add(PolyLine(segment,strokeColor=colors.HexColor(col),strokeWidth=1))
+    for i,p in enumerate(points):
+        fail=p["feedback"]=="NOT OK";outside=p["outside"]
+        if fail or outside or len(points)==1:
+            col="#C2413A" if fail else "#B8860B" if outside else "#347DB7"
+            d.add(Rect(x(i)-2,y(p["value"])-2,4,4,strokeColor=None,fillColor=colors.HexColor(col)))
+    d.add(String(58,9,"Blue: actual | Red: PLC NOT OK | Amber: recorded limits / violations | Chronological final measurements ("+m["unit"]+")",fontSize=8))
+    return d
+
+def failure_daily_plot(a):
+    d=Drawing(700,160);days=sorted({p["date"] for m in a["parameters"] for p in m["daily"]})
+    if not days:return d
+    series=[[sum(p[k] for m in a["parameters"] for p in m["daily"] if p["date"]==day) for day in days] for k in ("confirmed","outside")]
+    mx=max(1,*[n for vals in series for n in vals]);x=lambda i:58+610*i/max(1,len(days)-1);y=lambda v:25+110*v/mx
+    for i in range(5):
+        v=mx*i/4;d.add(Line(58,y(v),668,y(v),strokeColor=colors.HexColor("#CED9E2")));d.add(String(20,y(v)-3,f"{v:g}",fontSize=8))
+    for vals,col in zip(series,("#C2413A","#B8860B")):
+        coords=[(x(i),y(v)) for i,v in enumerate(vals)]
+        if len(coords)>1:d.add(PolyLine(coords,strokeColor=colors.HexColor(col),strokeWidth=1.5))
+        else:d.add(Rect(coords[0][0]-2,coords[0][1]-2,4,4,strokeColor=None,fillColor=colors.HexColor(col)))
+    d.add(String(58,12,days[0],fontSize=8));d.add(String(610,12,days[-1],fontSize=8))
+    d.add(String(58,145,"Daily parameter events - red: PLC NOT OK | amber: outside recorded limits",fontSize=10))
     return d
 
 def export_pdf(rows,mode,filters):
@@ -263,6 +326,22 @@ def export_pdf(rows,mode,filters):
             table(["Group","Total","OK","NOT OK","Unknown","Incomplete","Not tested","Pass %"],[[g[k] for k in ("label","total","ok","nok","unknown","incomplete","not_tested","pass_rate")] for g in s["groups"]])
         section("ADDITIONAL STATISTICS")
         table(["Repeated serials","Min duration (s)","Average duration (s)","Max duration (s)"],[[s["repeated_serials"],s["cycle_seconds"]["min"],s["cycle_seconds"]["mean"],s["cycle_seconds"]["max"]]])
+        if s["failure"]:
+            a=s["failure"];story.append(PageBreak());section("FAILURE ANALYSIS")
+            story.append(para(a["note"],small))
+            table(["Overall NOT OK","PLC parameter failures","Recorded-limit violations","Cause not recorded"],[[a["overall_nok"],sum(m["confirmed"] for m in a["parameters"]),sum(m["outside"] for m in a["parameters"]),len(a["unidentified"])]])
+            if filters.get("presentation")!="graph":
+                table(["Parameter","Measurements","Assessed","PLC NOT OK","Outside recorded limits"],[[m[k] for k in ("label","recorded","assessed","confirmed","outside")] for m in a["parameters"]])
+            if filters.get("presentation")!="table":
+                story.append(failure_daily_plot(a))
+                for m in a["parameters"]:
+                    section(m["label"].upper()+" - FINAL MEASUREMENT TREND");story.append(failure_plot(m))
+            if filters.get("presentation")!="graph":
+                section("RECORDED PARAMETER FAILURE EVIDENCE")
+                table(["Serial","Start (IST)","Parameter","Actual","Unit","Lower","Upper","PLC feedback","Outside limits"],[[r["serial"],date_label(r["started"]),r["parameter"],r["value"],r["unit"],r["lower"],r["upper"],r["feedback"],"Yes" if r["outside"] else "No"] for r in a["events"]])
+                if a["unidentified"]:
+                    section("OVERALL NOT OK - PARAMETER CAUSE NOT RECORDED")
+                    table(["Serial","Start (IST)","Shift","Failed side","Reason"],[[r["serial"],date_label(r["started"]),r["shift"],r["side"],r["reason"]] for r in a["unidentified"]])
         if filters.get("presentation")!="graph" and rows:
             # Separate A4 landscape tables with matching record numbers.
             story.append(PageBreak())
