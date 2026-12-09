@@ -193,6 +193,11 @@ def test_serial_only_combined_registration(tmp_path,monkeypatch):
             barcode.update(scanner_enabled=False,scan_order="serial",default_serial="RIG-TEST",profile_download=False,combined_timestamp=True)
             assert c.put("/api/settings/barcode",json={"barcode":barcode}).status_code==200
             assert c.post("/api/sim",json={"action":"download","recipe":"DEMO","groups":["profile"]}).status_code==409
+            assert c.put("/api/operators",json={"operators":[{"id":"0007","name":"Production operator 7"},{"id":"0008","name":"Production operator 8"}]}).status_code==200
+            assert c.post("/api/users",json={"name":"line-user","password":"123","role":"Operator","permissions":["view","simulate","reports"]}).status_code==200
+            login=c.post("/api/login",json={"name":"line-user","password":"123"})
+            assert login.status_code==200 and login.json()["operator_required"]
+            assert c.post("/api/operator-selection",json={"id":"0007"}).status_code==200
             initial=memory.read("D",2000,4)
             memory.machine(True);memory.request(1)
             s=wait(c,lambda s:s.get("barcode_occurrence"))
@@ -200,12 +205,21 @@ def test_serial_only_combined_registration(tmp_path,monkeypatch):
             assert response.status_code==200,response.text
             s=response.json();test=s["test"]
             assert test["serial"]=="RIG-TEST" and test["part"]=="" and test["model"]==""
+            assert test["operator"]=="Production operator 7"
+            audit=[e for e in app.state.runtime.audit.tail() if e["action"]=="production operator registered"]
+            assert any(e["actor"]=="line-user" and e["detail"]["operator_id"]=="0007" and e["detail"]["record_id"]==test["id"] for e in audit)
+            # Changing login during the same test must not reattribute its record.
+            assert c.post("/api/logout").status_code==200
+            assert c.post("/api/login",json={"name":"line-user","password":"123"}).status_code==200
+            assert c.post("/api/operator-selection",json={"id":"0008"}).status_code==200
             assert memory.read("D",2000,4)==initial and memory.control("pc_ack")==1
             assert not any(x["group"] in ("profile","part","model") for x in s["transfer_receipts"])
             memory.request(2);wait(c,lambda s:s["telegram"]["pc_command"]==2)
             response=c.post("/api/sim",json={"action":"timestamp"})
             assert response.status_code==200,response.text
             assert response.json()["test"]["id"]==test["id"]
+            assert response.json()["test"]["operator"]=="Production operator 7"
+            assert c.get("/api/reports/"+test["id"]).json()["general"]["operator"]=="Production operator 7"
     finally:server.shutdown();server.server_close();worker.join(5)
 
 @pytest.mark.parametrize("kind,words",[("uint16",(1000,)),("int16",(1000,)),("uint32",(1000,0)),("int32",(1000,0)),("real32",(0,0x447A))])
