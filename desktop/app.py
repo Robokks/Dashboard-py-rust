@@ -1489,6 +1489,8 @@ async def report_query(a:dict,user=Depends(require("reports"))):
     r=app.state.runtime
     try:
         f=press_reports.filters(a.get("filters",{}))
+        if a.get("choices") is True:
+            return press_reports.demo_rows(f,with_choices=True) if a.get("demo") is True else await r.db(press_reports.query_with_choices,r.store,f)
         rows=press_reports.demo_rows(f) if a.get('demo') is True else await r.db(press_reports.query,r.store,f)
         return {"rows":rows,"summary":press_reports.summary(rows,f)}
     except ValueError as e:raise HTTPException(400,str(e)) from e

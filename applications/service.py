@@ -169,17 +169,20 @@ def create_app(kind, native_session=None):
             except Exception:raise HTTPException(503,"Report database unavailable; check read-only connection") from None
         @app.get("/api/reports")
         def reports(user=Depends(require)):return read("history")
-        def query_rows(f):
+        def query_rows(f,choices=False):
             layout=app.state.layout;cfg=load_database(layout.folder("settings"))
             try:
                 with closing(open_storage(layout.folder("database")/"sim.sqlite",cfg["backend"],read_only=True,rollover_mb=cfg["rollover_mb"])) as repo:
-                    return press_reports.query(repo,f)
+                    return press_reports.query_with_choices(repo,f) if choices else press_reports.query(repo,f)
             except ValueError:raise
             except Exception:raise HTTPException(503,"Report database unavailable") from None
         @app.post("/api/reports/query")
         def report_query(a:dict,user=Depends(require)):
             try:
-                f=press_reports.filters(a.get("filters",{}));rows=press_reports.demo_rows(f) if a.get('demo') is True else query_rows(f)
+                f=press_reports.filters(a.get("filters",{}))
+                if a.get("choices") is True:
+                    return press_reports.demo_rows(f,with_choices=True) if a.get("demo") is True else query_rows(f,choices=True)
+                rows=press_reports.demo_rows(f) if a.get('demo') is True else query_rows(f)
                 return {"rows":rows,"summary":press_reports.summary(rows,f)}
             except ValueError as e:raise HTTPException(400,str(e)) from e
         @app.post("/api/reports/nlp")

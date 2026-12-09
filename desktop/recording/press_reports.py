@@ -401,6 +401,33 @@ def query(repo,raw):
             if (not f.get("result") or item["overall_result"]==f["result"]) and matches_lists(item,f):out.append(item)
     return out
 
+CHOICE_FIELDS=("model","serial","shift","operator","repeat_no")
+
+def query_with_choices(repo,raw):
+    """Cascading master-data choices, independent of each field's own value.
+
+    Date and advanced master constraints always apply. Choices use master
+    records rather than loading every report payload a second time. Result
+    and measurement filters still apply to the actual matching reports.
+    """
+    f=filters(raw)
+    rows=query(repo,f)
+    # Query each field's alternatives with its own value removed. This keeps
+    # an empty/mistyped selection recoverable without broadening actual results.
+    choices={}
+    limited=[]
+    for key in CHOICE_FIELDS:
+        scope={k:v for k,v in f.items() if k!=key}
+        try:
+            candidates=repo.report_history(scope)
+        except ValueError as exc:
+            if "More than 10000" not in str(exc):raise
+            # An overlarge population is not a complete list.
+            candidates=rows;limited.append(key)
+        values={r[key] for r in candidates if matches_lists(r,scope,master=True) and r.get(key) is not None and str(r[key]).strip()}
+        choices[key]=sorted(values,key=(lambda v:v) if key=="repeat_no" else (lambda v:(str(v).casefold(),str(v))))
+    return {"rows":rows,"summary":summary(rows,f),"choices":choices,"limited_choices":limited}
+
 def counts(rows):
     c=Counter(r["overall_result"] for r in rows);ok=c["OK"];bad=c["NOT OK"]
     return {"total":len(rows),"ok":ok,"nok":bad,"unknown":c["Not available"],"incomplete":c["Incomplete"],"not_tested":c["Not tested"],"tested":ok+bad+c["Not available"],
@@ -524,7 +551,7 @@ def demo_seed(today):
         if i%19!=0:reports.append(("demo-report-"+str(i),uid,z,json.dumps({"report_sources":values})))
     return tuple(master),tuple(reports)
 
-def demo_rows(raw):
+def demo_rows(raw,*,with_choices=False):
     """Seed an isolated SQLite in-memory database, then use the real report query."""
     from ..storage.store import Store
     master,reports=demo_seed(datetime.now(IST).date())
@@ -533,5 +560,5 @@ def demo_rows(raw):
         with store.db:
             store.db.executemany("INSERT INTO master VALUES(?,?,?,?,?,?,?,?,?,?)",master)
             store.db.executemany("INSERT INTO report VALUES(?,?,?,?)",reports)
-        return query(store,raw)
+        return query_with_choices(store,raw) if with_choices else query(store,raw)
     finally:store.close()

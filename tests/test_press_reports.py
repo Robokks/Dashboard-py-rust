@@ -397,3 +397,26 @@ def test_exact_date_range_pass_trend():
     book=load_workbook(BytesIO(e.export_excel(records,"summary",q["filters"])))
     assert len(book["Pass trend"]._charts)==2
     assert e.export_pdf(records,"summary",q["filters"]).startswith(b"%PDF")
+
+
+def test_cascading_choices_from_matching_master_data():
+    # One field's current value must not hide its alternatives; other
+    # selected master fields and date range must remain in force.
+    from datetime import datetime,timedelta
+    day=(datetime.now(p.IST).date()-timedelta(days=1)).isoformat()
+    f={"from_date":day,"to_date":day}
+    all_data=p.demo_rows(f,with_choices=True)
+    assert len(all_data["rows"])==15
+    assert all_data["choices"]["model"]==["DEMO-MODEL-1","DEMO-MODEL-2","DEMO-MODEL-3"]
+    model=all_data["choices"]["model"][0]
+    narrowed=p.demo_rows({**f,"model":model},with_choices=True)
+    assert len(narrowed["rows"])==5
+    assert narrowed["choices"]["model"]==all_data["choices"]["model"]
+    assert set(narrowed["choices"]["serial"])=={r["serial"] for r in narrowed["rows"]}
+    serial=narrowed["choices"]["serial"][0]
+    one=p.demo_rows({**f,"model":model,"serial":serial},with_choices=True)
+    assert len(one["rows"])==1 and one["choices"]["repeat_no"]==[0]
+    assert one["choices"]["shift"]==[one["rows"][0]["shift"]]
+    assert one["choices"]["serial"]==narrowed["choices"]["serial"]
+    empty=p.demo_rows({**f,"model":model,"serial":"does-not-exist"},with_choices=True)
+    assert empty["rows"]==[] and empty["choices"]["serial"]==narrowed["choices"]["serial"]

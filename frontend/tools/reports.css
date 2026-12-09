@@ -157,3 +157,14 @@ body.report-window{height:100vh;display:flex;flex-direction:column;overflow:hidd
   @media(max-width:1100px){.report-layout{grid-template-columns:220px minmax(0,1fr)}.report-graphs{grid-template-columns:1fr}}
   @media(max-width:650px){.report-layout{grid-template-columns:1fr}}
 }
+
+/* Cascading desktop report selectors. Text entry and explicit dropdowns. */
+.report-combo{position:relative;min-width:0}
+.report-combo-entry{display:flex;align-items:stretch;gap:3px;margin-top:2px}
+.report-combo-entry input{flex:1;min-width:0}
+.report-combo-entry .combo-arrow{flex:0 0 32px;height:34px;min-height:34px;padding:0;font-size:15px}
+.report-combo-options{position:relative;max-height:180px;overflow:auto;border:1px solid var(--line);background:var(--panel);border-radius:4px;margin-top:3px}
+.report-combo-options [role=option]{padding:7px 8px;font-size:13px;cursor:pointer;overflow-wrap:anywhere}
+.report-combo-options [role=option]:hover,.report-combo-options [aria-selected=true]{background:var(--raised);outline:1px solid var(--accent);outline-offset:-1px}
+.report-combo-options p{padding:6px 8px;margin:0;font-size:12px}
+#filterStatus{font-size:11px;line-height:1.4;margin:3px 0 5px}
