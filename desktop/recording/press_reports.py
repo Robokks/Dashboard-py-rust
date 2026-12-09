@@ -201,6 +201,12 @@ def interpret(query,previous=None,today=None):
     for i in range(0,len(chunks),2):
         chunks[i]=re.sub(r"\b([ABC](?:\s*(?:,|and\b|or\b|/|&)\s*[ABC])*)\s+shifts?\b",r"shift \1",chunks[i],flags=re.I)
     q="".join(chunks)
+    # Correct known command-word typos only in analysis phrases, never
+    # inside quoted values or arbitrary serial/model identifiers.
+    chunks=re.split(r'("[^"]*")',q)
+    for i in range(0,len(chunks),2):
+        chunks[i]=re.sub(r"\b(?:failture|failtures|faliure|failuer|failue|faliures)\b(?=\s+(?:trends?|reports?|analysis|graphs?|charts?|rate|breakdown)\b)","failure",chunks[i],flags=re.I)
+    q="".join(chunks)
     q=re.sub(r'\boperator\s+name\s*[:=]?\s*(?!")([A-Za-z0-9][A-Za-z0-9 ._\x27-]*?)(?=\s+(?:and\s+(?:export|shift|model|serial|(?:lh|rh|left|right)\s|cycle\s)|export|download|print|include|exclude|model\s|serial\s|shift\s|summary\b|report\b|graph\b|table\b|today\b|yesterday\b|tomorrow\b|(?:lh|rh|left|right)\s|cycle\s)|$)',lambda m:'operator "'+m.group(1).strip()+'"',q,flags=re.I)
     q=re.sub(r'\boperator\s+name\s+(?=")',"operator ",q,flags=re.I)
     # "All shifts" is an explicit wildcard, not an incomplete shift filter.

@@ -61,7 +61,7 @@ def main():
                 view=Window(int(url.rsplit(":",1)[1]),kind);view.resize(1280,750);view.show()
                 try:
                     view.load(QUrl(url))
-                    wait(lambda:js(view,"!!document.querySelector('#loginSubmit')"),"Native login page")
+                    wait(lambda:js(view,"document.title.endsWith(' — Login') && document.querySelector('#loginHeading')?.textContent.toLowerCase().includes('viewer login')"),"Native login page and module initialization")
                     scale(view)
                     js(view,"document.querySelector('#loginName').value='admin';document.querySelector('#loginPassword').value='native-scale-password';document.querySelector('#loginSubmit').click();true")
                     wait(lambda:view.url().path()=="/tools/"+tool,"Native login did not open viewer: "+kind)

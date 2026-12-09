@@ -365,3 +365,17 @@ def test_every_report_help_example_parses():
         parsed=p.interpret(command,{"mode":"summary","filters":{"from_date":"2026-12-01","to_date":"2026-12-09"}},date(2026,12,9))
         assert parsed["mode"] in ("reports","summary","spc"),command
         assert p.filters(parsed["filters"])==parsed["filters"],command
+
+
+@pytest.mark.parametrize("word",["failure","failture","failtures","faliure","failuer","failue"])
+def test_exact_date_range_failure_trend_spelling(word):
+    command="Show reports between 05-12-2026 and 09-12-2026 "+word+" trend"
+    q=p.interpret(command,{"mode":"reports","filters":{"result":"OK"}},date(2026,12,9))
+    assert q["mode"]=="summary"
+    assert q["filters"]=={"from_date":"2026-12-05","to_date":"2026-12-09","analysis":"failure","presentation":"both"}
+    rows=[{"started":"2026-12-05T10:00:00+05:30","overall_result":v} for v in ("OK","NOT OK","Not tested")]
+    a=p.quality_trend(rows,q["filters"])
+    assert [g["label"] for g in a["groups"]]==["2026-12-05","2026-12-06","2026-12-07","2026-12-08","2026-12-09"]
+    assert a["groups"][0]["failure_rate"]==50 and a["groups"][0]["nok"]==1
+    assert a["groups"][1]["failure_rate"] is None
+    assert p.interpret('Find serial "failture trend"')["filters"]["serial"]=="failture trend"

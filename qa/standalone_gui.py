@@ -211,6 +211,16 @@ def main():
                     assert page.locator("#reportResult").input_value()==""
                     page.locator("#qualityTrendPanel").scroll_into_view_if_needed()
                     page.screenshot(path=str(out/"bearing-two-day-failure-trend.png"))
+                    page.locator("#nlpQuery").fill("Show reports between 05-12-2026 and 09-12-2026 failture trend")
+                    page.locator("#nlpSend").click()
+                    page.wait_for_function("!document.querySelector('#nlpSend').disabled && document.querySelector('#qualityTrendRows').children.length===5")
+                    assert page.locator("#summaryPanel").is_visible()
+                    assert page.locator("#failurePanel").is_visible()
+                    assert page.locator("#fromDate").input_value()=="2026-12-05"
+                    assert page.locator("#toDate").input_value()=="2026-12-09"
+                    assert page.locator("#reportResult").input_value()==""
+                    assert [row.locator("td").first.inner_text() for row in page.locator("#qualityTrendRows tr").all()]==["2026-12-05","2026-12-06","2026-12-07","2026-12-08","2026-12-09"]
+                    page.screenshot(path=str(out/"bearing-date-range-failure-trend.png"))
                     previous_count=page.locator("#matchCount").inner_text()
                     page.locator("#nlpQuery").fill("Find serial x' OR 1=1 --")
                     page.locator("#nlpSend").click()
