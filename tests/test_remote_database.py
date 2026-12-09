@@ -32,6 +32,17 @@ def test_remote_rollover_and_verified_backup(tmp_path,backend):
         result=store.detail(master["id"])
         assert result["report"]==[{"speed":100},{"speed":300}]
         assert len(result["general"]["performance_databases"])==2
+        # Probe the actual disposable MySQL/SQL Server adapters, including
+        # the rollover lookup. These are SELECT tests, not destructive writes.
+        from desktop.recording import press_reports as reports
+        for probe in ("' OR '1'='1","x' OR 1=1 --","x' UNION SELECT NULL --","%","_"):
+            for field in ("serial","model","shift","operator"):
+                assert reports.query(store,{field:probe})==[]
+                assert reports.query(store,{"include_"+field:[probe]})==[]
+            assert store.detail(probe) is None
+        assert len(reports.query(store,{"serial":"CI-001"}))==2
+        assert store.detail(master["id"])["report"]==result["report"]
+
         archive=tmp_path/backup_relational(store,tmp_path)
         assert verify_archive(archive)=={"master":2,"legacy_report":0,"fault":1,"gp_reference":2,"gp_report":2}
     finally:store.close()
