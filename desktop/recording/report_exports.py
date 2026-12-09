@@ -263,6 +263,19 @@ def export_pdf(rows,mode,filters):
             table(["Group","Total","OK","NOT OK","Unknown","Incomplete","Not tested","Pass %"],[[g[k] for k in ("label","total","ok","nok","unknown","incomplete","not_tested","pass_rate")] for g in s["groups"]])
         section("ADDITIONAL STATISTICS")
         table(["Repeated serials","Min duration (s)","Average duration (s)","Max duration (s)"],[[s["repeated_serials"],s["cycle_seconds"]["min"],s["cycle_seconds"]["mean"],s["cycle_seconds"]["max"]]])
+        if filters.get("presentation")!="graph" and rows:
+            # Separate A4 landscape tables with matching record numbers.
+            story.append(PageBreak())
+            section("DETAILED TEST RECORDS - GENERAL INFORMATION")
+            general_keys=("serial","model","part","started","ended","shift","operator","repeat_no","cycle_seconds")
+            table(["No.","Serial","Model","Part","Start (IST)","End (IST)","Shift","Operator","Repeat","Duration (s)"],
+                  [[i,*[value_for(k,r.get(k)) for k in general_keys]] for i,r in enumerate(rows,1)],
+                  [width*x for x in (.045,.105,.11,.075,.135,.135,.05,.125,.07,.15)])
+            story.append(PageBreak())
+            section("DETAILED TEST RECORDS - BEARING PRESS RESULTS")
+            table(["No.","Serial","Repeat","LH position (mm)","RH position (mm)","LH load (N)","RH load (N)","LH result","RH result","Overall"],
+                  [[i,r.get("serial"),r.get("repeat_no"),r.get("lh_press_position"),r.get("rh_press_position"),r.get("lh_press_load"),r.get("rh_press_load"),r.get("lh_result"),r.get("rh_result"),r.get("overall_result")] for i,r in enumerate(rows,1)],
+                  [width*x for x in (.045,.115,.065,.115,.115,.115,.115,.09,.09,.135)])
     elif mode=="spc":
         for m in s["measurements"].values():
             section(m["label"].upper()+" ("+m["unit"]+")")

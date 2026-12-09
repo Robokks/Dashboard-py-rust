@@ -79,3 +79,17 @@ body.report-window{height:100vh;display:flex;flex-direction:column;overflow:hidd
 @media print{.summary-drilldown,#backToSummary{display:none!important}}
 
 #summaryKpis{grid-template-columns:repeat(auto-fit,minmax(105px,1fr))}#reportHint{max-width:55ch;text-align:right;font-size:12px}
+
+.summary-details{margin-top:20px;border-top:1px solid #8794a44d;padding-top:16px;min-width:0}
+.summary-details .report-section-head{align-items:flex-start;flex-wrap:wrap}.summary-details p{font-size:12px;margin:4px 0 10px}
+.detail-scroll{width:100%;overflow:auto;max-height:470px;border:1px solid #8794a44d;border-radius:6px}
+.detail-table{min-width:1850px;border-collapse:separate;border-spacing:0;font-variant-numeric:tabular-nums}
+.detail-table th,.detail-table td{white-space:nowrap;vertical-align:middle;overflow-wrap:normal;padding:8px}
+.detail-table thead th{position:sticky;top:30px;background:var(--panel,#edf3f7);z-index:2;border-bottom:1px solid #8794a44d}
+.detail-table thead .detail-groups th{top:0;height:30px;box-sizing:border-box;background:#17354d;color:#fff;text-align:left}
+.detail-table thead th[rowspan]{top:0}.detail-table tbody tr:nth-child(even){background:#8794a40d}.detail-table tbody tr:hover{background:#8794a423}
+.detail-table td:nth-child(2){font-weight:650}.detail-table td:nth-child(n+10):nth-child(-n+14){text-align:right}
+.detail-table button{font-size:11px;padding:4px 8px;min-height:27px;white-space:nowrap}
+.detail-pagination{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 0;font-size:12px}
+.detail-pagination label,.detail-pagination>div{display:flex;align-items:center;gap:8px;margin:0}.detail-pagination select{min-width:68px;margin:0!important;min-height:30px}.detail-print-note{display:none}
+@media print{.detail-scroll{overflow:visible;max-height:none}.detail-table{min-width:0;width:100%;font-size:7px;table-layout:fixed}.detail-table th,.detail-table td{position:static!important;white-space:normal;overflow-wrap:anywhere;font-size:7px;padding:3px}.detail-table th:last-child[rowspan],.detail-table td:last-child{display:none}.detail-pagination{display:none}.detail-print-note{display:block}}
