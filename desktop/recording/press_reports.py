@@ -63,12 +63,22 @@ def list_filter(k):
 
 def filters(raw):
     if not isinstance(raw,dict):raise ValueError("Invalid filters")
-    allowed={"from_date","to_date","serial","model","shift","operator","result","group_by","repeat_no","metric","lsl","usl"}
+    allowed={"from_date","to_date","serial","model","shift","operator","result","group_by","repeat_no","metric","lsl","usl","date_shift_pairs","measure_groups"}
     if any(k not in allowed and not list_filter(k) and k!="presentation" for k in raw):raise ValueError("Unknown report filter")
     out={}
     for k,v in raw.items():
         if v is None or v=="":continue
-        if list_filter(k):
+        if k=="date_shift_pairs":
+            if not isinstance(v,list) or not 1<=len(v)<=50:raise ValueError("Invalid date/shift pairs")
+            for p in v:
+                if not isinstance(p,dict) or set(p)!={"date","shift"} or not isinstance(p["date"],str) or not isinstance(p["shift"],str) or not p["shift"].strip() or len(p["shift"])>32:raise ValueError("Invalid date/shift pair")
+            v=[{"date":date.fromisoformat(p["date"]).isoformat(),"shift":p["shift"].strip().upper()} for p in v]
+        elif k=="measure_groups":
+            if not isinstance(v,list) or not 1<=len(v)<=8 or any(not isinstance(g,list) or not 1<=len(g)<=20 for g in v):raise ValueError("Invalid measurement conditions")
+            for g in v:
+                for c in g:
+                    if not isinstance(c,dict) or set(c)!={"field","op","value"} or not isinstance(c["field"],str) or c["field"] not in (*METRICS,"cycle_seconds") or c["op"] not in ("gt","ge","lt","le","eq","ne") or number(c["value"]) is None:raise ValueError("Invalid measurement condition")
+        elif list_filter(k):
             if not isinstance(v,list) or not 1<=len(v)<=50 or any(not isinstance(x,str) or not x.strip() or len(x)>100 for x in v):
                 raise ValueError("Invalid include/exclude filter")
             v=list(dict.fromkeys(x.strip() for x in v))
@@ -125,6 +135,47 @@ def result_tokens(text):
     matches=re.findall(r"\b(?:not[ -]?tested|untested|aborted|abort|no datalog|missing datalog|not[ -]?ok|nok|failed|failures|rejected|not available|unknown|incomplete|ok|passed|pass)\b",text,re.I)
     return list(dict.fromkeys("NOT OK" if norm(v) in ("not_ok","notok","nok","failed","failures","rejected") else "Not available" if norm(v) in ("unknown","not_available") else "Not tested" if norm(v) in ("not_tested","nottested","untested","aborted","abort","no_datalog","missing_datalog") else "Incomplete" if v.lower()=="incomplete" else "OK" for v in matches))
 
+MEAS=r"\b(?P<field>cycle\s*time|test\s+duration|duration|(?:lh|rh|left|right)(?:\s+side)?\s+(?:(?:actual|bearing|press)\s+)*(?:position|distance|travel|load|force))\b"
+NUM=r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)"
+UNIT=r"(?:kN|N|mm|cm|milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|min|hours?|hrs?|h|m)\b"
+OPS={"greater than or equal to":"ge","less than or equal to":"le","at least":"ge","at most":"le","greater than":"gt","less than":"lt","more than":"gt","not equal to":"ne","equal to":"eq","above":"gt","below":"lt","over":"gt","under":"lt",">=":"ge","<=":"le","!=":"ne","==":"eq",">":"gt","<":"lt","=":"eq"}
+COMPARE="(?:"+"|".join(re.escape(x).replace(r"\ ",r"\s+") for x in OPS)+")"
+def measurement_field(label):
+    label=label.lower()
+    if "cycle" in label or "duration" in label:return "cycle_seconds"
+    return ("lh" if label.startswith(("lh","left")) else "rh")+"_press_"+("load" if label.endswith(("load","force")) else "position")
+def measurement_value(field,value,unit):
+    unit=(unit or "").lower()
+    scales=({"":1,"s":1,"sec":1,"secs":1,"second":1,"seconds":1,"ms":.001,"millisecond":.001,"milliseconds":.001,"min":60,"mins":60,"minute":60,"minutes":60,"h":3600,"hr":3600,"hrs":3600,"hour":3600,"hours":3600} if field=="cycle_seconds" else {"":1,"n":1,"kn":1000} if field.endswith("_load") else {"":1,"mm":1,"cm":10,"m":1000})
+    if unit not in scales:raise ValueError("Unit does not match "+field)
+    return float(value)*scales[unit]
+def extract_measurements(q):
+    pattern=re.compile(MEAS+r"\s*(?:is\s+|was\s+)?(?:(?:between|from)\s+(?P<lo>"+NUM+r")\s*(?P<lu>"+UNIT+r")?\s+(?:and|to)\s+(?P<hi>"+NUM+r")\s*(?P<hu>"+UNIT+r")?|(?P<op>"+COMPARE+r")\s*(?P<val>"+NUM+r")\s*(?P<unit>"+UNIT+r")?)",re.I)
+    masked=re.sub(r'"[^"]*"',lambda m:" "*len(m.group()),q)
+    matches=list(pattern.finditer(masked));groups=[];spans=[]
+    for j,m in enumerate(matches):
+        field=measurement_field(m.group("field"))
+        if re.search(r"\b(?:exclude|excluding|except|without)\s*$",masked[:m.start()],re.I):raise ValueError("Use the opposite numeric comparison instead of exclude")
+        if re.match(r"\s*(?:kgf?|lbf|lbs?|psi|bar|inch(?:es)?)\b",masked[m.end():],re.I):raise ValueError("Unsupported measurement unit")
+        if m.group("lo") is not None:
+            lo=measurement_value(field,m.group("lo"),m.group("lu") or m.group("hu"));hi=measurement_value(field,m.group("hi"),m.group("hu") or m.group("lu"))
+            if lo>hi:raise ValueError("Measurement range start exceeds end")
+            terms=[{"field":field,"op":"ge","value":lo},{"field":field,"op":"le","value":hi}]
+        else:terms=[{"field":field,"op":OPS[" ".join(m.group("op").lower().split())],"value":measurement_value(field,m.group("val"),m.group("unit"))}]
+        if not j:groups.append(terms)
+        else:
+            gap=masked[matches[j-1].end():m.start()]
+            if re.fullmatch(r"\s*or\s*",gap,re.I):
+                groups.append(terms);spans.append((matches[j-1].end(),m.start()))
+            elif re.search(r"\bor\b",gap,re.I):raise ValueError("Ambiguous OR: put measurement alternatives next to each other")
+            else:groups[-1].extend(terms)
+        spans.append(m.span())
+    rest=list(q)
+    for a,z in spans:rest[a:z]=" "*(z-a)
+    rest="".join(rest)
+    if re.search(r"\b(?:position|distance|travel|load|force|cycle\s*time|duration)\s*(?:is\s+|was\s+)?(?:between\b|from\b|"+COMPARE+r")",re.sub(r'"[^"]*"',"",rest),re.I):raise ValueError("Specify LH/RH and a valid numeric comparison")
+    return rest,groups
+
 def interpret(query,previous=None,today=None):
     if not isinstance(query,str) or not query.strip() or len(query)>500:raise ValueError("Enter a report request (maximum 500 characters)")
     q=query.strip().replace("’","'").replace("–","-").replace("—","-")
@@ -134,6 +185,8 @@ def interpret(query,previous=None,today=None):
     for i in range(0,len(chunks),2):
         chunks[i]=re.sub(r"\b([ABC](?:\s*(?:,|and\b|or\b|/|&)\s*[ABC])*)\s+shifts?\b",r"shift \1",chunks[i],flags=re.I)
     q="".join(chunks)
+    q=re.sub(r'\boperator\s+name\s*[:=]?\s*(?!")([A-Za-z0-9][A-Za-z0-9 ._\x27-]*?)(?=\s+(?:and\s+(?:export|shift|model|serial|(?:lh|rh|left|right)\s|cycle\s)|export|download|print|include|exclude|model\s|serial\s|shift\s|summary\b|report\b|graph\b|table\b|today\b|yesterday\b|tomorrow\b|(?:lh|rh|left|right)\s|cycle\s)|$)',lambda m:'operator "'+m.group(1).strip()+'"',q,flags=re.I)
+    q=re.sub(r'\boperator\s+name\s+(?=")',"operator ",q,flags=re.I)
     # "All shifts" is an explicit wildcard, not an incomplete shift filter.
     all_shifts=bool(re.search(r"\b(?:all\s+shifts?|shifts?\s+all|every\s+shift)\b",re.sub(r'"[^"]*"',"",q),re.I))
     if all_shifts:
@@ -170,12 +223,30 @@ def interpret(query,previous=None,today=None):
         f["presentation"]="both" if is_graph and is_table else "graph" if is_graph else "table"
         if mode=="reports":mode="summary"
     if explicit_summary or (mode!="spc" and re.search(r"\b(production|statistics|average|compare|trend|rejection rate)\b",low)):mode="summary"
-    pieces=re.split(r"\b(include|including|exclude|excluding|except|without)\b",q,flags=re.I)
+    measurement_text,groups=extract_measurements(q)
+    if groups:f["measure_groups"]=groups
+    pieces=re.split(r'\b(include|including|exclude|excluding|except|without)\b(?=(?:[^"]*"[^"]*")*[^"]*$)',measurement_text,flags=re.I)
     base=pieces[0]
     clauses=[("base",base)]+[("exclude" if pieces[i].lower() in ("exclude","excluding","except","without") else "include",pieces[i+1]) for i in range(1,len(pieces),2)]
     date_text=re.sub(r'"[^"]+"',"",base)
+    pair_pattern=re.compile("("+DATE_TOKEN+r")\s*(?:'s\s*)?(?:shift\s*[:#]?\s*)?([ABC])\b(?!\s*(?:,|/|&|\band\b|\bor\b)\s*[ABC]\b)",re.I)
+    pairs=list(pair_pattern.finditer(date_text));all_dates=list(re.finditer(DATE_TOKEN,date_text,re.I))
+    if len(pairs)>=2 and len(pairs)==len(all_dates) and not re.search(r"\bbetween\b",date_text,re.I):
+        f["date_shift_pairs"]=[{"date":parse_date(m.group(1),today).isoformat(),"shift":m.group(2).upper()} for m in pairs]
+        days=[p["date"] for p in f["date_shift_pairs"]];f.update(from_date=min(days),to_date=max(days))
+        f.pop("shift",None);f.pop("include_shift",None);f.pop("include_date",None)
+        parts=re.split(r'("[^"]*")',base)
+        for i in range(0,len(parts),2):parts[i]=pair_pattern.sub(" ",parts[i])
+        clauses[0]=("base","".join(parts));date_text=""
+    elif len(pairs)==1 and len(all_dates)==1 and "shift" not in pairs[0].group().lower():
+        f["shift"]=pairs[0].group(2).upper()
     date_matches=list(re.finditer(DATE_TOKEN,date_text,re.I))
     found=[parse_date(m.group(),today).isoformat() for m in date_matches]
+    relative=re.search(r"\b(?:last|past|previous)\s+(\d+)\s+days?\b",date_text,re.I)
+    if relative:
+        days=int(relative.group(1))
+        if not 1<=days<=3660 or found:raise ValueError("Choose one valid relative date range")
+        f.update(from_date=(today-timedelta(days=days-1)).isoformat(),to_date=today.isoformat())
     if re.search(r"\bbetween\b",date_text,re.I) and len(found)!=2:raise ValueError("Between requires two dates")
     if found:
         if len(found)>2:raise ValueError("Use one date or a between/from-to date range, or include dates explicitly")
@@ -183,6 +254,7 @@ def interpret(query,previous=None,today=None):
             f.pop("from_date",None);f.pop("to_date",None);merge_list(f,"include_date",found)
         else:
             f.update(from_date=min(found),to_date=max(found))
+    elif relative:pass
     elif re.search(r"\bbetween\b|\bfrom\s+\d",date_text,re.I):
         raise ValueError("Enter dates as YYYY-MM-DD or DD/MM/YYYY")
     elif "last month" in date_text.lower():
@@ -253,6 +325,15 @@ def interpret(query,previous=None,today=None):
     return {"mode":mode,"filters":f,"actions":actions,"reuse":reuse and f==original and mode==prior.get("mode")}
 
 def matches_lists(row,f,*,master=False):
+    if f.get("date_shift_pairs"):
+        stamp=timestamp(row.get("started"))
+        if not stamp or not any(p["date"]==stamp.date().isoformat() and p["shift"].casefold()==str(row.get("shift") or "").casefold() for p in f["date_shift_pairs"]):return False
+    if not master and f.get("measure_groups"):
+        def test(c):
+            v=number(row.get(c["field"]));t=c["value"]
+            if v is None:return False
+            return {"gt":v>t,"ge":v>=t,"lt":v<t,"le":v<=t,"eq":math.isclose(v,t,rel_tol=0,abs_tol=1e-9),"ne":not math.isclose(v,t,rel_tol=0,abs_tol=1e-9)}[c["op"]]
+        if not any(all(test(c) for c in g) for g in f["measure_groups"]):return False
     for field in LIST_FIELDS:
         if master and field=="result":continue
         if field=="date":

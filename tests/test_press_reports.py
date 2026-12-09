@@ -234,3 +234,21 @@ def test_today_all_shifts(command):
     actual=p.demo_rows(parsed["filters"])
     expected=[r for r in p.demo_rows({}) if r["started"][:10]==today.isoformat()]
     assert {r["id"] for r in actual}=={r["id"] for r in expected}
+
+
+def test_compound_date_shift_operator_and_numeric():
+    today=date(2026,12,9)
+    q=p.interpret("yesterday C shift today A operator name Demo operator 1",{"mode":"summary"},today)
+    assert q["filters"]["operator"]=="Demo operator 1"
+    assert q["filters"]["date_shift_pairs"]==[{"date":"2026-12-08","shift":"C"},{"date":"2026-12-09","shift":"A"}]
+    q=p.interpret("today all shifts cycle time greater than 30 seconds and LH load between 12 and 13 kN",{"mode":"summary"},today)
+    assert q["filters"]["measure_groups"]==[[{"field":"cycle_seconds","op":"gt","value":30},{"field":"lh_press_load","op":"ge","value":12000},{"field":"lh_press_load","op":"le","value":13000}]]
+    assert "shift" not in q["filters"]
+    all_rows=p.demo_rows({})
+    f=p.interpret("LH distance above 125.5 mm or RH load less than 12250 N")["filters"]
+    actual=p.demo_rows(f)
+    expected=[r for r in all_rows if (r["lh_press_position"] is not None and r["lh_press_position"]>125.5) or (r["rh_press_load"] is not None and r["rh_press_load"]<12250)]
+    assert {r["id"] for r in actual}=={r["id"] for r in expected}
+    assert e.export_excel(actual,"summary",f).startswith(b"PK")
+    with pytest.raises(ValueError):p.interpret("LH load between 13 and 12 kN")
+    with pytest.raises(ValueError):p.filters({"measure_groups":[[{"field":"sql","op":"eq","value":1}]]})
