@@ -100,6 +100,15 @@ def main():
                     page.wait_for_function("document.querySelector('#summaryTable').hidden && !document.querySelector('#displayReport').disabled")
                     assert page.locator("#summaryGraphs").is_visible()
                     page.screenshot(path=str(out/"bearing-nlp-graph.png"))
+                    page.locator("#nlpQuery").fill("Show yesterday shift A")
+                    page.locator("#nlpSend").click()
+                    page.wait_for_function("document.querySelector('#nlpStatus').textContent.includes('shift: A') && !document.querySelector('#nlpSend').disabled")
+                    assert page.locator("#summaryPanel").is_visible()
+                    assert not page.locator("#individualPanel").is_visible()
+                    page.locator("#nlpQuery").fill("View individual report serial DEMO-0015")
+                    page.locator("#nlpSend").click()
+                    page.wait_for_function("!document.querySelector('#individualPanel').hidden && !document.querySelector('#nlpSend').disabled")
+                    assert "DEMO-0015" in page.locator("#generalReport").inner_text()
                     for report_mode in ("reports","summary","spc"):
                         for fmt in ("xlsx","pdf"):
                             selected={"serial":"DEMO-0015"} if report_mode=="reports" else {}

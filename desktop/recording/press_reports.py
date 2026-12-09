@@ -126,16 +126,28 @@ def interpret(query,previous=None,today=None):
     if not isinstance(query,str) or not query.strip() or len(query)>500:raise ValueError("Enter a report request (maximum 500 characters)")
     q=query.strip();low=re.sub(r'"[^"]+"',"",q).lower();today=today or datetime.now(IST).date()
     prior=previous or {}
+    if not isinstance(prior,dict) or prior.get("mode","reports") not in ("reports","summary","spc"):raise ValueError("Invalid report context")
     reuse=bool(re.search(r"\b(same|current report|current summary|current spc|that report|this report|this summary|this spc)\b",low))
-    original=filters(prior.get("filters",{})) if reuse else {}
-    f=dict(original);mode=prior.get("mode","reports") if reuse else "reports"
+    # Page context is independent of filter reuse. Ordinary searches from the
+    # summary or SPC page must not unexpectedly navigate to Individual Report.
+    prior_filters=filters(prior.get("filters",{}))
+    prior_mode=prior.get("mode","reports")
+    original=prior_filters if reuse else {}
+    f=dict(original);mode=prior_mode
+    explicit_individual=bool(re.search(r"\b(individual|single|detail(?:ed)?|specific)\s+(?:test\s+)?report\b|\bopen\s+(?:the\s+)?individual\b",low))
+    explicit_summary=bool(re.search(r"\b(summary|production summary)\b",low))
+    explicit_spc=bool(re.search(r"\b(spc|control charts?|capability|cpk)\b",low))
+    # Preserve context for an action-only or display-only follow-up.
+    action_only=bool(re.fullmatch(r"(?:please\s+)?(?:export|download|save|print|generate|show|create|view)\s+(?:(?:the|as|to|in|a|an|and|or)\s+|(?:excel|xlsx|pdf|graphs?|charts?|tables?|print)\b[\s,]*)+\s*[.!]?",low))
+    if action_only and previous:
+        reuse=True;original=prior_filters;f=dict(original)
     actions=[action for pattern,action in ((r"\b(excel|xlsx)\b","xlsx"),(r"\bpdf\b","pdf"),(r"\bprint\b","print")) if re.search(pattern,low)]
     is_graph=bool(re.search(r"\b(graphs?|charts?|plot)\b",low))
     is_table=bool(re.search(r"\b(tables?|tabular)\b",low))
     if is_graph or is_table:
         f["presentation"]="both" if is_graph and is_table else "graph" if is_graph else "table"
-        if not reuse or mode=="reports":mode="summary"
-    if re.search(r"\b(summary|production|statistics|average|compare|trend|rejection rate)\b",low):mode="summary"
+        if mode=="reports":mode="summary"
+    if explicit_summary or (mode!="spc" and re.search(r"\b(production|statistics|average|compare|trend|rejection rate)\b",low)):mode="summary"
     pieces=re.split(r"\b(include|including|exclude|excluding|except|without)\b",q,flags=re.I)
     base=pieces[0]
     clauses=[("base",base)]+[("exclude" if pieces[i].lower() in ("exclude","excluding","except","without") else "include",pieces[i+1]) for i in range(1,len(pieces),2)]
@@ -191,7 +203,18 @@ def interpret(query,previous=None,today=None):
     for side in ("lh","rh"):
         for kind in ("position","load"):
             if re.search(r"\b"+side+r"\b",low) and kind in low:f["metric"]=side+"_press_"+kind
-    if re.search(r"\b(spc|control chart|capability|cpk)\b",low) or (is_graph and "metric" in f):mode="spc"
+    if explicit_individual:mode="reports"
+    elif explicit_spc or (is_graph and "metric" in f):mode="spc"
+    elif explicit_summary:mode="summary"
+    if mode=="summary" and not explicit_spc and not explicit_individual:
+        for k in ("group_by","presentation"):
+            if k not in f and k in prior_filters and prior_mode=="summary":f[k]=prior_filters[k]
+    elif mode=="spc" and prior_mode=="spc":
+        for k in ("metric","presentation"):
+            if k not in f and k in prior_filters:f[k]=prior_filters[k]
+        if f.get("metric")==prior_filters.get("metric"):
+            for k in ("lsl","usl"):
+                if k not in f and k in prior_filters:f[k]=prior_filters[k]
     if mode not in ("reports","summary","spc"):raise ValueError("Invalid report mode")
     if not f and not actions and not reuse and not re.search(r"\b(report|reports|summary|production|all|spc|trend|statistics)\b",low):
         raise ValueError("Try a serial, model, date, shift, result or summary request")

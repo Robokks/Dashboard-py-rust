@@ -138,3 +138,22 @@ def test_nlp_action_words_and_date_connectors():
     assert q["filters"]=={"from_date":"2026-12-01","to_date":"2026-12-09","include_shift":["A","B"]}
     assert p.interpret("Generate graph pass rate by shift",today=today)["filters"]=={"presentation":"graph","group_by":"shift"}
     with pytest.raises(ValueError):p.interpret("Show between yesterday",today=today)
+
+
+def test_nlp_preserves_active_page_and_explicit_navigation():
+    today=date(2026,12,9)
+    ctx={"mode":"summary","filters":{"group_by":"shift","presentation":"both","from_date":"2026-12-01","to_date":"2026-12-09"}}
+    q=p.interpret("Show yesterday shift A",ctx,today)
+    assert q["mode"]=="summary" and q["filters"]["shift"]=="A"
+    assert q["filters"]["from_date"]==q["filters"]["to_date"]=="2026-12-08"
+    assert q["filters"]["group_by"]=="shift"
+    assert p.interpret("Find serial DEMO-0015",ctx,today)["mode"]=="summary"
+    assert p.interpret("View individual report serial DEMO-0015",ctx,today)["mode"]=="reports"
+    assert p.interpret("Show LH position SPC",ctx,today)["mode"]=="spc"
+    assert p.interpret("Export PDF",ctx,today)["reuse"]
+    assert p.interpret("Export PDF",ctx,today)["filters"]==ctx["filters"]
+    assert p.interpret("Generate table",ctx,today)["filters"]["from_date"]=="2026-12-01"
+    spc={"mode":"spc","filters":{"metric":"lh_press_load","lsl":12000,"usl":13000}}
+    q=p.interpret("Show yesterday shift B",spc,today)
+    assert q["mode"]=="spc" and q["filters"]["metric"]=="lh_press_load" and q["filters"]["lsl"]==12000
+    assert p.interpret("Show summary",spc,today)["mode"]=="summary"
