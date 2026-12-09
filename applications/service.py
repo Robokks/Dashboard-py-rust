@@ -16,7 +16,7 @@ from desktop.security.audit import Audit
 from desktop.security.project_lock import ProjectLock
 from desktop.storage import open_storage
 from desktop.storage.connection import load as load_database
-from desktop.recording import viewers, press_reports, report_exports
+from desktop.recording import viewers, press_reports, report_exports, report_paths
 
 ROOT=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parents[1]))
 APPS={
@@ -199,7 +199,7 @@ def create_app(kind, native_session=None):
                 if fmt=="pdf" and mode=="reports" and len(rows)>1000:raise ValueError("Narrow PDF export to at most 1000 tests")
                 content=(report_exports.export_excel if fmt=="xlsx" else report_exports.export_pdf)(rows,mode,{**f,"demo_data":"SYNTHETIC - NOT FOR PRODUCTION"} if a.get("demo") is True else f)
             except ValueError as e:raise HTTPException(400,str(e)) from e
-            return Response(content,media_type="application/pdf" if fmt=="pdf" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":f"attachment; filename={'DEMO_' if a.get('demo') is True else ''}bearing_{mode}.{fmt}"})
+            return Response(content,media_type="application/pdf" if fmt=="pdf" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":f"attachment; filename={report_paths.export_filename(rows,mode,f,fmt,a.get('demo') is True)}"})
         @app.get("/api/reports/{uid}")
         def detail(uid:str,user=Depends(require)):
             data=read("detail",uid)
@@ -212,7 +212,7 @@ def create_app(kind, native_session=None):
                 content=report_exports.export_excel([data["inspection"]],"reports",{});mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             elif fmt=="pdf":content=report_exports.export_pdf([data["inspection"]],"reports",{});mime="application/pdf"
             else:raise HTTPException(400,"Unknown export format")
-            return Response(content,media_type=mime,headers={"Content-Disposition":f"attachment; filename=report.{fmt}"})
+            return Response(content,media_type=mime,headers={"Content-Disposition":f"attachment; filename={report_paths.export_filename([data['inspection']],'reports',{},fmt)}"})
 
     if kind=="data_viewer":
         @app.get("/api/logs")
