@@ -252,22 +252,47 @@ def summary(rows,raw):
             "repeated_serials":sum(n>1 for n in repeats.values())}
 
 
-def demo_rows(raw):
-    """Deterministic synthetic records, never stored in the production database."""
-    f=filters(raw);today=datetime.now(IST).date();rows=[]
-    for i in range(90):
+# Generate once per calendar day per process. The SQLite database is private to
+# the demo request, never attached to or persisted in a production database.
+from functools import lru_cache
+import json
+
+@lru_cache(maxsize=2)
+def demo_seed(today):
+    now=datetime.now(IST);master=[];reports=[]
+    for i in range(315):
         day=today-timedelta(days=i//15)
-        started=datetime.combine(day,datetime.min.time(),IST)+timedelta(hours=6+(i%3)*8,minutes=(i%15)*3)
-        ended=started+timedelta(seconds=25+i%8)
+        j=i%15
+        midnight=datetime.combine(day,datetime.min.time(),IST)
+        if day==today:
+            # Fill the elapsed portion of today, never produce future timestamps.
+            elapsed=max(0,(now-midnight).total_seconds()-60)
+            started=midnight+timedelta(seconds=elapsed*(j+1)/16)
+        else:
+            started=midnight+timedelta(hours=6+(j%3)*8,minutes=(j//3)*17)
+        ended=min(started+timedelta(seconds=25+i%8),now) if day==today else started+timedelta(seconds=25+i%8)
+        hour=started.hour;shift="A" if 6<=hour<14 else "B" if 14<=hour<22 else "C"
+        model=f"DEMO-MODEL-{i%3+1}"
         lh="NOT OK" if i%17==0 else "OK";rh="NOT OK" if i%23==0 else "OK"
-        r={"id":"demo-"+str(i),"serial":f"DEMO-{i+1:04}","model":f"DEMO-MODEL-{i%3+1}","part":"DEMO-PART","operator":f"Demo operator {i%3+1}","shift":"ABC"[i%3],"repeat_no":0,
-           "started":started.isoformat(),"ended":ended.isoformat(),"cycle_seconds":(ended-started).total_seconds(),"lh_result":lh,"rh_result":rh,"overall_result":"OK" if lh==rh=="OK" else "NOT OK",
-           "lh_press_position":round(125.4+.15*math.sin(i*1.7)+(.65 if i%17==0 else 0),3),
-           "rh_press_position":round(125.3+.13*math.cos(i*1.2),3),
-           "lh_press_load":round(12450+200*math.sin(i*.8)+(750 if i%17==0 else 0),2),
-           "rh_press_load":round(12380+180*math.cos(i*1.1)+(600 if i%23==0 else 0),2)}
-        ds=started.date().isoformat()
-        if ds<f.get("from_date","") or ds>f.get("to_date","9999-12-31"):continue
-        if any(str(r.get("overall_result" if k=="result" else k)).casefold()!=str(f[k]).casefold() for k in ("serial","model","shift","operator","result","repeat_no") if k in f):continue
-        if matches_lists(r,f):rows.append(r)
-    return sorted(rows,key=lambda r:r["started"],reverse=True)
+        uid="demo-"+str(i);serial=f"DEMO-{i+1:04}"
+        a=started.astimezone(timezone.utc).isoformat();z=ended.astimezone(timezone.utc).isoformat()
+        master.append((uid,"demo-request-"+str(i),serial,0,"DEMO-PART",model,f"Demo operator {i%3+1}",shift,a,z))
+        values={"lh_result":lh,"rh_result":rh,"overall_result":"OK" if lh==rh=="OK" else "NOT OK",
+            "lh_press_position":round(125.4+.15*math.sin(i*1.7)+(.65 if i%17==0 else 0),3),
+            "rh_press_position":round(125.3+.13*math.cos(i*1.2),3),
+            "lh_press_load":round(12450+200*math.sin(i*.8)+(750 if i%17==0 else 0),2),
+            "rh_press_load":round(12380+180*math.cos(i*1.1)+(600 if i%23==0 else 0),2)}
+        reports.append(("demo-report-"+str(i),uid,z,json.dumps({"report_sources":values})))
+    return tuple(master),tuple(reports)
+
+def demo_rows(raw):
+    """Seed an isolated SQLite in-memory database, then use the real report query."""
+    from ..storage.store import Store
+    master,reports=demo_seed(datetime.now(IST).date())
+    store=Store(":memory:")
+    try:
+        with store.db:
+            store.db.executemany("INSERT INTO master VALUES(?,?,?,?,?,?,?,?,?,?)",master)
+            store.db.executemany("INSERT INTO report VALUES(?,?,?,?)",reports)
+        return query(store,raw)
+    finally:store.close()
