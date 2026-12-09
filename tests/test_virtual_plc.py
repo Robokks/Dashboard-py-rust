@@ -63,6 +63,7 @@ def test_dashboard_lifecycle_over_real_slmp(tmp_path,monkeypatch):
     try:
         with TestClient(app) as c:
             assert c.post("/api/login",json={"name":"admin","password":"virtual-test-password"}).status_code==200
+            assert c.put("/api/operators",json={"operators":[{"id":"OP-001","name":"Demo operator 1"}]}).status_code==200
             real_config=deepcopy(config);real_config["engine"]="real_slmp";real_config["slmp"]={"ip":"192.168.5.1","port":5000}
             assert c.put("/api/plc/connection/draft",json=real_config).status_code==200
             connection=c.get("/api/plc/connection").json()
@@ -145,7 +146,6 @@ def test_dashboard_lifecycle_over_real_slmp(tmp_path,monkeypatch):
             time.sleep(.15);assert memory.writes==before
             memory.online=True;wait(c,lambda s:s["read_healthy"])
             assert c.post("/api/users",json={"name":"operator1","password":"operator-password","role":"Operator","permissions":["view","simulate"]}).status_code==200
-            assert c.put("/api/operators",json={"operators":[{"id":"OP-001","name":"Demo operator 1"}]}).status_code==200
             login=c.post("/api/login",json={"name":"operator1","password":"operator-password"})
             assert login.status_code==200 and login.json()["operator_required"]
             assert c.get("/api/state").status_code==401
