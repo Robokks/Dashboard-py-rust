@@ -8,7 +8,7 @@ import json
 import os
 import time
 from pathlib import Path
-from PySide6.QtCore import QLockFile,QTimer
+from PySide6.QtCore import QLockFile,QTimer,Qt
 from PySide6.QtNetwork import QLocalServer,QLocalSocket
 
 MAX_MESSAGE=4096
@@ -112,7 +112,7 @@ class InstanceGate:
 
 def foreground(window):
     if window is None:return
-    if window.isMinimized():window.setWindowState(window.windowState() & ~window.windowState().__class__.WindowMinimized)
+    if window.isMinimized():window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
     else:window.show()
     window.raise_();window.activateWindow()
     # Windows can refuse focus theft; Qt will still restore/raise the window.

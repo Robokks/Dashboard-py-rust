@@ -98,6 +98,10 @@ jobs:
       - run: python -m pip install -r desktop/requirements.txt playwright bandit pip-audit
       - run: python -m playwright install chromium
       - run: python -m qa.standalone_gui
+      - name: Native desktop session and duplicate-launch qualification
+        if: success() || failure()
+        timeout-minutes: 8
+        run: python -m qa.native_session_smoke
       - if: always()
         run: python -c "from pathlib import Path; Path('qa-results').mkdir(exist_ok=True)"
       - if: always()
