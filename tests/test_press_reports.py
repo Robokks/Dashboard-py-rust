@@ -222,3 +222,15 @@ def test_demo_contains_not_tested():
     assert len(rows)==315 and s["counts"]["not_tested"]>0
     assert sum(s["counts"][k] for k in ("ok","nok","unknown","incomplete","not_tested"))==315
     assert all(r["cycle_seconds"] is None for r in rows if r["overall_result"]=="Not tested")
+
+@pytest.mark.parametrize("command",["today all shifts","all shifts today","today shift all","today every shift","today all shift summary report"])
+def test_today_all_shifts(command):
+    from datetime import datetime
+    today=datetime.now(p.IST).date()
+    ctx={"mode":"summary","filters":{"shift":"B","exclude_shift":["C"]}}
+    parsed=p.interpret(command,ctx,today)
+    assert parsed["mode"]=="summary"
+    assert parsed["filters"]=={"from_date":today.isoformat(),"to_date":today.isoformat()}
+    actual=p.demo_rows(parsed["filters"])
+    expected=[r for r in p.demo_rows({}) if r["started"][:10]==today.isoformat()]
+    assert {r["id"] for r in actual}=={r["id"] for r in expected}

@@ -114,6 +114,15 @@ def main():
                     assert page.locator("#drillTest option").count()==len(expected)
                     assert all("Shift B" in label for label in page.locator("#drillTest option").all_text_contents())
                     page.screenshot(path=str(out/"bearing-nlp-reverse-shift.png"))
+                    page.locator("#nlpQuery").fill("today all shifts")
+                    page.locator("#nlpSend").click()
+                    page.wait_for_function("document.querySelector('#nlpStatus').textContent.includes('matches') && !document.querySelector('#nlpSend').disabled")
+                    assert page.locator("#summaryPanel").is_visible()
+                    assert page.locator("#reportShift").input_value()==""
+                    expected_all=page.request.post(url+"/api/reports/query",data={"filters":{"from_date":page.locator("#fromDate").input_value(),"to_date":page.locator("#toDate").input_value()},"demo":True}).json()["rows"]
+                    assert page.locator("#matchCount").inner_text()==str(len(expected_all))+" matching tests"
+                    assert page.locator("#drillTest option").count()==len(expected_all)
+                    page.screenshot(path=str(out/"bearing-nlp-all-shifts.png"))
                     previous_count=page.locator("#matchCount").inner_text()
                     page.locator("#nlpQuery").fill("Find serial x' OR 1=1 --")
                     page.locator("#nlpSend").click()

@@ -134,6 +134,13 @@ def interpret(query,previous=None,today=None):
     for i in range(0,len(chunks),2):
         chunks[i]=re.sub(r"\b([ABC](?:\s*(?:,|and\b|or\b|/|&)\s*[ABC])*)\s+shifts?\b",r"shift \1",chunks[i],flags=re.I)
     q="".join(chunks)
+    # "All shifts" is an explicit wildcard, not an incomplete shift filter.
+    all_shifts=bool(re.search(r"\b(?:all\s+shifts?|shifts?\s+all|every\s+shift)\b",re.sub(r'"[^"]*"',"",q),re.I))
+    if all_shifts:
+        chunks=re.split(r'("[^"]*")',q)
+        for i in range(0,len(chunks),2):
+            chunks[i]=re.sub(r"\b(?:all\s+shifts?|shifts?\s+all|every\s+shift)\b","all",chunks[i],flags=re.I)
+        q="".join(chunks)
     low=re.sub(r'"[^"]+"',"",q).lower();today=today or datetime.now(IST).date()
     # Reject SQL-shaped commands rather than silently interpreting them as broad
     # report requests. This is UX validation, not the SQL injection boundary:
@@ -237,6 +244,8 @@ def interpret(query,previous=None,today=None):
         if f.get("metric")==prior_filters.get("metric"):
             for k in ("lsl","usl"):
                 if k not in f and k in prior_filters:f[k]=prior_filters[k]
+    if all_shifts:
+        for k in ("shift","include_shift","exclude_shift","date_shift_pairs"):f.pop(k,None)
     if mode not in ("reports","summary","spc"):raise ValueError("Invalid report mode")
     if not f and not actions and not reuse and not re.search(r"\b(report|reports|summary|production|all|spc|trend|statistics)\b",low):
         raise ValueError("Try a serial, model, date, shift, result or summary request")
