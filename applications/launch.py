@@ -16,6 +16,7 @@ from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngin
 from desktop.native_window import FixedScaleWindow
 from .service import APPS, ROOT, create_app
 from desktop.configuration.profile import load_profile
+from desktop.recording.report_paths import suggested_destination
 from desktop.security.native_instance import InstanceGate,project_identity,request_local,foreground
 from desktop.security.native_sessions import ViewerDelegation
 
@@ -59,7 +60,16 @@ class Window(FixedScaleWindow):
             self.load(request)
         else:self.load(QUrl(f"http://127.0.0.1:{self.port}/"))
     def save_export(self,request):
-        name,_=QFileDialog.getSaveFileName(self,"Save export",request.suggestedFileName())
+        suggested=request.suggestedFileName()
+        if self.url().path()=="/tools/reports":
+            try:
+                destination=suggested_destination(load_profile(ROOT)["id"],suggested)
+                if destination is not None:suggested=str(destination)
+            except OSError as exc:
+                request.cancel()
+                QMessageBox.warning(self,"Report export",f"Unable to create report folder: {exc}")
+                return
+        name,_=QFileDialog.getSaveFileName(self,"Save export",suggested)
         if not name:request.cancel();return
         path=Path(name)
         request.setDownloadDirectory(str(path.parent))
