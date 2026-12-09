@@ -146,7 +146,7 @@ async function search(f=readFilters(),next=mode,{automatic=false}={}){cancelFilt
     finally{if(id===request){busy=false;queryAbort=null;controls()}}
 }
 async function exportFile(fmt,scope='selected'){if(!demo&&mode==='reports'&&scope==='selected'&&selected){download('/api/reports/'+encodeURIComponent(selected.id)+'/export/'+fmt);return}
-const response=await fetch('/api/reports/bulk/'+fmt,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({filters:demo&&mode==='reports'&&scope==='selected'&&selected?{serial:selected.serial,repeat_no:selected.repeat_no}:activeFilters,mode,demo})});if(!response.ok){let msg='Export failed';try{msg=(await response.json()).detail||msg}catch{}throw Error(msg)}const url=URL.createObjectURL(await response.blob());const a=node('a');a.href=url;a.download=(demo?'DEMO_':'')+'bearing_'+mode+'.'+fmt;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000)}
+const response=await fetch('/api/reports/bulk/'+fmt,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({filters:demo&&mode==='reports'&&scope==='selected'&&selected?{serial:selected.serial,repeat_no:selected.repeat_no}:activeFilters,mode,demo})});if(!response.ok){let msg='Export failed';try{msg=(await response.json()).detail||msg}catch{}throw Error(msg)}const url=URL.createObjectURL(await response.blob());const a=node('a');a.href=url;const filename=response.headers.get('Content-Disposition')?.match(/filename=([A-Za-z0-9_.-]+)/)?.[1];a.download=filename||(demo?'DEMO_':'')+'bearing_'+mode+'.'+fmt;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000)}
 function printReport(){window.print()}
 $('reportRepeat').onchange=()=>renderIndividual(rows.find(r=>r.id===$('reportRepeat').value));
 
