@@ -153,7 +153,7 @@ def create_app(kind):
         @app.post("/api/reports/query")
         def report_query(a:dict,user=Depends(require)):
             try:
-                f=press_reports.filters(a.get("filters",{}));rows=query_rows(f)
+                f=press_reports.filters(a.get("filters",{}));rows=press_reports.demo_rows(f) if a.get('demo') is True else query_rows(f)
                 return {"rows":rows,"summary":press_reports.summary(rows,f)}
             except ValueError as e:raise HTTPException(400,str(e)) from e
         @app.post("/api/reports/nlp")
@@ -166,11 +166,11 @@ def create_app(kind):
             try:
                 f=press_reports.filters(a.get("filters",{}));mode=a.get("mode","reports")
                 if mode not in ("reports","summary"):raise ValueError("Invalid report mode")
-                rows=query_rows(f)
+                rows=press_reports.demo_rows(f) if a.get('demo') is True else query_rows(f)
                 if fmt=="pdf" and mode=="reports" and len(rows)>1000:raise ValueError("Narrow PDF export to at most 1000 tests")
-                content=(report_exports.export_excel if fmt=="xlsx" else report_exports.export_pdf)(rows,mode,f)
+                content=(report_exports.export_excel if fmt=="xlsx" else report_exports.export_pdf)(rows,mode,{**f,"demo_data":"SYNTHETIC - NOT FOR PRODUCTION"} if a.get("demo") is True else f)
             except ValueError as e:raise HTTPException(400,str(e)) from e
-            return Response(content,media_type="application/pdf" if fmt=="pdf" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":f"attachment; filename=bearing_{mode}.{fmt}"})
+            return Response(content,media_type="application/pdf" if fmt=="pdf" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":f"attachment; filename={'DEMO_' if a.get('demo') is True else ''}bearing_{mode}.{fmt}"})
         @app.get("/api/reports/{uid}")
         def detail(uid:str,user=Depends(require)):
             data=read("detail",uid)

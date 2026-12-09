@@ -68,6 +68,11 @@ def main():
                     assert page.locator("#productionGraph svg").count()==1
                     assert page.locator("#spcGraphs svg").count()==4
                     page.screenshot(path=str(out/"bearing-summary-spc.png"))
+                    page.locator("#demoToggle").click()
+                    page.wait_for_function("document.querySelector('#matchCount').textContent==='90 matching tests'")
+                    assert page.locator("#demoBanner").is_visible()
+                    assert page.locator("#displayReport").is_in_viewport() if hasattr(page.locator("#displayReport"),"is_in_viewport") else page.locator("#displayReport").is_visible()
+                    page.screenshot(path=str(out/"bearing-summary-demo.png"))
                 page.screenshot(path=str(out/(kind+".png")))
                 page.locator("#closeTool").click();page.wait_for_url("**/login")
                 assert not errors,errors

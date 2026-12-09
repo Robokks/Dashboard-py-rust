@@ -1403,7 +1403,7 @@ async def report_query(a:dict,user=Depends(require("reports"))):
     r=app.state.runtime
     try:
         f=press_reports.filters(a.get("filters",{}))
-        rows=await r.db(press_reports.query,r.store,f)
+        rows=press_reports.demo_rows(f) if a.get('demo') is True else await r.db(press_reports.query,r.store,f)
         return {"rows":rows,"summary":press_reports.summary(rows,f)}
     except ValueError as e:raise HTTPException(400,str(e)) from e
 
@@ -1419,11 +1419,11 @@ async def report_bulk(fmt:str,a:dict,user=Depends(require("reports"))):
     try:
         f=press_reports.filters(a.get("filters",{}));mode=a.get("mode","reports")
         if mode not in ("reports","summary"):raise ValueError("Invalid report mode")
-        rows=await r.db(press_reports.query,r.store,f)
+        rows=press_reports.demo_rows(f) if a.get('demo') is True else await r.db(press_reports.query,r.store,f)
         if fmt=="pdf" and mode=="reports" and len(rows)>1000:raise ValueError("Narrow PDF export to at most 1000 tests")
-        content=await asyncio.to_thread(report_exports.export_excel if fmt=="xlsx" else report_exports.export_pdf,rows,mode,f)
+        content=await asyncio.to_thread(report_exports.export_excel if fmt=="xlsx" else report_exports.export_pdf,rows,mode,{**f,"demo_data":"SYNTHETIC - NOT FOR PRODUCTION"} if a.get("demo") is True else f)
     except ValueError as e:raise HTTPException(400,str(e)) from e
-    return Response(content,media_type="application/pdf" if fmt=="pdf" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":f"attachment; filename=bearing_{mode}.{fmt}"})
+    return Response(content,media_type="application/pdf" if fmt=="pdf" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":f"attachment; filename={'DEMO_' if a.get('demo') is True else ''}bearing_{mode}.{fmt}"})
 
 @app.get("/api/reports/{uid}")
 async def detail(uid:str,user=Depends(require("reports"))):

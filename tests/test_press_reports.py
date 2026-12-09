@@ -67,3 +67,15 @@ def test_ist_date_boundary(tmp_path):
             store.db.execute("UPDATE master SET started=? WHERE id=?",("2026-12-08T18:30:00+00:00",b["id"]))
         assert [x["serial"] for x in p.query(store,{"from_date":"2026-12-09","to_date":"2026-12-09"})]==["B"]
     finally:store.close()
+
+
+def test_demo_data_isolated_and_filtered(tmp_path):
+    store=Store(tmp_path/"sim.sqlite")
+    try:
+        rows=p.demo_rows({})
+        assert len(rows)==90 and len(p.demo_rows({"model":"DEMO-MODEL-1"}))==30
+        assert all(r["id"].startswith("demo-") for r in rows)
+        assert p.query(store,{})==[]
+        assert e.export_pdf(rows,"summary",{"demo_data":"SYNTHETIC - NOT FOR PRODUCTION"}).startswith(b"%PDF")
+        assert e.export_excel(rows,"summary",{"demo_data":"SYNTHETIC - NOT FOR PRODUCTION"}).startswith(b"PK")
+    finally:store.close()

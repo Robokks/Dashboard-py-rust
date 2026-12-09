@@ -112,7 +112,7 @@ def interpret(query,previous=None,today=None):
     for group in ("date","shift","model","operator"):
         if re.search(r"\b"+group+r"[- ]wise\b|\bby "+group+r"\b",low):
             f["group_by"]=group
-            if f.get(group,"").lower()=="wise":f.pop(group,None)
+            if f.get(group,"").lower().lstrip("-")=="wise":f.pop(group,None)
             mode="summary"
     m=re.search(r"\brepeat(?:\s+number)?\s+(\d+)\b",low)
     if m:f["repeat_no"]=int(m.group(1))
@@ -163,3 +163,24 @@ def summary(rows,raw):
             "side_results":{side:dict(Counter(r[side+"_result"] for r in rows)) for side in ("lh","rh")},
             "cycle_seconds":{"min":min(cycles) if cycles else None,"max":max(cycles) if cycles else None,"mean":statistics.mean(cycles) if cycles else None},
             "repeated_serials":sum(n>1 for n in repeats.values())}
+
+
+def demo_rows(raw):
+    """Deterministic synthetic records, never stored in the production database."""
+    f=filters(raw);today=datetime.now(IST).date();rows=[]
+    for i in range(90):
+        day=today-timedelta(days=i//15)
+        started=datetime.combine(day,datetime.min.time(),IST)+timedelta(hours=6+(i%3)*8,minutes=(i%15)*3)
+        ended=started+timedelta(seconds=25+i%8)
+        lh="NOT OK" if i%17==0 else "OK";rh="NOT OK" if i%23==0 else "OK"
+        r={"id":"demo-"+str(i),"serial":f"DEMO-{i+1:04}","model":f"DEMO-MODEL-{i%3+1}","part":"DEMO-PART","operator":f"Demo operator {i%3+1}","shift":"ABC"[i%3],"repeat_no":0,
+           "started":started.isoformat(),"ended":ended.isoformat(),"cycle_seconds":(ended-started).total_seconds(),"lh_result":lh,"rh_result":rh,"overall_result":"OK" if lh==rh=="OK" else "NOT OK",
+           "lh_press_position":round(125.4+.15*math.sin(i*1.7)+(.65 if i%17==0 else 0),3),
+           "rh_press_position":round(125.3+.13*math.cos(i*1.2),3),
+           "lh_press_load":round(12450+200*math.sin(i*.8)+(750 if i%17==0 else 0),2),
+           "rh_press_load":round(12380+180*math.cos(i*1.1)+(600 if i%23==0 else 0),2)}
+        ds=started.date().isoformat()
+        if ds<f.get("from_date","") or ds>f.get("to_date","9999-12-31"):continue
+        if any(str(r.get("overall_result" if k=="result" else k)).casefold()!=str(f[k]).casefold() for k in ("serial","model","shift","operator","result","repeat_no") if k in f):continue
+        rows.append(r)
+    return sorted(rows,key=lambda r:r["started"],reverse=True)

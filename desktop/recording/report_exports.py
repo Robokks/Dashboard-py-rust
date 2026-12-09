@@ -31,7 +31,7 @@ def fill_sheet(book,name,headers,rows):
 def export_excel(rows,mode,filters):
     book=Workbook();book.remove(book.active)
     if mode=="summary":
-        s=summary(rows,filters);c=s["counts"]
+        s=summary(rows,{k:v for k,v in filters.items() if k!='demo_data'});c=s["counts"]
         fill_sheet(book,"Summary",["Metric","Value"],[[k,v] for k,v in c.items()]+[["Repeated serials",s["repeated_serials"]]]+[[f"Cycle {k} (s)",v] for k,v in s["cycle_seconds"].items()])
         gs=fill_sheet(book,"Production",["Group","Total","OK","NOT OK","Unknown","Incomplete","Pass %"],[[g[k] for k in ("label","total","ok","nok","unknown","incomplete","pass_rate")] for g in s["groups"]])
         if s["groups"]:
@@ -87,9 +87,10 @@ def export_pdf(rows,mode,filters):
         t=Table([[para(v) for v in head]]+[[para(v) for v in r] for r in data],colWidths=widths,repeatRows=1,hAlign="LEFT")
         t.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#DCE8F3")),("VALIGN",(0,0),(-1,-1),"TOP"),("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#F4F7FA")]),("GRID",(0,0),(-1,-1),.3,colors.HexColor("#D1D5DB"))]))
         story.extend([t,Spacer(1,10)])
+    if filters.get("demo_data"):story.append(Paragraph("DEMO DATA - SYNTHETIC - NOT FOR PRODUCTION",styles["Heading1"]))
     story.append(Paragraph(escape("Selection: "+(", ".join(f"{k}: {v}" for k,v in filters.items()) or "All matching tests")),body))
     if mode=="summary":
-        s=summary(rows,filters);c=s["counts"];table(["Total","OK","NOT OK","Unknown","Incomplete","Pass %"],[[c[k] for k in ("total","ok","nok","unknown","incomplete","pass_rate")]])
+        s=summary(rows,{k:v for k,v in filters.items() if k!='demo_data'});c=s["counts"];table(["Total","OK","NOT OK","Unknown","Incomplete","Pass %"],[[c[k] for k in ("total","ok","nok","unknown","incomplete","pass_rate")]])
         story.append(production_chart(s["groups"]))
         table(["Group","Total","OK","NOT OK","Unknown","Incomplete","Pass %"],[[g[k] for k in ("label","total","ok","nok","unknown","incomplete","pass_rate")] for g in s["groups"]])
         for m in s["measurements"].values():
