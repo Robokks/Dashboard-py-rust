@@ -20,7 +20,7 @@ from .recording.logging_engine import LoggingEngine
 from .operator.workflow import choose_recipe, PopupManager, sequence_available, PLCResetCommand
 from .operator.popup_config import normalize_popups, MEDIA_TYPES, operator_popup, resolve_media, validate_button_binding, validate_popup_bindings
 from .security.audit import Audit
-from .recording import viewers, press_reports
+from .recording import viewers, press_reports, report_exports
 from fastapi import Request, Response, Depends
 from fastapi.responses import JSONResponse
 import sqlite3
@@ -1398,18 +1398,45 @@ async def delete_user(a:dict,user=Depends(require("users"))):
 async def reports(user=Depends(require("reports"))):
     r=app.state.runtime;return await r.db(r.store.history)
 
+@app.post("/api/reports/query")
+async def report_query(a:dict,user=Depends(require("reports"))):
+    r=app.state.runtime
+    try:
+        f=press_reports.filters(a.get("filters",{}))
+        rows=await r.db(press_reports.query,r.store,f)
+        return {"rows":rows,"summary":press_reports.summary(rows,f)}
+    except ValueError as e:raise HTTPException(400,str(e)) from e
+
+@app.post("/api/reports/nlp")
+async def report_nlp(a:dict,user=Depends(require("reports"))):
+    try:return press_reports.interpret(a.get("query"),a.get("previous"))
+    except (ValueError,TypeError,AttributeError) as e:raise HTTPException(400,"Invalid report request: "+str(e)) from e
+
+@app.post("/api/reports/bulk/{fmt}")
+async def report_bulk(fmt:str,a:dict,user=Depends(require("reports"))):
+    if fmt not in ("xlsx","pdf"):raise HTTPException(400,"Unknown export format")
+    r=app.state.runtime
+    try:
+        f=press_reports.filters(a.get("filters",{}));mode=a.get("mode","reports")
+        if mode not in ("reports","summary"):raise ValueError("Invalid report mode")
+        rows=await r.db(press_reports.query,r.store,f)
+        if fmt=="pdf" and mode=="reports" and len(rows)>1000:raise ValueError("Narrow PDF export to at most 1000 tests")
+        content=await asyncio.to_thread(report_exports.export_excel if fmt=="xlsx" else report_exports.export_pdf,rows,mode,f)
+    except ValueError as e:raise HTTPException(400,str(e)) from e
+    return Response(content,media_type="application/pdf" if fmt=="pdf" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":f"attachment; filename=bearing_{mode}.{fmt}"})
+
 @app.get("/api/reports/{uid}")
 async def detail(uid:str,user=Depends(require("reports"))):
     r=app.state.runtime;data=await r.db(r.store.detail,uid)
     if data is None:raise HTTPException(404,"Not found")
-    return data
+    return {**data,"inspection":press_reports.inspection(data)}
 
 @app.get("/api/reports/{uid}/export/{fmt}")
 async def report_export(uid:str,fmt:str,user=Depends(require("reports"))):
     data=await detail(uid,user)
     if fmt=="xlsx":
-        content=await asyncio.to_thread(viewers.excel,["Section","Parameter","Value"],viewers.report_rows(data));mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    elif fmt=="pdf":content=await asyncio.to_thread(viewers.pdf,data);mime="application/pdf"
+        content=await asyncio.to_thread(report_exports.export_excel,[data["inspection"]],"reports",{});mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    elif fmt=="pdf":content=await asyncio.to_thread(report_exports.export_pdf,[data["inspection"]],"reports",{});mime="application/pdf"
     else:raise HTTPException(400,"Unknown export format")
     return Response(content,media_type=mime,headers={"Content-Disposition":f"attachment; filename=report.{fmt}"})
 

@@ -15,7 +15,7 @@ from desktop.security.audit import Audit
 from desktop.security.project_lock import ProjectLock
 from desktop.storage import open_storage
 from desktop.storage.connection import load as load_database
-from desktop.recording import viewers
+from desktop.recording import viewers, press_reports, report_exports
 
 ROOT=Path(__file__).resolve().parents[1]
 APPS={
@@ -143,17 +143,45 @@ def create_app(kind):
             except Exception:raise HTTPException(503,"Report database unavailable; check read-only connection") from None
         @app.get("/api/reports")
         def reports(user=Depends(require)):return read("history")
+        def query_rows(f):
+            layout=app.state.layout;cfg=load_database(layout.folder("settings"))
+            try:
+                with closing(open_storage(layout.folder("database")/"sim.sqlite",cfg["backend"],read_only=True,rollover_mb=cfg["rollover_mb"])) as repo:
+                    return press_reports.query(repo,f)
+            except ValueError:raise
+            except Exception:raise HTTPException(503,"Report database unavailable") from None
+        @app.post("/api/reports/query")
+        def report_query(a:dict,user=Depends(require)):
+            try:
+                f=press_reports.filters(a.get("filters",{}));rows=query_rows(f)
+                return {"rows":rows,"summary":press_reports.summary(rows,f)}
+            except ValueError as e:raise HTTPException(400,str(e)) from e
+        @app.post("/api/reports/nlp")
+        def report_nlp(a:dict,user=Depends(require)):
+            try:return press_reports.interpret(a.get("query"),a.get("previous"))
+            except (ValueError,TypeError,AttributeError) as e:raise HTTPException(400,"Invalid report request: "+str(e)) from e
+        @app.post("/api/reports/bulk/{fmt}")
+        def report_bulk(fmt:str,a:dict,user=Depends(require)):
+            if fmt not in ("xlsx","pdf"):raise HTTPException(400,"Unknown export format")
+            try:
+                f=press_reports.filters(a.get("filters",{}));mode=a.get("mode","reports")
+                if mode not in ("reports","summary"):raise ValueError("Invalid report mode")
+                rows=query_rows(f)
+                if fmt=="pdf" and mode=="reports" and len(rows)>1000:raise ValueError("Narrow PDF export to at most 1000 tests")
+                content=(report_exports.export_excel if fmt=="xlsx" else report_exports.export_pdf)(rows,mode,f)
+            except ValueError as e:raise HTTPException(400,str(e)) from e
+            return Response(content,media_type="application/pdf" if fmt=="pdf" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":f"attachment; filename=bearing_{mode}.{fmt}"})
         @app.get("/api/reports/{uid}")
         def detail(uid:str,user=Depends(require)):
             data=read("detail",uid)
             if data is None:raise HTTPException(404,"Test not found")
-            return data
+            return {**data,"inspection":press_reports.inspection(data)}
         @app.get("/api/reports/{uid}/export/{fmt}")
         def report_export(uid:str,fmt:str,user=Depends(require)):
             data=detail(uid,user)
             if fmt=="xlsx":
-                content=viewers.excel(["Section","Parameter","Value"],viewers.report_rows(data));mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            elif fmt=="pdf":content=viewers.pdf(data);mime="application/pdf"
+                content=report_exports.export_excel([data["inspection"]],"reports",{});mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            elif fmt=="pdf":content=report_exports.export_pdf([data["inspection"]],"reports",{});mime="application/pdf"
             else:raise HTTPException(400,"Unknown export format")
             return Response(content,media_type=mime,headers={"Content-Disposition":f"attachment; filename=report.{fmt}"})
 
