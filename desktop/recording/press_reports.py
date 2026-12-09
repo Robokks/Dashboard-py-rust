@@ -77,7 +77,7 @@ def filters(raw):
 def interpret(query,previous=None,today=None):
     if not isinstance(query,str) or not query.strip() or len(query)>500:raise ValueError("Enter a report request (maximum 500 characters)")
     q=query.strip();low=q.lower();today=today or datetime.now(IST).date()
-    prior=previous or {};reuse=bool(re.search(r"\b(same|current report|current summary|that report|this report|this summary)\b",low))
+    prior=previous or {};reuse=bool(re.search(r"\b(same|current report|current summary|current spc|that report|this report|this summary|this spc)\b",low))
     f=filters(prior.get("filters",{})) if reuse else {}
     mode=prior.get("mode","reports") if reuse else "reports"
     actions=[]
@@ -119,6 +119,8 @@ def interpret(query,previous=None,today=None):
     for side in ("lh","rh"):
         for kind in ("position","load"):
             if re.search(r"\b"+side+r"\b",low) and kind in low:f["metric"]=side+"_press_"+kind
+    if re.search(r"\b(spc|control chart|capability|cpk)\b",low):mode="spc"
+    if mode not in ("reports","summary","spc"):raise ValueError("Invalid report mode")
     if not f and not actions and not reuse and not re.search(r"\b(report|reports|summary|production|all|spc|trend|statistics)\b",low):
         raise ValueError("Try a serial, model, date, shift, result or summary request")
     return {"mode":mode,"filters":filters(f),"actions":actions,"reuse":reuse}

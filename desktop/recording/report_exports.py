@@ -30,12 +30,14 @@ def fill_sheet(book,name,headers,rows):
     return ws
 def export_excel(rows,mode,filters):
     book=Workbook();book.remove(book.active)
-    if mode=="summary":
+    if mode in ("summary","spc"):
         s=summary(rows,{k:v for k,v in filters.items() if k!='demo_data'});c=s["counts"]
+    if mode=="summary":
         fill_sheet(book,"Summary",["Metric","Value"],[[k,v] for k,v in c.items()]+[["Repeated serials",s["repeated_serials"]]]+[[f"Cycle {k} (s)",v] for k,v in s["cycle_seconds"].items()])
         gs=fill_sheet(book,"Production",["Group","Total","OK","NOT OK","Unknown","Incomplete","Pass %"],[[g[k] for k in ("label","total","ok","nok","unknown","incomplete","pass_rate")] for g in s["groups"]])
         if s["groups"]:
             chart=BarChart();chart.title="Production results";chart.add_data(Reference(gs,min_col=3,max_col=6,min_row=1,max_row=gs.max_row),titles_from_data=True);chart.set_categories(Reference(gs,min_col=1,min_row=2,max_row=gs.max_row));gs.add_chart(chart,"I2")
+    elif mode=="spc":
         fill_sheet(book,"Measurement stats",["Parameter","Unit","N","Min","Mean","Max","SD","LCL","UCL","LSL","USL","Cp","Cpk"],[[m[k] for k in ("label","unit","n","min","mean","max","sd","lcl","ucl","lsl","usl","cp","cpk")] for m in s["measurements"].values()])
         for key,m in s["measurements"].items():
             ws=fill_sheet(book,key,["Serial","Start (IST)","Value","Mean","LCL","UCL","LSL","USL"],[[p["serial"],p["started"],p["value"],m["mean"],m["lcl"],m["ucl"],m["lsl"],m["usl"]] for p in m["points"]])
@@ -81,7 +83,7 @@ def production_chart(groups):
 def export_pdf(rows,mode,filters):
     stream=BytesIO();styles=getSampleStyleSheet();body=styles["BodyText"]
     doc=SimpleDocTemplate(stream,pagesize=landscape(A4),leftMargin=32,rightMargin=32,topMargin=30,bottomMargin=30,title="Bearing Press Test Rig report")
-    story=[Paragraph("DYNASPEDE | SML Mahindra",styles["Heading2"]),Paragraph("Bearing Press Test Rig - "+("Production Summary" if mode=="summary" else "Test Report"),styles["Title"])]
+    story=[Paragraph("DYNASPEDE | SML Mahindra",styles["Heading2"]),Paragraph("Bearing Press Test Rig - "+({"summary":"Production Summary","spc":"SPC Analysis"}.get(mode,"Test Report")),styles["Title"])]
     def para(v):return Paragraph(escape(shown(v)),body)
     def table(head,data,widths=None):
         t=Table([[para(v) for v in head]]+[[para(v) for v in r] for r in data],colWidths=widths,repeatRows=1,hAlign="LEFT")
@@ -89,10 +91,13 @@ def export_pdf(rows,mode,filters):
         story.extend([t,Spacer(1,10)])
     if filters.get("demo_data"):story.append(Paragraph("DEMO DATA - SYNTHETIC - NOT FOR PRODUCTION",styles["Heading1"]))
     story.append(Paragraph(escape("Selection: "+(", ".join(f"{k}: {v}" for k,v in filters.items()) or "All matching tests")),body))
+    if mode in ("summary","spc"):
+        s=summary(rows,{k:v for k,v in filters.items() if k!='demo_data'});c=s["counts"]
     if mode=="summary":
-        s=summary(rows,{k:v for k,v in filters.items() if k!='demo_data'});c=s["counts"];table(["Total","OK","NOT OK","Unknown","Incomplete","Pass %"],[[c[k] for k in ("total","ok","nok","unknown","incomplete","pass_rate")]])
+        table(["Total","OK","NOT OK","Unknown","Incomplete","Pass %"],[[c[k] for k in ("total","ok","nok","unknown","incomplete","pass_rate")]])
         story.append(production_chart(s["groups"]))
         table(["Group","Total","OK","NOT OK","Unknown","Incomplete","Pass %"],[[g[k] for k in ("label","total","ok","nok","unknown","incomplete","pass_rate")] for g in s["groups"]])
+    elif mode=="spc":
         for m in s["measurements"].values():
             story.append(Paragraph(escape(m["label"]+" ("+m["unit"]+")"),styles["Heading2"]))
             table(["N","Min","Mean","Max","LCL","UCL","LSL","USL","Cp","Cpk"],[[m[k] for k in ("n","min","mean","max","lcl","ucl","lsl","usl","cp","cpk")]])

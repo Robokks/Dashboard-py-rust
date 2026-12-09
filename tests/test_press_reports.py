@@ -49,9 +49,12 @@ def test_spc_summary_excel_pdf(tmp_path):
         assert m["cp"]==pytest.approx(1.128)
         assert s["measurements"]["rh_press_position"]["cp"] is None
         book=load_workbook(BytesIO(e.export_excel(rows,"summary",f)))
-        assert "Production" in book.sheetnames and "lh_press_position" in book.sheetnames
-        assert len(book["Production"]._charts)==1 and len(book["lh_press_position"]._charts)==1
+        assert "Production" in book.sheetnames and "lh_press_position" not in book.sheetnames
+        spc_book=load_workbook(BytesIO(e.export_excel(rows,"spc",f)))
+        assert "Measurement stats" in spc_book.sheetnames and "Production" not in spc_book.sheetnames
+        assert len(book["Production"]._charts)==1 and len(spc_book["lh_press_position"]._charts)==1
         assert e.export_pdf(rows,"summary",f).startswith(b"%PDF")
+        assert e.export_pdf(rows,"spc",f).startswith(b"%PDF")
         assert e.export_pdf(rows[:1],"reports",{}).startswith(b"%PDF")
         assert e.export_pdf(rows,"reports",{}).startswith(b"%PDF")
         assert e.export_pdf([],"summary",{}).startswith(b"%PDF")
@@ -79,3 +82,10 @@ def test_demo_data_isolated_and_filtered(tmp_path):
         assert e.export_pdf(rows,"summary",{"demo_data":"SYNTHETIC - NOT FOR PRODUCTION"}).startswith(b"%PDF")
         assert e.export_excel(rows,"summary",{"demo_data":"SYNTHETIC - NOT FOR PRODUCTION"}).startswith(b"PK")
     finally:store.close()
+
+
+def test_spc_nlp_mode():
+    q=p.interpret("Export yesterday LH press load SPC to Excel and PDF",today=date(2026,12,9))
+    assert q["mode"]=="spc" and q["filters"]["metric"]=="lh_press_load"
+    assert q["actions"]==["xlsx","pdf"]
+    assert p.interpret("Print current SPC",q)["mode"]=="spc"

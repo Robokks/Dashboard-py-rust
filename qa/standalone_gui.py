@@ -62,18 +62,24 @@ def main():
                     page.locator("#askAI").click()
                     page.locator("#nlpQuery").fill("Show model-wise summary for serial 0001")
                     page.locator("#nlpSend").click()
-                    page.wait_for_function("document.querySelector('#spcGraphs').children.length===4")
+                    page.wait_for_function("document.querySelector('#summaryData').children.length>0")
                     assert page.locator("#summaryPanel").is_visible()
                     assert page.locator("#qualityGraph svg").count()==1
                     assert page.locator("#productionGraph svg").count()==1
+                    assert not page.locator("#spcPanel").is_visible()
+                    page.screenshot(path=str(out/"bearing-summary.png"))
+                    page.locator("#spcMode").click()
+                    page.wait_for_function("document.querySelector('#spcGraphs').children.length===4")
+                    assert page.locator("#spcPanel").is_visible()
+                    assert not page.locator("#summaryPanel").is_visible()
                     assert page.locator("#spcGraphs svg").count()==4
-                    page.screenshot(path=str(out/"bearing-summary-spc.png"))
+                    page.screenshot(path=str(out/"bearing-spc.png"))
                     page.locator("#demoToggle").click()
                     page.wait_for_function("document.querySelector('#matchCount').textContent==='90 matching tests'")
                     assert page.locator("#demoBanner").is_visible()
                     assert page.locator("#displayReport").evaluate("(e) => e.getBoundingClientRect().bottom <= innerHeight")
                     assert page.evaluate("document.documentElement.scrollHeight <= innerHeight + 1")
-                    page.screenshot(path=str(out/"bearing-summary-demo.png"))
+                    page.screenshot(path=str(out/"bearing-spc-demo.png"))
                 page.screenshot(path=str(out/(kind+".png")))
                 page.locator("#closeTool").click();page.wait_for_url("**/login")
                 assert not errors,errors

@@ -165,7 +165,7 @@ def create_app(kind):
             if fmt not in ("xlsx","pdf"):raise HTTPException(400,"Unknown export format")
             try:
                 f=press_reports.filters(a.get("filters",{}));mode=a.get("mode","reports")
-                if mode not in ("reports","summary"):raise ValueError("Invalid report mode")
+                if mode not in ("reports","summary","spc"):raise ValueError("Invalid report mode")
                 rows=press_reports.demo_rows(f) if a.get('demo') is True else query_rows(f)
                 if fmt=="pdf" and mode=="reports" and len(rows)>1000:raise ValueError("Narrow PDF export to at most 1000 tests")
                 content=(report_exports.export_excel if fmt=="xlsx" else report_exports.export_pdf)(rows,mode,{**f,"demo_data":"SYNTHETIC - NOT FOR PRODUCTION"} if a.get("demo") is True else f)
