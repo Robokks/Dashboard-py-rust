@@ -76,7 +76,7 @@ def test_demo_data_isolated_and_filtered(tmp_path):
     store=Store(tmp_path/"sim.sqlite")
     try:
         rows=p.demo_rows({})
-        assert len(rows)==90 and len(p.demo_rows({"model":"DEMO-MODEL-1"}))==30
+        assert len(rows)==315 and len(p.demo_rows({"model":"DEMO-MODEL-1"}))==105
         assert all(r["id"].startswith("demo-") for r in rows)
         assert p.query(store,{})==[]
         assert e.export_pdf(rows,"summary",{"demo_data":"SYNTHETIC - NOT FOR PRODUCTION"}).startswith(b"%PDF")
@@ -106,3 +106,26 @@ def test_branded_inspection_export():
     assert e.LOGO.is_file()
     assert e.export_pdf(rows,"reports",{"demo_data":"SYNTHETIC"}).startswith(b"%PDF")
     assert e.export_pdf(p.demo_rows({})[:2],"reports",{}).startswith(b"%PDF")
+
+
+def test_advanced_nlp_and_demo_search():
+    from datetime import datetime,timedelta
+    today=date(2026,12,9)
+    q=p.interpret("Generate graph shift-wise between 01/12/2026 and 09/12/2026 include shifts A and B exclude model X",today=today)
+    assert q["mode"]=="summary"
+    assert q["filters"]=={"presentation":"graph","from_date":"2026-12-01","to_date":"2026-12-09","include_shift":["A","B"],"exclude_model":["X"],"group_by":"shift"}
+    q=p.interpret("Generate table yesterday exclude NOT OK",today=today)
+    assert q["filters"]=={"presentation":"table","from_date":"2026-12-08","to_date":"2026-12-08","exclude_result":["NOT OK"]}
+    assert p.interpret("Show today or yesterday",today=today)["filters"]["include_date"]==["2026-12-09","2026-12-08"]
+    assert p.interpret("Show reports on 09-Dec-2026 shift C",today=today)["filters"]["shift"]=="C"
+    rows=p.demo_rows({});now=datetime.now(p.IST)
+    assert min(r["started"][:10] for r in rows)==(now.date()-timedelta(days=20)).isoformat()
+    assert max(r["started"][:10] for r in rows)==now.date().isoformat()
+    assert all(datetime.fromisoformat(r["ended"])<=now for r in rows)
+    f=p.interpret("Generate graph last week include shifts A and B exclude model DEMO-MODEL-2 exclude NOT OK",today=now.date())["filters"]
+    subset=p.demo_rows(f)
+    assert all(r["shift"] in ("A","B") and r["model"]!="DEMO-MODEL-2" and r["overall_result"]!="NOT OK" for r in subset)
+    assert e.export_excel(subset,"summary",f).startswith(b"PK")
+    assert e.export_pdf(subset,"summary",f).startswith(b"%PDF")
+    with pytest.raises(ValueError):p.filters({"exclude_shift":"A"})
+    with pytest.raises(ValueError):p.interpret("Show reports between 31/02/2026 and 09/12/2026",today=today)

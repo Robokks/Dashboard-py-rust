@@ -13,3 +13,12 @@ No PLC writes or changes to communication permissions are made by report queries
 The toolbar provides independent Individual Report, Summary Report and SPC Analysis pages. Production summary exports omit SPC; SPC exports contain measurement statistics and control charts. NLP commands containing SPC/control chart/capability/Cpk select the SPC page. All three share the same date/model/serial/shift selection and demo mode.
 
 Report exports use the existing SML Mahindra logo only, with a shared Bearing Press Test Rig heading. A single inspection Excel export opens on a print-ready Test Report sheet; PDF uses one A4 portrait page per test. Supporting records and selection remain separate workbook sheets. Summary and SPC use landscape pages and branded tables/charts. Demo exports retain an explicit synthetic-data notice. Raw numbers remain numeric; human-readable report times use IST.
+
+
+## Advanced NLP and demo dataset
+
+Examples: "Generate graph shift-wise between 01/12/2026 and 09/12/2026 include shifts A and B exclude model X"; "Generate table yesterday exclude NOT OK"; "Show reports on 09-Dec-2026 shift C". Dates use IST and inclusive range endpoints, with DD/MM/YYYY or YYYY-MM-DD or DD-Mon-YYYY. Include lists are OR within the same field, AND across fields; excludes remove matching values. Shift uses stored shift feedback, not inferred from timestamps. Advanced NLP filters stay visible and can be cleared. Graph/table presentation is selectable manually and through NLP. Excel chart-only retains source tables for data traceability. PDF and print use the selected presentation.
+
+Summary Report supports exact individual inspection drill-down by serial, repeat, date, shift and record ID. Return to summary restores the prior filters and results.
+
+Load demo data seeds a private in-memory SQLite database with 315 synthetic tests (15/day, 21 calendar dates including today, with today's timestamps limited to elapsed time). Three models and historical A/B/C shifts are populated, with OK and NOT OK results and varying measurements. The demo uses the same query engine as production; no records are written to the actual database. Seed is stable per process/calendar day, refreshed on the next day's query.

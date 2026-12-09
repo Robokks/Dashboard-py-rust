@@ -154,7 +154,7 @@ def export_excel(rows,mode,filters):
     if mode=="summary":
         fill_sheet(book,"Summary",["Metric","Value"],[[k.replace("_"," ").title(),v] for k,v in c.items()]+[["Repeated serials",s["repeated_serials"]]]+[[f"Cycle {k} (s)",v] for k,v in s["cycle_seconds"].items()],demo)
         gs=fill_sheet(book,"Production",["Group","Total","OK","NOT OK","Unknown","Incomplete","Pass %"],[[g[k] for k in ("label","total","ok","nok","unknown","incomplete","pass_rate")] for g in s["groups"]],demo)
-        if s["groups"]:
+        if s["groups"] and filters.get("presentation")!="table":
             chart=BarChart();chart.title="Production results";chart.grouping="stacked";chart.overlap=100;chart.y_axis.title="Tests";chart.add_data(Reference(gs,min_col=3,max_col=6,min_row=5,max_row=gs.max_row),titles_from_data=True);chart.set_categories(Reference(gs,min_col=1,min_row=6,max_row=gs.max_row))
             for series,col in zip(chart.series,("21875D","C2413A","8794A4","C69028")):series.graphicalProperties.solidFill=col
             gs.add_chart(chart,"I5");gs.print_area=f"A1:Q{max(gs.max_row,22)}"
@@ -162,7 +162,7 @@ def export_excel(rows,mode,filters):
         fill_sheet(book,"Measurement stats",["Parameter","Unit","N","Min","Mean","Max","SD","LCL","UCL","LSL","USL","Cp","Cpk"],[[m[k] for k in ("label","unit","n","min","mean","max","sd","lcl","ucl","lsl","usl","cp","cpk")] for m in s["measurements"].values()],demo)
         for key,m in s["measurements"].items():
             ws=fill_sheet(book,key,["Serial","Start (IST)","Value","Mean","LCL","UCL","LSL","USL"],[[p["serial"],date_label(p["started"]),p["value"],m["mean"],m["lcl"],m["ucl"],m["lsl"],m["usl"]] for p in m["points"]],demo)
-            if m["points"]:
+            if m["points"] and filters.get("presentation")!="table":
                 chart=LineChart();chart.title=m["label"]+" - preliminary I chart";chart.y_axis.title=m["unit"];chart.add_data(Reference(ws,min_col=3,max_col=8,min_row=5,max_row=ws.max_row),titles_from_data=True);chart.set_categories(Reference(ws,min_col=1,min_row=6,max_row=ws.max_row));ws.add_chart(chart,"J5");ws.print_area=f"A1:R{max(ws.max_row,22)}"
     elif len(rows)==1:
         inspection_sheet(book,rows[0],demo)
@@ -257,16 +257,17 @@ def export_pdf(rows,mode,filters):
     if mode=="summary":
         section("PRODUCTION PERFORMANCE")
         table(["Total","OK","NOT OK","Unknown","Incomplete","Pass %"],[[c[k] for k in ("total","ok","nok","unknown","incomplete","pass_rate")]])
-        story.append(production_chart(s["groups"]))
-        section("GROUPED PRODUCTION RESULTS")
-        table(["Group","Total","OK","NOT OK","Unknown","Incomplete","Pass %"],[[g[k] for k in ("label","total","ok","nok","unknown","incomplete","pass_rate")] for g in s["groups"]])
+        if filters.get("presentation")!="table":story.append(production_chart(s["groups"]))
+        if filters.get("presentation")!="graph":
+            section("GROUPED PRODUCTION RESULTS")
+            table(["Group","Total","OK","NOT OK","Unknown","Incomplete","Pass %"],[[g[k] for k in ("label","total","ok","nok","unknown","incomplete","pass_rate")] for g in s["groups"]])
         section("ADDITIONAL STATISTICS")
         table(["Repeated serials","Min duration (s)","Average duration (s)","Max duration (s)"],[[s["repeated_serials"],s["cycle_seconds"]["min"],s["cycle_seconds"]["mean"],s["cycle_seconds"]["max"]]])
     elif mode=="spc":
         for m in s["measurements"].values():
             section(m["label"].upper()+" ("+m["unit"]+")")
-            table(["N","Min","Mean","Max","LCL","UCL","LSL","USL","Cp","Cpk"],[[m[k] for k in ("n","min","mean","max","lcl","ucl","lsl","usl","cp","cpk")]])
-            story.append(pdf_chart(m))
+            if filters.get("presentation")!="graph":table(["N","Min","Mean","Max","LCL","UCL","LSL","USL","Cp","Cpk"],[[m[k] for k in ("n","min","mean","max","lcl","ucl","lsl","usl","cp","cpk")]])
+            if filters.get("presentation")!="table":story.append(pdf_chart(m))
         story.append(para("Preliminary Individuals chart; control limits estimated from moving ranges. Capability indices require a stable homogeneous process and valid specification limits.",small))
     elif rows:
         for i,r in enumerate(rows):
