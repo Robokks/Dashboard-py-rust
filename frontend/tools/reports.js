@@ -4,7 +4,7 @@ applyTheme();window.addEventListener('storage',applyTheme);$('closeTool').onclic
 let rows=[],selected=null,mode='reports',activeFilters={},summaryData=null,request=0,busy=false,demo=false,advancedFilters={},summaryReturn=null,detailPage=0;
 const keys={from_date:'fromDate',to_date:'toDate',model:'reportModel',serial:'search',shift:'reportShift',operator:'reportOperator',result:'reportResult',repeat_no:'repeatNumber',group_by:'groupBy',metric:'metric',lsl:'lsl',usl:'usl',presentation:'presentation'};
 const general=[['serial','Serial number'],['model','Model number'],['started','Test start (IST)'],['ended','Test end (IST)'],['shift','Shift'],['operator','Operator name'],['repeat_no','Repeat number'],['part','Part number'],['cycle_seconds','Duration (s)']];
-const shown=v=>v===null||v===undefined||v===''?'Not available':typeof v==='number'?Number(v.toFixed(3)).toLocaleString('en-IN',{maximumFractionDigits:3}):String(v).replace('T',' ').replace(/\+05:30$/,'');
+const shown=v=>v===null||v===undefined||v===''?'Not available':typeof v==='number'?Number(v.toFixed(3)).toLocaleString('en-IN',{maximumFractionDigits:3}):String(v).replace(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:\+05:30)?$/, '$1 $2');
 const state=v=>v==='OK'?'report-ok':v==='NOT OK'?'report-nok':'';
 function cell(v){const td=node('td',shown(v));td.className=state(v);return td}
 function tr(values){const row=node('tr');row.append(...values.map(cell));return row}

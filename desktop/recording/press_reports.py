@@ -232,7 +232,7 @@ def interpret(query,previous=None,today=None):
     if action_only and previous:
         reuse=True;original=prior_filters;f=dict(original)
     actions=[action for pattern,action in ((r"\b(excel|xlsx)\b","xlsx"),(r"\bpdf\b","pdf"),(r"\bprint\b","print")) if re.search(pattern,low)]
-    failure_request=bool(re.search(r"\b(?:failure|rejection|failed|not[ -]?ok|nok)\s+(?:reports?|analysis|trends?|graphs?|charts?|breakdown|parameters?|reasons?|causes?)\b|\b(?:which|what)\s+(?:\w+\s+){0,3}parameters?\s+(?:has\s+|have\s+)?(?:failed|fail)\b|\b(?:parameter|reason|cause)[- ]wise\s+(?:failure|rejection|failed|not[ -]?ok|nok)\b|\b(?:lh|rh|left|right)\b.{0,45}\b(?:position|distance|load|force)\s+(?:failed|failures?|not[ -]?ok|nok)\b",low))
+    failure_request=bool(re.search(r"\b(?:(?:failure|rejection)\s+reports?|(?:failure|rejection|failed|not[ -]?ok|nok)\s+(?:analysis|trends?|graphs?|charts?|breakdown|parameters?|reasons?|causes?))\b|\b(?:which|what)\s+(?:\w+\s+){0,3}parameters?\s+(?:has\s+|have\s+)?(?:failed|fail)\b|\b(?:parameter|reason|cause)[- ]wise\s+(?:failure|rejection|failed|not[ -]?ok|nok)\b|\b(?:lh|rh|left|right)\b.{0,45}\b(?:position|distance|load|force)\s+(?:failed|failures?|not[ -]?ok|nok)\b",low))
     if failure_request:
         if previous and not re.search(DATE_TOKEN,low,re.I) and not re.search(r"\b(?:last|past|previous|this)\s+(?:\d+\s+days?|week|month)\b|\b(?:shift|serial|model|operator|include|exclude|excluding|between|all)\b",low):
             original=prior_filters;f=dict(original);reuse=True

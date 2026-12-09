@@ -83,6 +83,17 @@ def main():
                     page.locator("#summaryMode").click()
                     page.wait_for_function("!document.querySelector('#viewIndividual').disabled")
                     assert page.locator("#summaryDetailTable").is_visible()
+                    # Native single-line controls need space for their full font line
+                    # after padding and borders are subtracted (Windows WebView).
+                    for control in ("#drillSerial","#drillTest","#viewIndividual","#detailPageSize"):
+                        metrics=page.locator(control).evaluate("""el => {
+                            const s=getComputedStyle(el),r=el.getBoundingClientRect();
+                            return {height:r.height, content:r.height-parseFloat(s.paddingTop)-parseFloat(s.paddingBottom)-parseFloat(s.borderTopWidth)-parseFloat(s.borderBottomWidth), line:parseFloat(s.lineHeight), font:parseFloat(s.fontSize)};
+                        }""")
+                        assert metrics["content"] >= metrics["line"], (control,metrics)
+                        assert metrics["height"] >= 36 and metrics["font"] >= 13, (control,metrics)
+                    assert page.locator("#drillTest").evaluate("el => !/\\d{2}:\\d{2}:\\d{2}\\.\\d+/.test(el.selectedOptions[0].text)")
+                    page.locator(".summary-drill-controls").screenshot(path=str(out/"bearing-report-dropdown.png"))
                     assert page.locator("#summaryDetailBody tr").count()==25
                     assert "of 315 records" in page.locator("#detailCount").inner_text()
                     page.locator("#detailNext").click()
