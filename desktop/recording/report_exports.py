@@ -171,7 +171,7 @@ def export_excel(rows,mode,filters):
         if s["failure"]:
             a=s["failure"]
             fill_sheet(book,"Failure breakdown",["Parameter","Measurements","Assessed","PLC NOT OK","Outside recorded limits"],[[m[k] for k in ("label","recorded","assessed","confirmed","outside")] for m in a["parameters"]],demo)
-            fill_sheet(book,"Failure evidence",["Serial","Start (IST)","Shift","Parameter","Actual","Unit","Lower limit","Upper limit","PLC feedback","Outside limits","Overall"],[[r["serial"],date_label(r["started"]),r["shift"],r["parameter"],r["value"],r["unit"],r["lower"],r["upper"],r["feedback"],"Yes" if r["outside"] else "No",r["overall"]] for r in a["events"]],demo)
+            fill_sheet(book,"Failure evidence",["Serial","Start (IST)","Shift","Parameter","Actual","Unit","Lower limit","Upper limit","Recorded PLC feedback","Limit result","Evidence","Overall"],[[r["serial"],date_label(r["started"]),r["shift"],r["parameter"],r["value"],r["unit"],r["lower"],r["upper"],r["feedback"],r["limit_result"],r["evidence_note"],r["overall"]] for r in a["events"]],demo)
             fill_sheet(book,"Cause not recorded",["Serial","Start (IST)","Shift","Failed side","Reason"],[[r["serial"],date_label(r["started"]),r["shift"],r["side"],r["reason"]] for r in a["unidentified"]],demo)
             days=sorted({p["date"] for m in a["parameters"] for p in m["daily"]})
             daily=[(day,sum(p["confirmed"] for m in a["parameters"] for p in m["daily"] if p["date"]==day),sum(p["outside"] for m in a["parameters"] for p in m["daily"] if p["date"]==day)) for day in days]
@@ -374,7 +374,7 @@ def export_pdf(rows,mode,filters):
                     section(m["label"].upper()+" - FINAL MEASUREMENT TREND");story.append(failure_plot(m))
             if filters.get("presentation")!="graph":
                 section("RECORDED PARAMETER FAILURE EVIDENCE")
-                table(["Serial","Start (IST)","Parameter","Actual","Unit","Lower","Upper","PLC feedback","Outside limits"],[[r["serial"],date_label(r["started"]),r["parameter"],r["value"],r["unit"],r["lower"],r["upper"],r["feedback"],"Yes" if r["outside"] else "No"] for r in a["events"]])
+                table(["Serial","Start (IST)","Parameter","Actual","Unit","Lower","Upper","Recorded PLC feedback","Limit result","Evidence"],[[r["serial"],date_label(r["started"]),r["parameter"],r["value"],r["unit"],r["lower"],r["upper"],r["feedback"],r["limit_result"],r["evidence_note"]] for r in a["events"]])
                 if a["unidentified"]:
                     section("OVERALL NOT OK - PARAMETER CAUSE NOT RECORDED")
                     table(["Serial","Start (IST)","Shift","Failed side","Reason"],[[r["serial"],date_label(r["started"]),r["shift"],r["side"],r["reason"]] for r in a["unidentified"]])

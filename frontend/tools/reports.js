@@ -74,9 +74,9 @@ function renderFailure(a){
     $('failureKpis').replaceChildren(...[['Overall NOT OK',a.overall_nok],['PLC parameter failures',a.parameters.reduce((n,m)=>n+m.confirmed,0)],['Recorded-limit violations',a.parameters.reduce((n,m)=>n+m.outside,0)],['Cause not recorded',a.unidentified.length]].map(([l,v])=>box(l,v)));
     $('failureGraphs').replaceChildren(failureCountTrend(a),...a.parameters.map(failureGraph));
     $('failureCounts').replaceChildren(...a.parameters.map(m=>tr([m.label,m.recorded,m.assessed,m.confirmed,m.outside])));
-    const events=a.events.slice(0,250).map(r=>{const line=tr([r.serial,r.shift,r.parameter,r.value===null?'Not available':shown(r.value)+' '+r.unit,r.lower,r.upper,r.feedback,r.outside?'Outside recorded limits':r.feedback==='NOT OK'?'PLC parameter NOT OK':'—']);const td=node('td'),btn=node('button','View report');btn.type='button';btn.className='quiet';btn.onclick=()=>openIndividual(r.id);td.append(btn);line.append(td);return line});
+    const events=a.events.slice(0,250).map(r=>{const line=tr([r.serial,r.shift,r.parameter,r.value===null?'Not available':shown(r.value)+' '+r.unit,r.lower,r.upper,r.feedback,r.limit_result,r.evidence_note]);const td=node('td'),btn=node('button','View report');btn.type='button';btn.className='quiet';btn.onclick=()=>openIndividual(r.id);td.append(btn);line.append(td);return line});
     $('failureEvents').replaceChildren(...events);
-    if(!events.length){const line=node('tr'),td=node('td','No parameter-specific failure evidence in this selection');td.colSpan=9;line.append(td);$('failureEvents').append(line)}
+    if(!events.length){const line=node('tr'),td=node('td','No parameter-specific failure evidence in this selection');td.colSpan=10;line.append(td);$('failureEvents').append(line)}
     $('failureUnknown').textContent=(a.events.length>250?'Showing first 250 events; full evidence in exports. ':'')+a.unidentified.length+' overall NOT OK tests have no recorded parameter cause. '+a.unidentified.slice(0,10).map(r=>r.serial+' ('+r.side+')').join(', ');
 }
 $('clearFailure').onclick=()=>{delete advancedFilters.analysis;delete advancedFilters.failure_metric;search()};

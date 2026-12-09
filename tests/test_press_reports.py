@@ -325,3 +325,25 @@ def test_relative_day_pass_and_failure_trend():
         book=load_workbook(BytesIO(e.export_excel(records,"summary",f)))
         assert len(book[sheet]._charts)==2
         assert e.export_pdf(records,"summary",f).startswith(b"%PDF")
+
+
+def test_demo_feedback_consistent_with_recorded_limits():
+    rows=p.demo_rows({})
+    for r in rows:
+        if r["overall_result"]=="Not tested":continue
+        for ev in r["parameter_evidence"].values():
+            assert (ev["feedback"]=="NOT OK")==ev["outside"]
+        for side in ("lh","rh"):
+            assert (r[side+"_result"]=="NOT OK")==any(ev["outside"] for k,ev in r["parameter_evidence"].items() if k.startswith(side+"_"))
+        assert (r["overall_result"]=="NOT OK")==any(ev["outside"] for ev in r["parameter_evidence"].values())
+    for serial in ("DEMO-0035","DEMO-0069"):
+        r=next(r for r in rows if r["serial"]==serial)
+        assert r["parameter_evidence"]["lh_press_position"]["feedback"]=="NOT OK"
+
+def test_real_feedback_mismatch_remains_visible():
+    r={"id":"x","serial":"X","started":"2026-12-08T08:00:00+05:30","ended":"2026-12-08T08:01:00+05:30","overall_result":"OK","lh_press_position":126.139,"parameter_evidence":{"lh_press_position":{"feedback":"OK","lower":124.8,"upper":126,"outside":True}}}
+    a=p.failure_analysis([r],"lh_press_position")
+    ev=a["events"][0]
+    assert ev["feedback"]=="OK" and ev["limit_result"]=="NOT OK"
+    assert ev["evidence_note"]=="PLC OK conflicts with recorded limits"
+    assert a["overall_nok"]==0

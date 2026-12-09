@@ -430,7 +430,7 @@ def failure_analysis(rows,metric=None):
             if feedback=="NOT OK":confirmed+=1;daily[day]["confirmed"]+=1
             if out:outside+=1;daily[day]["outside"]+=1
             if actual is not None:points.append({"serial":r.get("serial"),"id":r.get("id"),"started":r.get("started"),"value":actual,"feedback":feedback,"outside":out,"lower":ev.get("lower"),"upper":ev.get("upper")})
-            if feedback=="NOT OK" or out:events.append({"id":r.get("id"),"serial":r.get("serial"),"started":r.get("started"),"shift":r.get("shift"),"parameter":label,"value":actual,"unit":unit,"lower":ev.get("lower"),"upper":ev.get("upper"),"feedback":feedback,"outside":out,"overall":r.get("overall_result")})
+            if feedback=="NOT OK" or out:events.append({"id":r.get("id"),"serial":r.get("serial"),"started":r.get("started"),"shift":r.get("shift"),"parameter":label,"value":actual,"unit":unit,"lower":ev.get("lower"),"upper":ev.get("upper"),"feedback":feedback,"outside":out,"limit_result":"NOT OK" if out else "OK" if has_limit and ev.get("lower") is not None and ev.get("upper") is not None else "Not available","evidence_note":"PLC OK conflicts with recorded limits" if out and feedback=="OK" else "Outside recorded limits" if out else "PLC parameter NOT OK","overall":r.get("overall_result")})
         parameters.append({"key":key,"label":label,"unit":unit,"confirmed":confirmed,"outside":outside,"assessed":assessed,"recorded":len(points),"points":points,"daily":[{"date":d,**v} for d,v in sorted(daily.items())]})
     for r in ordered:
         if r.get("overall_result")!="NOT OK":continue
@@ -439,7 +439,7 @@ def failure_analysis(rows,metric=None):
             sides=[side.upper() for side in ("lh","rh") if r.get(side+"_result")=="NOT OK"]
             unidentified.append({"id":r.get("id"),"serial":r.get("serial"),"started":r.get("started"),"shift":r.get("shift"),"side":", ".join(sides) or "Not available","reason":"Parameter cause not recorded"})
     return {"parameters":parameters,"events":events,"unidentified":unidentified,"overall_nok":sum(r.get("overall_result")=="NOT OK" for r in rows),
-            "note":"Counts are parameter events, not unique failed tests. PLC parameter NOT OK and recorded-limit violations are separate evidence and may overlap. Trend uses recorded final measurements, not within-cycle samples."}
+            "note":"Counts are parameter events, not unique failed tests. PLC feedback is the original recorded result. Limit result is independently calculated from recorded limits. A PLC OK outside limits is a mismatch, not a confirmed pass. Trend uses recorded final measurements, not within-cycle samples."}
 
 def quality_trend(rows,f):
     # Count the full selected population, not merely passed/failed rows.
@@ -499,21 +499,22 @@ def demo_seed(today):
         ended=min(started+timedelta(seconds=25+i%8),now) if day==today else started+timedelta(seconds=25+i%8)
         hour=started.hour;shift="A" if 6<=hour<14 else "B" if 14<=hour<22 else "C"
         model=f"DEMO-MODEL-{i%3+1}"
-        lh="NOT OK" if i%17==0 else "OK";rh="NOT OK" if i%23==0 else "OK"
         uid="demo-"+str(i);serial=f"DEMO-{i+1:04}"
         a=started.astimezone(timezone.utc).isoformat();z=ended.astimezone(timezone.utc).isoformat()
         master.append((uid,"demo-request-"+str(i),serial,0,"DEMO-PART",model,f"Demo operator {i%3+1}",shift,a,z))
-        values={"lh_result":lh,"rh_result":rh,"overall_result":"OK" if lh==rh=="OK" else "NOT OK",
+        values={
             "lh_press_position":round(125.4+.15*math.sin(i*1.7)+(.65 if i%17==0 else 0),3),
             "rh_press_position":round(125.3+.13*math.cos(i*1.2),3),
             "lh_press_load":round(12450+200*math.sin(i*.8)+(750 if i%17==0 else 0),2),
             "rh_press_load":round(12380+180*math.cos(i*1.1)+(600 if i%23==0 else 0),2)}
         # Explicit synthetic parameter feedback and capture-time limits.
         for key in METRICS:
-            failed=(key=="lh_press_load" and i%17==0) or (key=="rh_press_load" and i%23==0)
-            values[key+"_result"]="NOT OK" if failed else "OK"
             values[key+"_lsl"]=124.8 if key.endswith("_position") else 12000
             values[key+"_usl"]=126.0 if key.endswith("_position") else 13000
+            values[key+"_result"]="OK" if values[key+"_lsl"]<=values[key]<=values[key+"_usl"] else "NOT OK"
+        for side in ("lh","rh"):
+            values[side+"_result"]="OK" if all(values[key+"_result"]=="OK" for key in METRICS if key.startswith(side+"_")) else "NOT OK"
+        values["overall_result"]="OK" if values["lh_result"]==values["rh_result"]=="OK" else "NOT OK"
         if i%19!=0:reports.append(("demo-report-"+str(i),uid,z,json.dumps({"report_sources":values})))
     return tuple(master),tuple(reports)
 
