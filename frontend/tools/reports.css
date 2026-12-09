@@ -65,3 +65,5 @@ body.report-window{height:100vh;display:flex;flex-direction:column;overflow:hidd
 @media print{body.report-window{height:auto;display:block;overflow:visible}.report-window main,.report-content{overflow:visible;height:auto;display:block}.report-layout{height:auto}.report-selection{display:none!important}.report-content .card{padding:0!important}#demoBanner{color:black}}
 
 #spcFilters{display:grid;gap:7px}#spcPanel #spcGraphs{grid-template-columns:repeat(2,minmax(0,1fr))}#spcPanel #spcGraphs svg{max-height:290px}#spcPanel .report-kpis{grid-template-columns:repeat(4,minmax(0,1fr))}@media(max-width:900px){#spcPanel #spcGraphs{grid-template-columns:1fr}#spcPanel .report-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.report-brand{display:flex;align-items:center;gap:14px}.report-brand img{width:116px;height:44px;object-fit:contain;background:white;padding:3px;border-radius:4px}.report-brand .eyebrow{letter-spacing:.07em}

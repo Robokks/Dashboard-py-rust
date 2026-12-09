@@ -89,3 +89,20 @@ def test_spc_nlp_mode():
     assert q["mode"]=="spc" and q["filters"]["metric"]=="lh_press_load"
     assert q["actions"]==["xlsx","pdf"]
     assert p.interpret("Print current SPC",q)["mode"]=="spc"
+
+
+def test_branded_inspection_export():
+    rows=p.demo_rows({"serial":"DEMO-0015"})
+    book=load_workbook(BytesIO(e.export_excel(rows,"reports",{"demo_data":"SYNTHETIC"})))
+    ws=book["Test Report"]
+    assert book.sheetnames[0]=="Test Report"
+    assert ws["C1"].value=="Bearing Press Test Report"
+    assert len(ws._images)==1
+    assert ws["C7"].value=="DEMO-0015"
+    assert ws["E15"].value==rows[0]["lh_press_position"]
+    assert ws["E19"].value==rows[0]["overall_result"]
+    assert ws.page_setup.orientation=="portrait"
+    assert ws["A4"].value.startswith("DEMO DATA")
+    assert e.LOGO.is_file()
+    assert e.export_pdf(rows,"reports",{"demo_data":"SYNTHETIC"}).startswith(b"%PDF")
+    assert e.export_pdf(p.demo_rows({})[:2],"reports",{}).startswith(b"%PDF")

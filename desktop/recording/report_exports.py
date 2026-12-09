@@ -1,53 +1,171 @@
 """Shared structured report exports. Values are identical to the report viewer."""
 from io import BytesIO
+from pathlib import Path
+from datetime import datetime
+from reportlab.lib.utils import ImageReader
 from xml.sax.saxutils import escape
 from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.drawing.image import Image as ExcelImage
+from openpyxl.worksheet.page import PageMargins
 from openpyxl.chart import BarChart,LineChart,Reference
 from openpyxl.utils import get_column_letter
 from reportlab.platypus import SimpleDocTemplate,Paragraph,Spacer,Table,TableStyle,PageBreak
 from reportlab.lib import colors
-from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.pagesizes import A4,landscape
+from reportlab.lib.enums import TA_CENTER
 from reportlab.graphics.shapes import Drawing,Rect,String,Line,PolyLine
 from .press_reports import METRICS,summary
 
 GENERAL=[("serial","Serial number"),("model","Model number"),("part","Part number"),("started","Test start (IST)"),("ended","Test end (IST)"),("shift","Shift"),("operator","Operator name"),("repeat_no","Repeat number"),("cycle_seconds","Duration (s)")]
 HEADERS=[label for _,label in GENERAL]+[label+" ("+unit+")" for label,unit in METRICS.values()]+["LH result","RH result","Overall result"]
 KEYS=[k for k,_ in GENERAL]+list(METRICS)+["lh_result","rh_result","overall_result"]
+LOGO=Path(__file__).resolve().parents[2]/"frontend"/"sml-mahindra.png"
+NAVY="17354D"
+MUTED="526779"
+LIGHT="EDF3F7"
+LINE="CED9E2"
+TITLES={"reports":"Bearing Press Test Report","summary":"Production Summary Report","spc":"SPC Analysis Report"}
+
 def safe(v):
     return "'"+v if isinstance(v,str) and v.lstrip(" \t\r\n\ufeff").startswith(("=","+","-","@")) else v
+
+def date_label(v):
+    if not v:return "Not available"
+    try:return datetime.fromisoformat(v).strftime("%d-%b-%Y %H:%M:%S")
+    except (ValueError,TypeError):return str(v)
+
 def shown(v):
-    if v is None:return "Not available"
-    if type(v) is float:return f"{v:.3f}"
+    if v is None or v=="":return "Not available"
+    if type(v) is float:return f"{v:,.3f}"
     return str(v)
-def fill_sheet(book,name,headers,rows):
-    ws=book.create_sheet(name);ws.append(headers)
-    for row in rows:ws.append([safe(x) for x in row])
-    for c in ws[1]:c.font=Font(bold=True,color="FFFFFF");c.fill=PatternFill("solid",fgColor="234D70");c.alignment=Alignment(wrap_text=True)
-    ws.freeze_panes="A2";ws.auto_filter.ref=ws.dimensions
-    for i,h in enumerate(headers,1):ws.column_dimensions[get_column_letter(i)].width=max(16,min(34,len(h)+4))
+
+def value_for(k,v):
+    return date_label(v) if k in ("started","ended") else v
+
+def status_style(v):
+    if v=="OK":return ("DDF3E8","17633E")
+    if v=="NOT OK":return ("FCE4E4","A1262B")
+    return ("EEF1F4","526779")
+
+def band(cell,text,bg=NAVY,fg="FFFFFF",size=11,bold=True,center=False):
+    cell.value=safe(text);cell.font=Font(name="Calibri",size=size,bold=bold,color=fg)
+    cell.fill=PatternFill("solid",fgColor=bg);cell.alignment=Alignment(horizontal="center" if center else "left",vertical="center",wrap_text=True)
+
+def merged(ws,r,c1,c2,text,*,bg="FFFFFF",fg=NAVY,bold=False,size=11,center=False):
+    if c1!=c2:ws.merge_cells(start_row=r,start_column=c1,end_row=r,end_column=c2)
+    for c in range(c1,c2+1):
+        ws.cell(r,c).fill=PatternFill("solid",fgColor=bg)
+        ws.cell(r,c).border=Border(bottom=Side(style="hair",color=LINE))
+    band(ws.cell(r,c1),text,bg,fg,size,bold,center)
+    return ws.cell(r,c1)
+
+def brand(ws,title,cols,demo=False):
+    end=get_column_letter(cols)
+    ws.sheet_view.showGridLines=False
+    for row,height in ((1,22),(2,23),(3,18),(4,22)):ws.row_dimensions[row].height=height
+    ws.merge_cells("A1:B3")
+    if LOGO.is_file():
+        logo=ExcelImage(str(LOGO))
+        scale=min(128/logo.width,58/logo.height);logo.width*=scale;logo.height*=scale
+        ws.add_image(logo,"A1")
+    else:band(ws["A1"],"SML Mahindra","FFFFFF",NAVY,13,True)
+    ws.merge_cells(start_row=1,start_column=3,end_row=2,end_column=cols)
+    band(ws["C1"],title,"FFFFFF",NAVY,19,True,True)
+    merged(ws,3,3,cols,"Bearing Press Test Rig  |  Inspection & Quality Records",bg="FFFFFF",fg=MUTED,size=10,center=True)
+    merged(ws,4,1,cols,"DEMO DATA — SYNTHETIC / NOT FOR PRODUCTION" if demo else "SML MAHINDRA  |  TEST RECORD",bg="FFF2D6" if demo else LIGHT,fg="805509" if demo else NAVY,size=10,bold=True,center=True)
+    ws.sheet_properties.pageSetUpPr.fitToPage=True
+    ws.page_setup.orientation="landscape";ws.page_setup.paperSize=ws.PAPERSIZE_A4
+    ws.page_setup.fitToWidth=1;ws.page_setup.fitToHeight=0
+    ws.page_margins=PageMargins(left=.3,right=.3,top=.4,bottom=.4,header=.15,footer=.15)
+    ws.print_options.horizontalCentered=True
+    ws.oddFooter.left.text="SML Mahindra | Bearing Press Test Rig"
+    ws.oddFooter.right.text="Page &P of &N"
+    ws.print_title_rows="1:5"
+
+def fill_sheet(book,name,headers,rows,demo=False):
+    ws=book.create_sheet(name);cols=max(4,len(headers))
+    brand(ws,name,cols,demo)
+    for i,h in enumerate(headers,1):
+        band(ws.cell(5,i),h);ws.column_dimensions[get_column_letter(i)].width=max(17,min(36,len(h)+5))
+    ws.row_dimensions[5].height=30
+    for ri,row in enumerate(rows,6):
+        for ci,v in enumerate(row,1):
+            cell=ws.cell(ri,ci,safe(v));cell.font=Font(name="Calibri",size=11,color=NAVY)
+            cell.fill=PatternFill("solid",fgColor="FFFFFF" if ri%2==0 else LIGHT)
+            cell.alignment=Alignment(vertical="center",wrap_text=True)
+            if type(v) is float:cell.number_format='#,##0.000'
+            if isinstance(v,str) and v in ("OK","NOT OK","Not available","Incomplete"):
+                bg,fg=status_style(v);band(cell,v,bg,fg,11,True,True)
+        ws.row_dimensions[ri].height=21
+    ws.freeze_panes="A6"
+    ws.auto_filter.ref=f"A5:{get_column_letter(len(headers))}{max(5,ws.max_row)}"
+    ws.print_area=f"A1:{get_column_letter(cols)}{max(5,ws.max_row)}"
     return ws
+
+def inspection_sheet(book,r,demo):
+    ws=book.create_sheet("Test Report")
+    for col in range(1,9):ws.column_dimensions[get_column_letter(col)].width=12.5
+    brand(ws,TITLES["reports"],8,demo)
+    ws.page_setup.orientation="portrait";ws.page_setup.fitToHeight=1
+    def section(row,title):
+        ws.row_dimensions[row].height=24;merged(ws,row,1,8,title,bg=NAVY,fg="FFFFFF",bold=True)
+    section(6,"GENERAL TEST INFORMATION")
+    pairs=[(("Serial number","serial"),("Model number","model")),
+           (("Test start (IST)","started"),("Test end (IST)","ended")),
+           (("Shift","shift"),("Operator name","operator")),
+           (("Part number","part"),("Repeat number","repeat_no")),
+           (("Duration (s)","cycle_seconds"),None)]
+    for ri,pair in enumerate(pairs,7):
+        ws.row_dimensions[ri].height=33 if ri==8 else 28
+        for side,item in enumerate(pair):
+            if item is None:continue
+            label,k=item;col=1+side*4
+            merged(ws,ri,col,col+1,label,bg=LIGHT,fg=MUTED,bold=True,size=10)
+            v=value_for(k,r.get(k))
+            cell=merged(ws,ri,col+2,col+3,shown(v) if v is None else v,bold=True,size=11)
+            if k=="cycle_seconds" and type(v) in (float,int):cell.number_format="0.000"
+    section(13,"BEARING PRESS INSPECTION RESULTS")
+    ws.row_dimensions[14].height=23
+    for c1,c2,h in ((1,4,"Parameter"),(5,6,"LH"),(7,8,"RH")):merged(ws,14,c1,c2,h,bg=LIGHT,fg=NAVY,bold=True,center=c1>1)
+    for ri,label,lk,rk in ((15,"Press position (mm)","lh_press_position","rh_press_position"),(16,"Press load (N)","lh_press_load","rh_press_load"),(17,"PLC result feedback","lh_result","rh_result")):
+        ws.row_dimensions[ri].height=29
+        merged(ws,ri,1,4,label,bold=True)
+        for c1,c2,k in ((5,6,lk),(7,8,rk)):
+            v=r.get(k);bg,fg=status_style(v) if ri==17 else ("FFFFFF",NAVY)
+            cell=merged(ws,ri,c1,c2,shown(v) if v is None else v,bg=bg,fg=fg,bold=True,center=True)
+            if ri!=17 and type(v) in (int,float):cell.number_format="#,##0.000"
+    ws.row_dimensions[19].height=36
+    merged(ws,19,1,4,"OVERALL TEST RESULT",bg=LIGHT,fg=NAVY,bold=True,size=12)
+    bg,fg=status_style(r.get("overall_result"));merged(ws,19,5,8,shown(r.get("overall_result")),bg=bg,fg=fg,bold=True,size=17,center=True)
+    ws.row_dimensions[21].height=25
+    merged(ws,21,1,8,"Recorded PLC result feedback • All times in IST",bg="FFFFFF",fg=MUTED,size=10,center=True)
+    ws.print_area="A1:H21";ws.freeze_panes=None;ws.print_title_rows=None
+    return ws
+
 def export_excel(rows,mode,filters):
-    book=Workbook();book.remove(book.active)
+    book=Workbook();book.remove(book.active);book.properties.creator="SML Mahindra";book.properties.title=TITLES[mode]
+    demo=bool(filters.get("demo_data"))
     if mode in ("summary","spc"):
         s=summary(rows,{k:v for k,v in filters.items() if k!='demo_data'});c=s["counts"]
     if mode=="summary":
-        fill_sheet(book,"Summary",["Metric","Value"],[[k,v] for k,v in c.items()]+[["Repeated serials",s["repeated_serials"]]]+[[f"Cycle {k} (s)",v] for k,v in s["cycle_seconds"].items()])
-        gs=fill_sheet(book,"Production",["Group","Total","OK","NOT OK","Unknown","Incomplete","Pass %"],[[g[k] for k in ("label","total","ok","nok","unknown","incomplete","pass_rate")] for g in s["groups"]])
+        fill_sheet(book,"Summary",["Metric","Value"],[[k.replace("_"," ").title(),v] for k,v in c.items()]+[["Repeated serials",s["repeated_serials"]]]+[[f"Cycle {k} (s)",v] for k,v in s["cycle_seconds"].items()],demo)
+        gs=fill_sheet(book,"Production",["Group","Total","OK","NOT OK","Unknown","Incomplete","Pass %"],[[g[k] for k in ("label","total","ok","nok","unknown","incomplete","pass_rate")] for g in s["groups"]],demo)
         if s["groups"]:
-            chart=BarChart();chart.title="Production results";chart.add_data(Reference(gs,min_col=3,max_col=6,min_row=1,max_row=gs.max_row),titles_from_data=True);chart.set_categories(Reference(gs,min_col=1,min_row=2,max_row=gs.max_row));gs.add_chart(chart,"I2")
+            chart=BarChart();chart.title="Production results";chart.grouping="stacked";chart.overlap=100;chart.y_axis.title="Tests";chart.add_data(Reference(gs,min_col=3,max_col=6,min_row=5,max_row=gs.max_row),titles_from_data=True);chart.set_categories(Reference(gs,min_col=1,min_row=6,max_row=gs.max_row))
+            for series,col in zip(chart.series,("21875D","C2413A","8794A4","C69028")):series.graphicalProperties.solidFill=col
+            gs.add_chart(chart,"I5");gs.print_area=f"A1:Q{max(gs.max_row,22)}"
     elif mode=="spc":
-        fill_sheet(book,"Measurement stats",["Parameter","Unit","N","Min","Mean","Max","SD","LCL","UCL","LSL","USL","Cp","Cpk"],[[m[k] for k in ("label","unit","n","min","mean","max","sd","lcl","ucl","lsl","usl","cp","cpk")] for m in s["measurements"].values()])
+        fill_sheet(book,"Measurement stats",["Parameter","Unit","N","Min","Mean","Max","SD","LCL","UCL","LSL","USL","Cp","Cpk"],[[m[k] for k in ("label","unit","n","min","mean","max","sd","lcl","ucl","lsl","usl","cp","cpk")] for m in s["measurements"].values()],demo)
         for key,m in s["measurements"].items():
-            ws=fill_sheet(book,key,["Serial","Start (IST)","Value","Mean","LCL","UCL","LSL","USL"],[[p["serial"],p["started"],p["value"],m["mean"],m["lcl"],m["ucl"],m["lsl"],m["usl"]] for p in m["points"]])
+            ws=fill_sheet(book,key,["Serial","Start (IST)","Value","Mean","LCL","UCL","LSL","USL"],[[p["serial"],date_label(p["started"]),p["value"],m["mean"],m["lcl"],m["ucl"],m["lsl"],m["usl"]] for p in m["points"]],demo)
             if m["points"]:
-                chart=LineChart();chart.title=m["label"]+" - preliminary I chart";chart.y_axis.title=m["unit"];chart.add_data(Reference(ws,min_col=3,max_col=8,min_row=1,max_row=ws.max_row),titles_from_data=True);chart.set_categories(Reference(ws,min_col=1,min_row=2,max_row=ws.max_row));ws.add_chart(chart,"J2")
+                chart=LineChart();chart.title=m["label"]+" - preliminary I chart";chart.y_axis.title=m["unit"];chart.add_data(Reference(ws,min_col=3,max_col=8,min_row=5,max_row=ws.max_row),titles_from_data=True);chart.set_categories(Reference(ws,min_col=1,min_row=6,max_row=ws.max_row));ws.add_chart(chart,"J5");ws.print_area=f"A1:R{max(ws.max_row,22)}"
     elif len(rows)==1:
-        r=rows[0];fill_sheet(book,"General",["Parameter","Value"],[[label,r.get(k)] for k,label in GENERAL]+[["Overall result",r["overall_result"]]])
-        fill_sheet(book,"Press results",["Parameter","Unit","LH","RH"],[["Press position","mm",r["lh_press_position"],r["rh_press_position"]],["Press load","N",r["lh_press_load"],r["rh_press_load"]],["Result","",r["lh_result"],r["rh_result"]]])
-    fill_sheet(book,"Test records",HEADERS,[[r.get(k) for k in KEYS] for r in rows])
-    fill_sheet(book,"Selection",["Filter","Value"],list(filters.items()) or [["Scope","All matching tests"]])
+        inspection_sheet(book,rows[0],demo)
+    fill_sheet(book,"Test records",HEADERS,[[value_for(k,r.get(k)) for k in KEYS] for r in rows],demo)
+    fill_sheet(book,"Selection",["Filter","Value"],[[k.replace("_"," ").title(),v] for k,v in filters.items()] or [["Scope","All matching tests"]],demo)
     stream=BytesIO();book.save(stream);return stream.getvalue()
 
 def pdf_chart(m):
@@ -81,35 +199,91 @@ def production_chart(groups):
     return d
 
 def export_pdf(rows,mode,filters):
-    stream=BytesIO();styles=getSampleStyleSheet();body=styles["BodyText"]
-    doc=SimpleDocTemplate(stream,pagesize=landscape(A4),leftMargin=32,rightMargin=32,topMargin=30,bottomMargin=30,title="Bearing Press Test Rig report")
-    story=[Paragraph("DYNASPEDE | SML Mahindra",styles["Heading2"]),Paragraph("Bearing Press Test Rig - "+({"summary":"Production Summary","spc":"SPC Analysis"}.get(mode,"Test Report")),styles["Title"])]
-    def para(v):return Paragraph(escape(shown(v)),body)
+    stream=BytesIO();styles=getSampleStyleSheet()
+    body=ParagraphStyle("Report body",parent=styles["BodyText"],fontName="Helvetica",fontSize=10,leading=14,textColor=colors.HexColor("#"+NAVY))
+    small=ParagraphStyle("Report small",parent=body,fontSize=9,leading=12,textColor=colors.HexColor("#"+MUTED))
+    heading=ParagraphStyle("Report section",parent=body,fontName="Helvetica-Bold",fontSize=11,leading=15,textColor=colors.white)
+    label_style=ParagraphStyle("Report label",parent=body,fontName="Helvetica-Bold",fontSize=9,textColor=colors.HexColor("#"+MUTED))
+    pagesize=A4 if mode=="reports" else landscape(A4)
+    width=pagesize[0]-76
+    demo=bool(filters.get("demo_data"))
+    doc=SimpleDocTemplate(stream,pagesize=pagesize,leftMargin=32,rightMargin=32,topMargin=107,bottomMargin=38,title=TITLES[mode],author="SML Mahindra")
+    story=[]
+    def para(v,style=body):return Paragraph(escape(shown(v)),style)
+    def section(title):
+        t=Table([[para(title,heading)]],colWidths=[width],hAlign="LEFT")
+        t.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,-1),colors.HexColor("#"+NAVY)),("TOPPADDING",(0,0),(-1,-1),7),("BOTTOMPADDING",(0,0),(-1,-1),7),("LEFTPADDING",(0,0),(-1,-1),10)]))
+        story.extend([t,Spacer(1,5)])
     def table(head,data,widths=None):
-        t=Table([[para(v) for v in head]]+[[para(v) for v in r] for r in data],colWidths=widths,repeatRows=1,hAlign="LEFT")
-        t.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#DCE8F3")),("VALIGN",(0,0),(-1,-1),"TOP"),("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#F4F7FA")]),("GRID",(0,0),(-1,-1),.3,colors.HexColor("#D1D5DB"))]))
-        story.extend([t,Spacer(1,10)])
-    if filters.get("demo_data"):story.append(Paragraph("DEMO DATA - SYNTHETIC - NOT FOR PRODUCTION",styles["Heading1"]))
-    story.append(Paragraph(escape("Selection: "+(", ".join(f"{k}: {v}" for k,v in filters.items()) or "All matching tests")),body))
+        widths=widths or [width/len(head)]*len(head)
+        t=Table([[para(v,heading) for v in head]]+[[para(v) for v in r] for r in data],colWidths=widths,repeatRows=1,hAlign="LEFT")
+        cmds=[("BACKGROUND",(0,0),(-1,0),colors.HexColor("#"+NAVY)),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#"+LIGHT)]),("LINEBELOW",(0,0),(-1,-1),.4,colors.HexColor("#"+LINE)),("LEFTPADDING",(0,0),(-1,-1),9),("TOPPADDING",(0,0),(-1,-1),8),("BOTTOMPADDING",(0,0),(-1,-1),8)]
+        for ri,row in enumerate(data,1):
+            for ci,v in enumerate(row):
+                if v in ("OK","NOT OK","Incomplete","Not available"):
+                    bg,fg=status_style(v);cmds.append(("BACKGROUND",(ci,ri),(ci,ri),colors.HexColor("#"+bg)))
+                    t._cellvalues[ri][ci]=para(v,ParagraphStyle("Status",parent=body,fontName="Helvetica-Bold",textColor=colors.HexColor("#"+fg)))
+        t.setStyle(TableStyle(cmds));story.extend([t,Spacer(1,12)])
+    def inspection(r):
+        section("GENERAL TEST INFORMATION")
+        rows_general=[]
+        pairs=[(("Serial number","serial"),("Model number","model")),
+               (("Test start (IST)","started"),("Test end (IST)","ended")),
+               (("Shift","shift"),("Operator name","operator")),
+               (("Part number","part"),("Repeat number","repeat_no")),
+               (("Duration (s)","cycle_seconds"),None)]
+        for pair in pairs:
+            line=[]
+            for item in pair:
+                if item is None:line.extend(["",""]);continue
+                label,k=item;line.extend([para(label,label_style),para(value_for(k,r.get(k)))])
+            rows_general.append(line)
+        g=Table(rows_general,colWidths=[width*.20,width*.30,width*.20,width*.30],hAlign="LEFT")
+        g.setStyle(TableStyle([("BACKGROUND",(0,0),(0,-1),colors.HexColor("#"+LIGHT)),("BACKGROUND",(2,0),(2,-1),colors.HexColor("#"+LIGHT)),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("GRID",(0,0),(-1,-1),.4,colors.HexColor("#"+LINE)),("TOPPADDING",(0,0),(-1,-1),10),("BOTTOMPADDING",(0,0),(-1,-1),10),("LEFTPADDING",(0,0),(-1,-1),8)]))
+        story.extend([g,Spacer(1,20)])
+        section("BEARING PRESS INSPECTION RESULTS")
+        table(["Parameter","LH","RH"],[["Press position (mm)",r["lh_press_position"],r["rh_press_position"]],["Press load (N)",r["lh_press_load"],r["rh_press_load"]],["PLC result feedback",r["lh_result"],r["rh_result"]]],[width*.44,width*.28,width*.28])
+        bg,fg=status_style(r.get("overall_result"))
+        large=ParagraphStyle("Overall",parent=body,fontName="Helvetica-Bold",fontSize=19,leading=23,textColor=colors.HexColor("#"+fg),alignment=TA_CENTER)
+        overall=Table([[para("OVERALL TEST RESULT",label_style),para(r.get("overall_result"),large)]],colWidths=[width*.52,width*.48],hAlign="LEFT")
+        overall.setStyle(TableStyle([("BACKGROUND",(0,0),(0,0),colors.HexColor("#"+LIGHT)),("BACKGROUND",(1,0),(1,0),colors.HexColor("#"+bg)),("BOX",(0,0),(-1,-1),.6,colors.HexColor("#"+LINE)),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("TOPPADDING",(0,0),(-1,-1),13),("BOTTOMPADDING",(0,0),(-1,-1),13),("LEFTPADDING",(0,0),(-1,-1),10)]))
+        story.extend([Spacer(1,8),overall,Spacer(1,14),para("Recorded PLC result feedback. All times are shown in IST.",small)])
     if mode in ("summary","spc"):
         s=summary(rows,{k:v for k,v in filters.items() if k!='demo_data'});c=s["counts"]
+        selection=", ".join(f"{k.replace('_',' ').title()}: {v}" for k,v in filters.items() if k!="demo_data") or "All matching tests"
+        story.extend([para(selection,small),Spacer(1,10)])
     if mode=="summary":
+        section("PRODUCTION PERFORMANCE")
         table(["Total","OK","NOT OK","Unknown","Incomplete","Pass %"],[[c[k] for k in ("total","ok","nok","unknown","incomplete","pass_rate")]])
         story.append(production_chart(s["groups"]))
+        section("GROUPED PRODUCTION RESULTS")
         table(["Group","Total","OK","NOT OK","Unknown","Incomplete","Pass %"],[[g[k] for k in ("label","total","ok","nok","unknown","incomplete","pass_rate")] for g in s["groups"]])
+        section("ADDITIONAL STATISTICS")
+        table(["Repeated serials","Min duration (s)","Average duration (s)","Max duration (s)"],[[s["repeated_serials"],s["cycle_seconds"]["min"],s["cycle_seconds"]["mean"],s["cycle_seconds"]["max"]]])
     elif mode=="spc":
         for m in s["measurements"].values():
-            story.append(Paragraph(escape(m["label"]+" ("+m["unit"]+")"),styles["Heading2"]))
+            section(m["label"].upper()+" ("+m["unit"]+")")
             table(["N","Min","Mean","Max","LCL","UCL","LSL","USL","Cp","Cpk"],[[m[k] for k in ("n","min","mean","max","lcl","ucl","lsl","usl","cp","cpk")]])
             story.append(pdf_chart(m))
-        story.append(Paragraph("Preliminary Individuals chart; control limits estimated from moving ranges. Capability indices require a stable homogeneous process and valid specification limits.",body))
-    elif len(rows)==1:
-        r=rows[0];table(["General information","Value"],[[label,r.get(k)] for k,label in GENERAL],[180,450])
-        table(["Parameter","Unit","LH","RH"],[["Press position","mm",r["lh_press_position"],r["rh_press_position"]],["Press load","N",r["lh_press_load"],r["rh_press_load"]],["Result","",r["lh_result"],r["rh_result"]]])
-        story.append(Paragraph("Overall result: "+escape(r["overall_result"]),styles["Heading1"]))
-    else:
-        keys=["serial","model","started","shift","lh_press_position","rh_press_position","lh_press_load","rh_press_load","lh_result","rh_result","overall_result"]
-        table(["Serial","Model","Start IST","Shift","LH mm","RH mm","LH N","RH N","LH result","RH result","Overall"],[[r.get(k) for k in keys] for r in rows],[65,65,100,38,62,62,62,62,65,65,66])
-    if not rows:story.append(Paragraph("No matching tests",body))
-    def footer(c,d):c.setFont("Helvetica",8);c.drawString(32,15,"DYNASPEDE | Bearing Press Test Rig");c.drawRightString(810,15,"Page "+str(d.page))
-    doc.build(story,onFirstPage=footer,onLaterPages=footer);return stream.getvalue()
+        story.append(para("Preliminary Individuals chart; control limits estimated from moving ranges. Capability indices require a stable homogeneous process and valid specification limits.",small))
+    elif rows:
+        for i,r in enumerate(rows):
+            if i:story.append(PageBreak())
+            inspection(r)
+    if not rows:story.append(para("No matching tests"))
+    def page(c,d):
+        w,h=pagesize;c.saveState()
+        if LOGO.is_file():
+            logo=ImageReader(str(LOGO));iw,ih=logo.getSize();scale=min(108/iw,44/ih)
+            c.drawImage(logo,32,h-25-ih*scale,width=iw*scale,height=ih*scale,mask="auto")
+        else:
+            c.setFillColor(colors.HexColor("#"+NAVY));c.setFont("Helvetica-Bold",12);c.drawString(32,h-40,"SML Mahindra")
+        c.setFillColor(colors.HexColor("#"+NAVY));c.setFont("Helvetica-Bold",19 if mode=="reports" else 21);c.drawCentredString((w+104)/2,h-37,TITLES[mode])
+        c.setFont("Helvetica",10);c.setFillColor(colors.HexColor("#"+MUTED));c.drawCentredString((w+104)/2,h-53,"Bearing Press Test Rig | Inspection & Quality Records")
+        c.setStrokeColor(colors.HexColor("#"+LINE));c.line(32,h-69,w-32,h-69)
+        if demo:
+            c.setFillColor(colors.HexColor("#FFF2D6"));c.rect(32,h-94,w-64,18,fill=1,stroke=0)
+            c.setFillColor(colors.HexColor("#805509"));c.setFont("Helvetica-Bold",9);c.drawCentredString(w/2,h-88,"DEMO DATA - SYNTHETIC / NOT FOR PRODUCTION")
+        c.setStrokeColor(colors.HexColor("#"+LINE));c.line(32,30,w-32,30)
+        c.setFillColor(colors.HexColor("#"+MUTED));c.setFont("Helvetica",8);c.drawString(32,17,"SML Mahindra | Bearing Press Test Rig");c.drawRightString(w-32,17,"Page "+str(d.page));c.restoreState()
+    doc.build(story,onFirstPage=page,onLaterPages=page);return stream.getvalue()
