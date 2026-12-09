@@ -168,3 +168,10 @@ body.report-window{height:100vh;display:flex;flex-direction:column;overflow:hidd
 .report-combo-options [role=option]:hover,.report-combo-options [aria-selected=true]{background:var(--raised);outline:1px solid var(--accent);outline-offset:-1px}
 .report-combo-options p{padding:6px 8px;margin:0;font-size:12px}
 #filterStatus{font-size:11px;line-height:1.4;margin:3px 0 5px}
+
+/* Prominent, centered individual test result, without changing print size. */
+@media screen {
+  .report-overall{flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:6px;min-height:108px;padding:14px 16px;box-sizing:border-box}
+  .report-overall>span{font-size:16px;font-weight:600;line-height:1.4}
+  .report-overall strong{font-size:42px;line-height:1.2;font-weight:750;overflow-wrap:anywhere;max-width:100%}
+}
