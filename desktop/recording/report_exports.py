@@ -98,7 +98,7 @@ def fill_sheet(book,name,headers,rows,demo=False):
             cell.fill=PatternFill("solid",fgColor="FFFFFF" if ri%2==0 else LIGHT)
             cell.alignment=Alignment(vertical="center",wrap_text=True)
             if type(v) is float:cell.number_format='#,##0.000'
-            if isinstance(v,str) and v in ("OK","NOT OK","Not available","Incomplete"):
+            if isinstance(v,str) and v in ("OK","NOT OK","Not available","Incomplete","Not tested"):
                 bg,fg=status_style(v);band(cell,v,bg,fg,11,True,True)
         ws.row_dimensions[ri].height=21
     ws.freeze_panes="A6"
@@ -142,7 +142,7 @@ def inspection_sheet(book,r,demo):
     merged(ws,19,1,4,"OVERALL TEST RESULT",bg=LIGHT,fg=NAVY,bold=True,size=12)
     bg,fg=status_style(r.get("overall_result"));merged(ws,19,5,8,shown(r.get("overall_result")),bg=bg,fg=fg,bold=True,size=17,center=True)
     ws.row_dimensions[21].height=25
-    merged(ws,21,1,8,"Recorded PLC result feedback • All times in IST",bg="FFFFFF",fg=MUTED,size=10,center=True)
+    merged(ws,21,1,8,r.get("status_detail","Recorded PLC result feedback")+" • IST",bg="FFFFFF",fg=MUTED,size=10,center=True)
     ws.print_area="A1:H21";ws.freeze_panes=None;ws.print_title_rows=None
     return ws
 
@@ -153,10 +153,10 @@ def export_excel(rows,mode,filters):
         s=summary(rows,{k:v for k,v in filters.items() if k!='demo_data'});c=s["counts"]
     if mode=="summary":
         fill_sheet(book,"Summary",["Metric","Value"],[[k.replace("_"," ").title(),v] for k,v in c.items()]+[["Repeated serials",s["repeated_serials"]]]+[[f"Cycle {k} (s)",v] for k,v in s["cycle_seconds"].items()],demo)
-        gs=fill_sheet(book,"Production",["Group","Total","OK","NOT OK","Unknown","Incomplete","Pass %"],[[g[k] for k in ("label","total","ok","nok","unknown","incomplete","pass_rate")] for g in s["groups"]],demo)
+        gs=fill_sheet(book,"Production",["Group","Total","OK","NOT OK","Unknown","Incomplete","Not tested","Pass %"],[[g[k] for k in ("label","total","ok","nok","unknown","incomplete","not_tested","pass_rate")] for g in s["groups"]],demo)
         if s["groups"] and filters.get("presentation")!="table":
-            chart=BarChart();chart.title="Production results";chart.grouping="stacked";chart.overlap=100;chart.y_axis.title="Tests";chart.add_data(Reference(gs,min_col=3,max_col=6,min_row=5,max_row=gs.max_row),titles_from_data=True);chart.set_categories(Reference(gs,min_col=1,min_row=6,max_row=gs.max_row))
-            for series,col in zip(chart.series,("21875D","C2413A","8794A4","C69028")):series.graphicalProperties.solidFill=col
+            chart=BarChart();chart.title="Production results";chart.grouping="stacked";chart.overlap=100;chart.y_axis.title="Tests";chart.add_data(Reference(gs,min_col=3,max_col=7,min_row=5,max_row=gs.max_row),titles_from_data=True);chart.set_categories(Reference(gs,min_col=1,min_row=6,max_row=gs.max_row))
+            for series,col in zip(chart.series,("21875D","C2413A","8794A4","C69028","64748B")):series.graphicalProperties.solidFill=col
             gs.add_chart(chart,"I5");gs.print_area=f"A1:Q{max(gs.max_row,22)}"
     elif mode=="spc":
         fill_sheet(book,"Measurement stats",["Parameter","Unit","N","Min","Mean","Max","SD","LCL","UCL","LSL","USL","Cp","Cpk"],[[m[k] for k in ("label","unit","n","min","mean","max","sd","lcl","ucl","lsl","usl","cp","cpk")] for m in s["measurements"].values()],demo)
@@ -194,10 +194,10 @@ def production_chart(groups):
     selected=groups[:30];mx=max(g["total"] for g in selected) or 1;w=610/len(selected)
     for i,g in enumerate(selected):
         x=60+i*w;bottom=22
-        for key,col in (("ok","#21875D"),("nok","#C2413A"),("unknown","#8794A4"),("incomplete","#C69028")):
+        for key,col in (("ok","#21875D"),("nok","#C2413A"),("unknown","#8794A4"),("incomplete","#C69028"),("not_tested","#64748B")):
             h=125*g[key]/mx;d.add(Rect(x,bottom,max(1,w-4),h,fillColor=colors.HexColor(col),strokeColor=None));bottom+=h
         if len(selected)<=12:d.add(String(x,8,str(g["label"])[:12],fontSize=8))
-    d.add(String(55,164,"OK / NOT OK / Unknown / Incomplete (first 30 groups)",fontSize=10))
+    d.add(String(55,164,"OK / NOT OK / Unknown / Incomplete / Not tested (first 30 groups)",fontSize=10))
     return d
 
 def export_pdf(rows,mode,filters):
@@ -222,7 +222,7 @@ def export_pdf(rows,mode,filters):
         cmds=[("BACKGROUND",(0,0),(-1,0),colors.HexColor("#"+NAVY)),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#"+LIGHT)]),("LINEBELOW",(0,0),(-1,-1),.4,colors.HexColor("#"+LINE)),("LEFTPADDING",(0,0),(-1,-1),9),("TOPPADDING",(0,0),(-1,-1),8),("BOTTOMPADDING",(0,0),(-1,-1),8)]
         for ri,row in enumerate(data,1):
             for ci,v in enumerate(row):
-                if v in ("OK","NOT OK","Incomplete","Not available"):
+                if v in ("OK","NOT OK","Incomplete","Not available","Not tested"):
                     bg,fg=status_style(v);cmds.append(("BACKGROUND",(ci,ri),(ci,ri),colors.HexColor("#"+bg)))
                     t._cellvalues[ri][ci]=para(v,ParagraphStyle("Status",parent=body,fontName="Helvetica-Bold",textColor=colors.HexColor("#"+fg)))
         t.setStyle(TableStyle(cmds));story.extend([t,Spacer(1,12)])
@@ -249,18 +249,18 @@ def export_pdf(rows,mode,filters):
         large=ParagraphStyle("Overall",parent=body,fontName="Helvetica-Bold",fontSize=19,leading=23,textColor=colors.HexColor("#"+fg),alignment=TA_CENTER)
         overall=Table([[para("OVERALL TEST RESULT",label_style),para(r.get("overall_result"),large)]],colWidths=[width*.52,width*.48],hAlign="LEFT")
         overall.setStyle(TableStyle([("BACKGROUND",(0,0),(0,0),colors.HexColor("#"+LIGHT)),("BACKGROUND",(1,0),(1,0),colors.HexColor("#"+bg)),("BOX",(0,0),(-1,-1),.6,colors.HexColor("#"+LINE)),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("TOPPADDING",(0,0),(-1,-1),13),("BOTTOMPADDING",(0,0),(-1,-1),13),("LEFTPADDING",(0,0),(-1,-1),10)]))
-        story.extend([Spacer(1,8),overall,Spacer(1,14),para("Recorded PLC result feedback. All times are shown in IST.",small)])
+        story.extend([Spacer(1,8),overall,Spacer(1,14),para(r.get("status_detail","Recorded PLC result feedback")+". All times are shown in IST.",small)])
     if mode in ("summary","spc"):
         s=summary(rows,{k:v for k,v in filters.items() if k!='demo_data'});c=s["counts"]
         selection=", ".join(f"{k.replace('_',' ').title()}: {v}" for k,v in filters.items() if k!="demo_data") or "All matching tests"
         story.extend([para(selection,small),Spacer(1,10)])
     if mode=="summary":
         section("PRODUCTION PERFORMANCE")
-        table(["Total","OK","NOT OK","Unknown","Incomplete","Pass %"],[[c[k] for k in ("total","ok","nok","unknown","incomplete","pass_rate")]])
+        table(["Total","OK","NOT OK","Unknown","Incomplete","Not tested","Pass %"],[[c[k] for k in ("total","ok","nok","unknown","incomplete","not_tested","pass_rate")]])
         if filters.get("presentation")!="table":story.append(production_chart(s["groups"]))
         if filters.get("presentation")!="graph":
             section("GROUPED PRODUCTION RESULTS")
-            table(["Group","Total","OK","NOT OK","Unknown","Incomplete","Pass %"],[[g[k] for k in ("label","total","ok","nok","unknown","incomplete","pass_rate")] for g in s["groups"]])
+            table(["Group","Total","OK","NOT OK","Unknown","Incomplete","Not tested","Pass %"],[[g[k] for k in ("label","total","ok","nok","unknown","incomplete","not_tested","pass_rate")] for g in s["groups"]])
         section("ADDITIONAL STATISTICS")
         table(["Repeated serials","Min duration (s)","Average duration (s)","Max duration (s)"],[[s["repeated_serials"],s["cycle_seconds"]["min"],s["cycle_seconds"]["mean"],s["cycle_seconds"]["max"]]])
     elif mode=="spc":

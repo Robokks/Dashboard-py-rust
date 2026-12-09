@@ -49,12 +49,15 @@ def inspection(detail):
     out={k:number(get(k)) for k in METRICS}
     out.update({k:result(get(k)) for k in ("lh_result","rh_result","overall_result")})
     if not end:out["overall_result"]="Incomplete"
+    elif not rows:out["overall_result"]="Not tested"
+    out["datalog_received"]=bool(rows)
+    out["status_detail"]="Master log closed without final datalog; test not confirmed (possibly aborted)" if end and not rows else "Test not closed" if not end else "Final datalog recorded"
     out.update({k:g.get(k) for k in ("id","serial","model","part","operator","shift","repeat_no")})
     out.update(started=start.isoformat() if start else None,ended=end.isoformat() if end else None,
-               cycle_seconds=(end-start).total_seconds() if start and end and end>=start else None)
+               cycle_seconds=(end-start).total_seconds() if rows and start and end and end>=start else None)
     return out
 LIST_FIELDS=("serial","model","shift","operator","result","date")
-RESULTS=("OK","NOT OK","Not available","Incomplete")
+RESULTS=("OK","NOT OK","Not available","Incomplete","Not tested")
 def list_filter(k):
     return any(k==prefix+field for prefix in ("include_","exclude_") for field in LIST_FIELDS)
 
@@ -77,7 +80,7 @@ def filters(raw):
             if type(v) is not int or v<0:raise ValueError("Invalid repeat number")
         elif not isinstance(v,str) or len(v)>100:raise ValueError("Invalid report filter")
         if k in ("from_date","to_date"):v=date.fromisoformat(v).isoformat()
-        if k=="result" and v not in ("OK","NOT OK","Not available","Incomplete"):raise ValueError("Invalid result")
+        if k=="result" and v not in RESULTS:raise ValueError("Invalid result")
         if k=="group_by" and v not in ("date","shift","model","operator"):raise ValueError("Invalid grouping")
         if k=="metric" and v not in METRICS:raise ValueError("Invalid measurement")
         if k=="presentation" and v not in ("graph","table","both"):raise ValueError("Invalid presentation")
@@ -119,8 +122,8 @@ def merge_list(f,key,values):
 def result_tokens(text):
     text=re.sub(r'"[^"]+"',"",text)
     text=re.sub(r"\b(?:pass|rejection|failure)\s+rate\b","",text,flags=re.I)
-    matches=re.findall(r"\b(?:not[ -]?ok|nok|failed|failures|rejected|not available|unknown|incomplete|ok|passed|pass)\b",text,re.I)
-    return list(dict.fromkeys("NOT OK" if norm(v) in ("not_ok","notok","nok","failed","failures","rejected") else "Not available" if norm(v) in ("unknown","not_available") else "Incomplete" if v.lower()=="incomplete" else "OK" for v in matches))
+    matches=re.findall(r"\b(?:not[ -]?tested|untested|aborted|abort|no datalog|missing datalog|not[ -]?ok|nok|failed|failures|rejected|not available|unknown|incomplete|ok|passed|pass)\b",text,re.I)
+    return list(dict.fromkeys("NOT OK" if norm(v) in ("not_ok","notok","nok","failed","failures","rejected") else "Not available" if norm(v) in ("unknown","not_available") else "Not tested" if norm(v) in ("not_tested","nottested","untested","aborted","abort","no_datalog","missing_datalog") else "Incomplete" if v.lower()=="incomplete" else "OK" for v in matches))
 
 def interpret(query,previous=None,today=None):
     if not isinstance(query,str) or not query.strip() or len(query)>500:raise ValueError("Enter a report request (maximum 500 characters)")
@@ -269,11 +272,11 @@ def query(repo,raw):
 
 def counts(rows):
     c=Counter(r["overall_result"] for r in rows);ok=c["OK"];bad=c["NOT OK"]
-    return {"total":len(rows),"ok":ok,"nok":bad,"unknown":c["Not available"],"incomplete":c["Incomplete"],
+    return {"total":len(rows),"ok":ok,"nok":bad,"unknown":c["Not available"],"incomplete":c["Incomplete"],"not_tested":c["Not tested"],"tested":ok+bad+c["Not available"],
             "pass_rate":100*ok/(ok+bad) if ok+bad else None}
 
 def spc(rows,metric,lsl=None,usl=None):
-    points=[{"serial":r["serial"],"started":r["started"],"value":r[metric]} for r in sorted(rows,key=lambda x:x["started"] or "") if r[metric] is not None and r["ended"]]
+    points=[{"serial":r["serial"],"started":r["started"],"value":r[metric]} for r in sorted(rows,key=lambda x:x["started"] or "") if r[metric] is not None and r["ended"] and r["overall_result"] not in ("Not tested","Incomplete")]
     values=[p["value"] for p in points];n=len(values)
     mean=statistics.mean(values) if n else None
     sd=statistics.stdev(values) if n>=2 else None
@@ -327,7 +330,7 @@ def demo_seed(today):
             "rh_press_position":round(125.3+.13*math.cos(i*1.2),3),
             "lh_press_load":round(12450+200*math.sin(i*.8)+(750 if i%17==0 else 0),2),
             "rh_press_load":round(12380+180*math.cos(i*1.1)+(600 if i%23==0 else 0),2)}
-        reports.append(("demo-report-"+str(i),uid,z,json.dumps({"report_sources":values})))
+        if i%19!=0:reports.append(("demo-report-"+str(i),uid,z,json.dumps({"report_sources":values})))
     return tuple(master),tuple(reports)
 
 def demo_rows(raw):

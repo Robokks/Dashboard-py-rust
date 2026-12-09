@@ -180,3 +180,45 @@ def test_shift_list_reverse_order_and_literal_identifier():
     q=p.interpret("today A and B shifts summary",today=date(2026,12,9))
     assert q["filters"]["include_shift"]==["A","B"]
     assert p.interpret('Find model "M shift B"')["filters"]=={"model":"M shift B"}
+
+
+def test_master_without_datalog_is_not_tested(tmp_path):
+    store=Store(tmp_path/"missing_capture.sqlite")
+    try:
+        closed=store.register("closed","NO-DATA","P","M")
+        store.end(closed["id"])
+        active=store.register("active","ACTIVE","P","M")
+        tested=store.register("tested","TESTED","P","M")
+        store.report("final",tested["id"],{"report_sources":{"overall_result":"OK","lh_press_load":12500}})
+        store.end(tested["id"])
+        unknown=store.register("unknown","UNKNOWN","P","M")
+        store.report("unknown-final",unknown["id"],{"speed":10})
+        store.end(unknown["id"])
+        rows=p.query(store,{})
+        by_serial={r["serial"]:r for r in rows}
+        assert by_serial["NO-DATA"]["overall_result"]=="Not tested"
+        assert by_serial["NO-DATA"]["cycle_seconds"] is None
+        assert by_serial["NO-DATA"]["lh_press_load"] is None
+        assert not by_serial["NO-DATA"]["datalog_received"]
+        assert by_serial["ACTIVE"]["overall_result"]=="Incomplete"
+        assert by_serial["UNKNOWN"]["overall_result"]=="Not available"
+        assert by_serial["TESTED"]["overall_result"]=="OK"
+        s=p.summary(rows,{})
+        assert s["counts"]=={"total":4,"ok":1,"nok":0,"unknown":1,"incomplete":1,"not_tested":1,"tested":2,"pass_rate":100.0}
+        assert s["measurements"]["lh_press_load"]["n"]==1
+        for command in ("Show not tested reports","Show aborted reports","Show no datalog reports"):
+            f=p.interpret(command)["filters"]
+            assert f["result"]=="Not tested"
+            assert [r["serial"] for r in p.query(store,f)]==["NO-DATA"]
+        book=load_workbook(BytesIO(e.export_excel(rows,"summary",{})))
+        assert "Not tested" in [c.value for c in book["Production"][5]]
+        assert e.export_pdf(rows,"summary",{}).startswith(b"%PDF")
+        assert e.export_pdf([by_serial["NO-DATA"]],"reports",{}).startswith(b"%PDF")
+    finally:store.close()
+
+def test_demo_contains_not_tested():
+    rows=p.demo_rows({})
+    s=p.summary(rows,{})
+    assert len(rows)==315 and s["counts"]["not_tested"]>0
+    assert sum(s["counts"][k] for k in ("ok","nok","unknown","incomplete","not_tested"))==315
+    assert all(r["cycle_seconds"] is None for r in rows if r["overall_result"]=="Not tested")
