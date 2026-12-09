@@ -17,6 +17,7 @@ from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEnginePage, Q
 from desktop.native_window import FixedScaleWindow
 from desktop.app import app, ROOT
 from desktop.configuration.profile import load_profile
+from desktop.recording.report_paths import suggested_destination
 from desktop.splash import StartupSplash
 from desktop.security.native_instance import InstanceGate,project_identity,foreground
 
@@ -281,7 +282,17 @@ class DesktopWindow(FixedScaleWindow):
             and re.fullmatch(r"/api/logs/[^/]+/export/txt", url.path()) is not None
             and request.mimeType().split(";", 1)[0] == "text/plain"
         )
-        path, _ = QFileDialog.getSaveFileName(self, "Save export", request.suggestedFileName())
+        suggested = request.suggestedFileName()
+        if page.url().path() == "/tools/reports":
+            try:
+                destination = suggested_destination(load_profile(ROOT)["id"], suggested)
+                if destination is not None:
+                    suggested = str(destination)
+            except OSError as exc:
+                request.cancel()
+                QMessageBox.warning(self, "Report export", f"Unable to create report folder: {exc}")
+                return
+        path, _ = QFileDialog.getSaveFileName(self, "Save export", suggested)
         if not path:
             request.cancel()
             return
