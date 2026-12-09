@@ -49,3 +49,16 @@ def test_account_lock_and_revocation(project):
         assert manager.request("DELETE","/api/users",json={"name":"reader"}).status_code==200
         assert viewer.get("/api/reports").status_code==401
         assert manager.post("/api/login",headers={"Origin":"https://evil.invalid"},json={}).status_code==403
+
+def test_report_query_nlp_and_bulk(project):
+    root,uid=project
+    with TestClient(create_app("report_viewer")) as c:
+        assert c.post("/api/reports/query",json={"filters":{}}).status_code==401
+        assert sign_in(c,"reader","test-reader-password").status_code==200
+        q=c.post("/api/reports/nlp",json={"query":"Find serial 001 and export PDF"}).json()
+        assert q["filters"]=={"serial":"001"} and q["actions"]==["pdf"]
+        d=c.post("/api/reports/query",json={"filters":q["filters"]}).json()
+        assert len(d["rows"])==1 and d["summary"]["counts"]["unknown"]==1
+        assert c.post("/api/reports/bulk/xlsx",json={"filters":q["filters"],"mode":"summary"}).content.startswith(b"PK")
+        assert c.post("/api/reports/bulk/pdf",json={"filters":q["filters"],"mode":"summary"}).content.startswith(b"%PDF")
+        assert c.post("/api/reports/query",json={"filters":{"sql":"select *"}}).status_code==400

@@ -45,7 +45,7 @@ def main():
         profile=load_profile(ROOT);root=Path(tmp)/profile["id"];root.mkdir()
         Accounts(root)
         db=open_storage(root/"sim.sqlite","sqlite")
-        test=db.register("qa","0001","P","M");db.report("result",test["id"],{"speed":10});db.end(test["id"]);db.close()
+        test=db.register("qa","0001","P","M");db.report("result",test["id"],{"report_sources":{"lh_press_position":125.4,"rh_press_position":125.3,"lh_press_load":12450,"rh_press_load":12380,"lh_result":1,"rh_result":1,"overall_result":1}});db.end(test["id"]);db.close()
         browser=p.chromium.launch()
         for kind,selector in [("user_manager","#userList"),("report_viewer","#reportRepeat"),("data_viewer","#logList")]:
             with serve(create_app(kind)) as url:
@@ -55,6 +55,19 @@ def main():
                 page.screenshot(path=str(out/(kind+"-login.png")))
                 login(page,url);page.locator(selector).wait_for()
                 page.wait_for_function("document.querySelector('#closeTool').textContent==='Sign out'")
+                if kind=="report_viewer":
+                    page.wait_for_function("document.querySelector('#overallResult').textContent==='OK'")
+                    assert page.locator("#reportData").inner_text().find("125.4")>=0
+                    page.screenshot(path=str(out/"bearing-report.png"))
+                    page.locator("#askAI").click()
+                    page.locator("#nlpQuery").fill("Show model-wise summary for serial 0001")
+                    page.locator("#nlpSend").click()
+                    page.wait_for_function("document.querySelector('#spcGraphs').children.length===4")
+                    assert page.locator("#summaryPanel").is_visible()
+                    assert page.locator("#qualityGraph svg").count()==1
+                    assert page.locator("#productionGraph svg").count()==1
+                    assert page.locator("#spcGraphs svg").count()==4
+                    page.screenshot(path=str(out/"bearing-summary-spc.png"))
                 page.screenshot(path=str(out/(kind+".png")))
                 page.locator("#closeTool").click();page.wait_for_url("**/login")
                 assert not errors,errors
