@@ -53,14 +53,25 @@ def inspection(detail):
     out.update(started=start.isoformat() if start else None,ended=end.isoformat() if end else None,
                cycle_seconds=(end-start).total_seconds() if start and end and end>=start else None)
     return out
+LIST_FIELDS=("serial","model","shift","operator","result","date")
+RESULTS=("OK","NOT OK","Not available","Incomplete")
+def list_filter(k):
+    return any(k==prefix+field for prefix in ("include_","exclude_") for field in LIST_FIELDS)
+
 def filters(raw):
     if not isinstance(raw,dict):raise ValueError("Invalid filters")
     allowed={"from_date","to_date","serial","model","shift","operator","result","group_by","repeat_no","metric","lsl","usl"}
-    if set(raw)-allowed:raise ValueError("Unknown report filter")
+    if any(k not in allowed and not list_filter(k) and k!="presentation" for k in raw):raise ValueError("Unknown report filter")
     out={}
     for k,v in raw.items():
         if v is None or v=="":continue
-        if k in ("lsl","usl"):
+        if list_filter(k):
+            if not isinstance(v,list) or not 1<=len(v)<=50 or any(not isinstance(x,str) or not x.strip() or len(x)>100 for x in v):
+                raise ValueError("Invalid include/exclude filter")
+            v=list(dict.fromkeys(x.strip() for x in v))
+            if k.endswith("_date"):v=[date.fromisoformat(x).isoformat() for x in v]
+            if k.endswith("_result") and any(x not in RESULTS for x in v):raise ValueError("Invalid result")
+        elif k in ("lsl","usl"):
             if number(v) is None:raise ValueError("Invalid specification limit")
         elif k=="repeat_no":
             if type(v) is not int or v<0:raise ValueError("Invalid repeat number")
@@ -69,61 +80,134 @@ def filters(raw):
         if k=="result" and v not in ("OK","NOT OK","Not available","Incomplete"):raise ValueError("Invalid result")
         if k=="group_by" and v not in ("date","shift","model","operator"):raise ValueError("Invalid grouping")
         if k=="metric" and v not in METRICS:raise ValueError("Invalid measurement")
+        if k=="presentation" and v not in ("graph","table","both"):raise ValueError("Invalid presentation")
         out[k]=v
     if out.get("from_date","")>out.get("to_date","9999-12-31") or out.get("to_date")=="9999-12-31":raise ValueError("Invalid date range")
     if "lsl" in out and "usl" in out and out["lsl"]>=out["usl"]:raise ValueError("LSL must be below USL")
     return out
 
+DATE_TOKEN=r"\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}[-/]\d{1,2}[-/]\d{4}|\d{1,2}[- ](?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[- ]\d{4}|today|yesterday|tomorrow)\b"
+def parse_date(token,today):
+    low=token.casefold()
+    if low in ("today","yesterday","tomorrow"):
+        return today+timedelta(days={"today":0,"yesterday":-1,"tomorrow":1}[low])
+    token=token.replace("/","-")
+    for fmt in ("%Y-%m-%d","%d-%m-%Y","%d-%b-%Y","%d-%B-%Y","%d %b %Y","%d %B %Y"):
+        try:return datetime.strptime(token,fmt).date()
+        except ValueError:continue
+    raise ValueError("Invalid date: "+token)
+
+FIELD_PATTERN=r"\b(serial(?:\s+(?:no\.?|number))?s?|models?(?:\s+(?:no\.?|number))?|shifts?|operators?)\b"
+IDENT=r'"([^"]+)"|([A-Za-z0-9_][A-Za-z0-9_.-]*)'
+STOP=set("all wise summary report reports performance comparison today yesterday tomorrow and or to from between include including exclude excluding except not with by for on in of excel pdf print spc production result results model models serial serials shift shifts operator operators date dates group graph graphs chart charts table tables ok nok failed failures pass passed incomplete unknown view generate".split())
+def identifiers(tail):
+    out=[];rest=tail.lstrip(" :#=")
+    while rest:
+        m=re.match(IDENT,rest)
+        if not m:break
+        v=m.group(1) or m.group(2)
+        if not m.group(1) and (v.casefold() in STOP or re.fullmatch(DATE_TOKEN,v,re.I)):break
+        out.append(v);rest=rest[m.end():]
+        sep=re.match(r"\s*(?:,\s*(?:and\s+|or\s+)?|\band\b|\bor\b|/|&)\s*",rest,re.I)
+        if not sep:break
+        rest=rest[sep.end():]
+    return out
+
+def merge_list(f,key,values):
+    if values:f[key]=list(dict.fromkeys(f.get(key,[])+values))
+
+def result_tokens(text):
+    text=re.sub(r'"[^"]+"',"",text)
+    matches=re.findall(r"\b(?:not[ -]?ok|nok|failed|failures|rejected|not available|unknown|incomplete|ok|passed|pass)\b",text,re.I)
+    return list(dict.fromkeys("NOT OK" if norm(v) in ("not_ok","notok","nok","failed","failures","rejected") else "Not available" if norm(v) in ("unknown","not_available") else "Incomplete" if v.lower()=="incomplete" else "OK" for v in matches))
+
 def interpret(query,previous=None,today=None):
     if not isinstance(query,str) or not query.strip() or len(query)>500:raise ValueError("Enter a report request (maximum 500 characters)")
-    q=query.strip();low=q.lower();today=today or datetime.now(IST).date()
-    prior=previous or {};reuse=bool(re.search(r"\b(same|current report|current summary|current spc|that report|this report|this summary|this spc)\b",low))
-    f=filters(prior.get("filters",{})) if reuse else {}
-    mode=prior.get("mode","reports") if reuse else "reports"
-    actions=[]
-    if re.search(r"\b(excel|xlsx)\b",low):actions.append("xlsx")
-    if re.search(r"\bpdf\b",low):actions.append("pdf")
-    if re.search(r"\bprint\b",low):actions.append("print")
-    if re.search(r"\b(summary|production|statistics|average|compare|spc|trend|graph|rejection rate)\b",low):mode="summary"
-    if "yesterday" in low:
-        f.update(from_date=(today-timedelta(days=1)).isoformat(),to_date=(today-timedelta(days=1)).isoformat())
-    elif "today" in low:f.update(from_date=today.isoformat(),to_date=today.isoformat())
-    elif "last month" in low:
+    q=query.strip();low=re.sub(r'"[^"]+"',"",q).lower();today=today or datetime.now(IST).date()
+    prior=previous or {}
+    reuse=bool(re.search(r"\b(same|current report|current summary|current spc|that report|this report|this summary|this spc)\b",low))
+    original=filters(prior.get("filters",{})) if reuse else {}
+    f=dict(original);mode=prior.get("mode","reports") if reuse else "reports"
+    actions=[action for pattern,action in ((r"\b(excel|xlsx)\b","xlsx"),(r"\bpdf\b","pdf"),(r"\bprint\b","print")) if re.search(pattern,low)]
+    is_graph=bool(re.search(r"\b(graphs?|charts?|plot)\b",low))
+    is_table=bool(re.search(r"\b(tables?|tabular)\b",low))
+    if is_graph or is_table:
+        f["presentation"]="both" if is_graph and is_table else "graph" if is_graph else "table"
+        if not reuse or mode=="reports":mode="summary"
+    if re.search(r"\b(summary|production|statistics|average|compare|trend|rejection rate)\b",low):mode="summary"
+    pieces=re.split(r"\b(include|including|exclude|excluding|except|without)\b",q,flags=re.I)
+    base=pieces[0]
+    clauses=[("base",base)]+[("exclude" if pieces[i].lower() in ("exclude","excluding","except","without") else "include",pieces[i+1]) for i in range(1,len(pieces),2)]
+    date_text=re.sub(r'"[^"]+"',"",base)
+    found=[parse_date(m.group(),today).isoformat() for m in re.finditer(DATE_TOKEN,date_text,re.I)]
+    if found:
+        if len(found)>2:raise ValueError("Use one date or a between/from-to date range, or include dates explicitly")
+        if len(found)==2 and re.search(r"\bor\b",date_text,re.I) and not re.search(r"\bbetween\b",date_text,re.I):
+            f.pop("from_date",None);f.pop("to_date",None);merge_list(f,"include_date",found)
+        else:
+            f.update(from_date=min(found),to_date=max(found))
+    elif re.search(r"\bbetween\b|\bfrom\s+\d",date_text,re.I):
+        raise ValueError("Enter dates as YYYY-MM-DD or DD/MM/YYYY")
+    elif "last month" in date_text.lower():
         end=today.replace(day=1)-timedelta(days=1);f.update(from_date=end.replace(day=1).isoformat(),to_date=end.isoformat())
-    elif "this month" in low:f.update(from_date=today.replace(day=1).isoformat(),to_date=today.isoformat())
-    elif "last week" in low:
+    elif "this month" in date_text.lower():f.update(from_date=today.replace(day=1).isoformat(),to_date=today.isoformat())
+    elif "last week" in date_text.lower():
         end=today-timedelta(days=today.weekday()+1);f.update(from_date=(end-timedelta(days=6)).isoformat(),to_date=end.isoformat())
-    elif "this week" in low:f.update(from_date=(today-timedelta(days=today.weekday())).isoformat(),to_date=today.isoformat())
-    dates=re.findall(r"\b\d{4}-\d{2}-\d{2}\b",q)
-    if dates:f.update(from_date=dates[0],to_date=dates[-1])
-    for key,pattern in {
-        "serial":r'\bserial(?:\s+(?:no\.?|number))?\s*[:#]?\s*(?:"([^"]+)"|([A-Za-z0-9_.-]+))',
-        "model":r'\bmodel(?:\s+(?:no\.?|number))?\s*[:#]?\s*(?:"([^"]+)"|([A-Za-z0-9_.-]+))',
-        "shift":r'\bshift\s*[:#]?\s*(?:"([^"]+)"|([A-Za-z0-9_.-]+))',
-        "operator":r'\boperator\s*[:#]?\s*(?:"([^"]+)"|([A-Za-z0-9_.-]+))',
-    }.items():
-        m=re.search(pattern,q,re.I)
-        if m:
-            v=m.group(1) or m.group(2)
-            if v.lower() not in ("wise","all","summary","report","reports","performance","comparison","today","yesterday"):f[key]=v
-    if re.search(r"\b(not[ -]?ok|nok|failed|failures|rejected)\b",low):f["result"]="NOT OK"
-    elif re.search(r"\b(ok|passed|pass)\b",low):f["result"]="OK"
-    elif "incomplete" in low:f["result"]="Incomplete"
+    elif "this week" in date_text.lower():f.update(from_date=(today-timedelta(days=today.weekday())).isoformat(),to_date=today.isoformat())
+    for polarity,clause in clauses:
+        consumed=False
+        for m in re.finditer(FIELD_PATTERN,clause,re.I):
+            key=next(k for k in ("serial","model","shift","operator") if m.group().lower().startswith(k))
+            tail=clause[m.end():]
+            if re.match(r"[- ]wise\b",tail,re.I):continue
+            vals=identifiers(tail)
+            if not vals:continue
+            consumed=True
+            if polarity=="base" and len(vals)==1 and key not in f:f[key]=vals[0]
+            elif polarity=="exclude":merge_list(f,"exclude_"+key,vals)
+            else:
+                old=[f.pop(key)] if key in f else []
+                merge_list(f,"include_"+key,old+vals)
+        rs=result_tokens(clause)
+        if rs:
+            consumed=True
+            if polarity=="base" and len(rs)==1:f["result"]=rs[0]
+            elif polarity=="exclude":merge_list(f,"exclude_result",rs)
+            else:
+                old=[f.pop("result")] if "result" in f else []
+                merge_list(f,"include_result",old+rs)
+        if polarity!="base":
+            ds=[parse_date(m.group(),today).isoformat() for m in re.finditer(DATE_TOKEN,re.sub(r'"[^"]+"',"",clause),re.I)]
+            if ds:consumed=True;merge_list(f,polarity+"_date",ds)
+            if not consumed:raise ValueError("Specify what to "+polarity+": shift, model, serial, operator, result or date")
     for group in ("date","shift","model","operator"):
         if re.search(r"\b"+group+r"[- ]wise\b|\bby "+group+r"\b",low):
-            f["group_by"]=group
-            if f.get(group,"").lower().lstrip("-")=="wise":f.pop(group,None)
-            mode="summary"
+            f["group_by"]=group;mode="summary"
     m=re.search(r"\brepeat(?:\s+number)?\s+(\d+)\b",low)
     if m:f["repeat_no"]=int(m.group(1))
     for side in ("lh","rh"):
         for kind in ("position","load"):
             if re.search(r"\b"+side+r"\b",low) and kind in low:f["metric"]=side+"_press_"+kind
-    if re.search(r"\b(spc|control chart|capability|cpk)\b",low):mode="spc"
+    if re.search(r"\b(spc|control chart|capability|cpk)\b",low) or (is_graph and "metric" in f):mode="spc"
     if mode not in ("reports","summary","spc"):raise ValueError("Invalid report mode")
     if not f and not actions and not reuse and not re.search(r"\b(report|reports|summary|production|all|spc|trend|statistics)\b",low):
         raise ValueError("Try a serial, model, date, shift, result or summary request")
-    return {"mode":mode,"filters":filters(f),"actions":actions,"reuse":reuse}
+    f=filters(f)
+    return {"mode":mode,"filters":f,"actions":actions,"reuse":reuse and f==original and mode==prior.get("mode")}
+
+def matches_lists(row,f,*,master=False):
+    for field in LIST_FIELDS:
+        if master and field=="result":continue
+        if field=="date":
+            stamp=timestamp(row.get("started"))
+            val=stamp.date().isoformat() if stamp else ""
+        else:val=row.get("overall_result" if field=="result" else field)
+        v=str(val or "").casefold()
+        inc=f.get("include_"+field)
+        exc=f.get("exclude_"+field,[])
+        if inc and v not in {x.casefold() for x in inc}:return False
+        if v in {x.casefold() for x in exc}:return False
+    return True
 
 def query(repo,raw):
     f=filters(raw)
@@ -131,10 +215,11 @@ def query(repo,raw):
     rows=repo.report_history(f)
     out=[]
     for row in rows:
+        if not matches_lists(row,f,master=True):continue
         d=repo.detail(row["id"])
         if d:
             item=inspection(d)
-            if not f.get("result") or item["overall_result"]==f["result"]:out.append(item)
+            if (not f.get("result") or item["overall_result"]==f["result"]) and matches_lists(item,f):out.append(item)
     return out
 
 def counts(rows):
@@ -184,5 +269,5 @@ def demo_rows(raw):
         ds=started.date().isoformat()
         if ds<f.get("from_date","") or ds>f.get("to_date","9999-12-31"):continue
         if any(str(r.get("overall_result" if k=="result" else k)).casefold()!=str(f[k]).casefold() for k in ("serial","model","shift","operator","result","repeat_no") if k in f):continue
-        rows.append(r)
+        if matches_lists(r,f):rows.append(r)
     return sorted(rows,key=lambda r:r["started"],reverse=True)

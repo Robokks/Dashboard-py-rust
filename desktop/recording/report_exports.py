@@ -29,6 +29,7 @@ LINE="CED9E2"
 TITLES={"reports":"Bearing Press Test Report","summary":"Production Summary Report","spc":"SPC Analysis Report"}
 
 def safe(v):
+    if isinstance(v,list):v=", ".join(map(str,v))
     return "'"+v if isinstance(v,str) and v.lstrip(" \t\r\n\ufeff").startswith(("=","+","-","@")) else v
 
 def date_label(v):
