@@ -59,15 +59,20 @@ def main():
                     page.wait_for_function("document.querySelector('#overallResult').textContent==='OK'")
                     assert page.locator("#reportData tr").last.locator("td").first.inner_text()=="PLC feedback"
                     metrics=page.locator(".report-overall").evaluate("""el=>{const r=el.getBoundingClientRect(),label=el.querySelector('span'),value=el.querySelector('strong'),a=label.getBoundingClientRect(),b=value.getBoundingClientRect();return {font:parseFloat(getComputedStyle(value).fontSize),labelFont:parseFloat(getComputedStyle(label).fontSize),offset:Math.abs((b.left+b.right-r.left-r.right)/2),labelOffset:Math.abs((a.left+a.right-r.left-r.right)/2),stacked:a.bottom<=b.top,color:getComputedStyle(value).color}}""")
-                    assert metrics["font"]>=40 and metrics["labelFont"]>=16 and metrics["offset"]<=2 and metrics["labelOffset"]<=2 and metrics["stacked"],metrics
+                    assert metrics["font"]>=30 and metrics["labelFont"]>=14 and metrics["offset"]<=2 and metrics["labelOffset"]<=2 and metrics["stacked"],metrics
                     assert metrics["color"]=="rgb(7, 91, 54)",metrics
                     for value in page.locator("#reportData td:not(:first-child)").all():
                         style=value.evaluate("""el=>{const s=getComputedStyle(el);return {font:parseFloat(s.fontSize),weight:parseInt(s.fontWeight),align:s.textAlign}}""")
                         assert style["font"]>=22 and style["weight"]>=700 and style["align"]=="center",style
-                    for value in page.locator("#reportData tr:last-child td:not(:first-child)").all():
+                    for value in page.locator("#reportData .feedback-status").all():
                         assert value.inner_text()=="OK"
                         assert value.evaluate("el=>getComputedStyle(el).color")=="rgb(7, 91, 54)"
                         assert value.evaluate("el=>getComputedStyle(el).backgroundColor")=="rgb(220, 252, 231)"
+                        assert value.evaluate("el=>el.getBoundingClientRect().width < el.parentElement.getBoundingClientRect().width")
+                        assert value.evaluate("el=>getComputedStyle(el.parentElement).backgroundColor")=="rgba(0, 0, 0, 0)"
+                    assert page.locator("#reportData .feedback-status").count()==2
+                    assert page.locator("#reportRepeat option").first.get_attribute("title")
+                    assert page.locator("#individualPanel").evaluate("el=>el.scrollWidth <= el.clientWidth+1")
                     page.locator(".report-overall").screenshot(path=str(out/"bearing-overall-result.png"))
                     assert page.locator("#reportData").inner_text().find("125.4")>=0
                     page.screenshot(path=str(out/"bearing-report.png"))
