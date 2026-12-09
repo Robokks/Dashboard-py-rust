@@ -36,7 +36,7 @@ function card(parent,k,n,u){let a=node('div');a.className='card';a.dataset.key=k
 profile.details.forEach(t=>card(details,...t));
 details.insertBefore($('operatorDetail'),details.querySelector('[data-key="rig_runtime_ms"]'));
 details.append($('shiftDetail'));
-$('operatorName').textContent=user.name;
+$('operatorName').textContent=user.operator?user.operator.id+' — '+user.operator.name:user.name;
 function duration(ms){const sec=Math.max(0,Math.floor(ms/1000));return [Math.floor(sec/3600),Math.floor(sec/60)%60,sec%60].map(v=>String(v).padStart(2,'0')).join(':')}
 document.querySelectorAll('[data-key$="_ms"]').forEach(n=>n.lastElementChild.textContent='hh:mm:ss');
 const children=new Map();

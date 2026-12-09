@@ -21,3 +21,22 @@ def test_overlap_and_gap(tmp_path):
     with pytest.raises(ValueError,match="Overlapping"):s.save(rows)
     assert s.rows==DEFAULT and not s.path.exists()
     assert current([{"name":"Day","start":"08:00","end":"17:00"}],datetime(2026,12,5,20,0,tzinfo=IST))=="UNASSIGNED"
+
+
+def test_operator_roster_and_session(tmp_path):
+    from desktop.configuration.operators import OperatorRoster,OperatorSessions
+    r=OperatorRoster(tmp_path)
+    assert r.list()==[]
+    entries=[{"id":"0001","name":"Demo operator 1"},{"id":"0002","name":"Demo operator 2"}]
+    assert r.save(entries)==entries
+    assert OperatorRoster(tmp_path).get("0001")==entries[0]
+    with pytest.raises(ValueError):r.save([entries[0],{"id":"0001","name":"Duplicate"}])
+    with pytest.raises(ValueError):r.save([{"id":"","name":"Missing"}])
+    assert r.list()==entries
+    sessions=OperatorSessions()
+    assert sessions.select("a",entries[0])==entries[0]
+    assert sessions.select("a",entries[1]) is None
+    r.save([])
+    assert sessions.get("a")==entries[0]
+    sessions.discard("a")
+    assert sessions.get("a") is None

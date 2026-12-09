@@ -15,6 +15,7 @@ from .plc.transport import Transport
 from .diagnostics.probes import Probes
 from .configuration.settings import Settings
 from .configuration.shifts import ShiftSchedule
+from .configuration.operators import OperatorRoster, OperatorSessions
 from .security.auth import Accounts
 from .security.native_sessions import DashboardDelegation
 from .recording.logging_engine import LoggingEngine
@@ -78,14 +79,14 @@ class Runtime:
         data=Path(os.getenv("DASHBOARD_DATA",str(Path.home()/".dashboard-sim")));data.mkdir(parents=True,exist_ok=True)
         data=data/self.profile["id"];data.mkdir(parents=True,exist_ok=True)
         self.data=data
-        self.virtual=False;self.real=False;self.operator_actor=None
+        self.virtual=False;self.real=False;self.operator_actor=None;self.operator_context=None;self.operator_token=None;self.sequence_operator=None
         self.project_lock=ProjectLock(data);self.project_lock.acquire()
         mode=selected_layout_mode()
         # Honor an existing organized project even for older callers setting only DASHBOARD_DATA.
         if (data/".data-layout-v1").exists() and "DASHBOARD_DATA_LAYOUT" not in os.environ:mode="auto"
         self.layout=DataLayout.open(data,mode)
         folder=self.layout.folder
-        self.settings=Settings(folder("settings"));self.shifts=ShiftSchedule(folder("settings"));self.accounts=Accounts(folder("security"));self.audit=Audit(folder("audit"));self.native_delegation=DashboardDelegation(self.accounts)
+        self.settings=Settings(folder("settings"));self.shifts=ShiftSchedule(folder("settings"));self.operators=OperatorRoster(folder("settings"));self.operator_sessions=OperatorSessions();self.accounts=Accounts(folder("security"));self.audit=Audit(folder("audit"));self.native_delegation=DashboardDelegation(self.accounts)
         self.display_config=DisplayConfig(folder("display"),self.profile)
         self.fault_catalog=FaultCatalog(folder("faults"),self.profile.get("faults",{}))
         self.recipe=None;self.sim_writes={}
@@ -113,7 +114,7 @@ class Runtime:
         self.io_diagnostics=IODiagnostics(folder("plc")/"io-diagnostics.json",self.sim_plc,self.profile)
         self.transfer_receipts=[];self.pending_ack=None
         self.auto_commands=os.getenv("DASHBOARD_AUTO_COMMANDS","1")!="0"
-        self.sequence_actor=None;self.command_error=None;self.command_retries=0
+        self.sequence_actor=None;self.sequence_operator=None;self.command_error=None;self.command_retries=0
         self.ack_retries=0;self.restarts=0
         config_root=folder("settings")
         pending=database_connection.load(config_root,pending=True)
@@ -285,7 +286,7 @@ class Runtime:
             self.observe_prompts({})
             await self.transport.close()
             old=self.test
-            self.test=None;self.barcode=None;self.recipe=None;self.sequence_actor=None
+            self.test=None;self.barcode=None;self.recipe=None;self.sequence_actor=None;self.sequence_operator=None
             self.session=uuid.uuid4().hex;self.scanner.generation=None
             self.last_good_read=None;self.heartbeat_due=0.0;self.pc_heartbeat=None;self.heartbeat_status="waiting"
             self.sim_plc=SimPLC(self.sim_plc.mapping);self.sim_plc.write_guard=self.require_healthy_read;self.transfer_receipts=[];self.sim_writes={};self.pending_ack=None
@@ -348,12 +349,16 @@ class Runtime:
                 was_running=bool(self.telegram.get("sequence_on"))
                 s=await self.exchange({"action":"poll","dt_ms":self.profile["poll_ms"]})
                 if self.virtual and s["connected"]:
-                    if s["sequence_on"] and not self.sequence_actor:self.sequence_actor=self.operator_actor
+                    if s["sequence_on"] and not self.sequence_actor:
+                        if self.operator_token and not self.accounts.identify(self.operator_token):
+                            self.operator_actor=None;self.operator_context=None;self.operator_token=None
+                        self.sequence_actor=self.operator_actor
+                        self.sequence_operator=self.operator_context.copy() if self.operator_context else None
                     if was_running and s["sequence_on"] is False:
                         async with self.lock:
                             self.logger.submit(s,self.test)
                             if self.test:await self.db(self.store.end,self.test["id"])
-                            self.test=None;self.barcode=None;self.pending_ack=None;self.sequence_actor=None
+                            self.test=None;self.barcode=None;self.pending_ack=None;self.sequence_actor=None;self.sequence_operator=None
                 if not self.read_healthy():self.invalidate_read()
                 elif not self.writes_enabled():self.heartbeat_status="read-only"
                 elif not self.lock.locked():
@@ -398,7 +403,8 @@ class Runtime:
             name=a.get("action")
             if self.virtual and name in {"start","stop","fault","clear_fault","connect","request","popup","interlock","inject_ack_failure","clear_popup"}:
                 raise ValueError("Machine control belongs to the connected PLC")
-            if self.virtual and name=="barcode":self.sequence_actor=actor
+            if self.virtual and name=="barcode" and not self.sequence_actor:
+                self.sequence_actor=actor;self.sequence_operator=self.operator_context.copy() if self.operator_context else None
             s=self.telegram
             if name in {"barcode","timestamp","datalog"}:
                 self.require_healthy_read()
@@ -448,7 +454,7 @@ class Runtime:
                             self.barcode=component
                             self.sim_writes.update(events)
                             if workflow["combined_timestamp"]:
-                                registered=await self.db(self.store.register,request[0],*component,actor,self.shifts.current())
+                                registered=await self.register_master(request[0],component,actor)
                                 if self.key()!=request[0] or not sequence_available(self.telegram) or self.telegram.get("pc_command")!=1:
                                     await self.db(self.store.end,registered["id"])
                                     raise ValueError("Barcode request changed during master-log commit")
@@ -545,14 +551,21 @@ class Runtime:
                     self.transfer_receipts+=await self.sim_plc.events({"fault_reset":False})
                 if name in {"start","stop"}:
                     self.sequence_actor=actor if name=="start" else None
+                    self.sequence_operator=self.operator_context.copy() if name=="start" and self.operator_context else None
                     self.logger.submit(self.telegram,self.test)
                     if self.test:await self.db(self.store.end,self.test["id"])
                     self.test=None;self.barcode=None;self.pending_ack=None
                 if name=="fault":self.barcode=None;self.pending_ack=None
             else:raise ValueError("Unsupported simulator action")
+    async def register_master(self,key,component,actor):
+        selected=self.sequence_operator or self.operator_context
+        name=selected["name"] if selected and selected.get("account")==actor else actor
+        registered=await self.db(self.store.register,key,*component,name,self.shifts.current())
+        self.audit.add(actor,"production operator registered",{"record_id":registered["id"],"operator_name":name,"operator_id":selected.get("id") if selected and selected.get("account")==actor else None})
+        return registered
     async def register_timestamp(self,actor,*,token=None):
         key=self.key()
-        registered=await self.db(self.store.register,key,*self.barcode,actor,self.shifts.current())
+        registered=await self.register_master(key,self.barcode,actor)
         if self.key()!=key or not self.telegram.get("connected") or self.telegram.get("pc_command")!=2 or not self.telegram.get("sequence_on") or self.telegram.get("bench_status") in (2,3):
             await self.db(self.store.end,registered["id"]);raise ValueError("Request changed during database commit")
         self.test=registered
@@ -707,16 +720,33 @@ async def profile():
 def browser_exit():
     return RedirectResponse("/",status_code=303)
 
+def dashboard_identity(request,*,selected=True):
+    r=request.app.state.runtime
+    token=request.cookies.get("dashboard_session")
+    user=r.accounts.identify(token)
+    if not user:return None
+    operator=r.operator_sessions.get(token)
+    if selected and user["role"]!="Admin" and not operator:return None
+    return {**user,"operator":operator,"operator_required":user["role"]!="Admin" and operator is None}
+
+@app.get("/operator-selection")
+def operator_selection_page(request:Request):
+    user=dashboard_identity(request,selected=False)
+    if not user or "view" not in user["permissions"]:return RedirectResponse("/login",303)
+    if not user["operator_required"]:return RedirectResponse("/",303)
+    return FileResponse(ROOT/"frontend/login.html",headers={"Cache-Control":"no-store"})
+
 @app.get("/login")
 def login_page(request:Request):
-    user=app.state.runtime.accounts.identify(request.cookies.get("dashboard_session"))
-    if user and "view" in user["permissions"]:return RedirectResponse("/",status_code=303)
+    user=dashboard_identity(request,selected=False)
+    if user and "view" in user["permissions"]:return RedirectResponse("/operator-selection" if user["operator_required"] else "/",status_code=303)
     return FileResponse(ROOT/"frontend/login.html",headers={"Cache-Control":"no-store"})
 
 @app.get("/")
 def index(request:Request):
-    user=app.state.runtime.accounts.identify(request.cookies.get("dashboard_session"))
+    user=dashboard_identity(request,selected=False)
     if not user or "view" not in user["permissions"]:return RedirectResponse("/login",status_code=303)
+    if user["operator_required"]:return RedirectResponse("/operator-selection",303)
     return FileResponse(ROOT/"frontend/index.html",headers={"Cache-Control":"no-store"})
 
 from .security.auth import TOOL_PERMISSIONS
@@ -730,16 +760,16 @@ def database_window(request:Request):
 def tool_window(tool:str,request:Request):
     permission=TOOL_PERMISSIONS.get(tool)
     if not permission:raise HTTPException(404,"Unknown tool")
-    user=app.state.runtime.accounts.identify(request.cookies.get("dashboard_session"))
-    if not user:raise HTTPException(401,"Login required")
+    user=dashboard_identity(request)
+    if not user:raise HTTPException(401,"Login and operator selection required")
     if permission not in user["permissions"] or tool not in user["tools"] or tool=="sim" and (app.state.runtime.virtual or "configure" not in user["permissions"]):raise HTTPException(403,"Access denied")
     return FileResponse(ROOT/"frontend/tools"/(tool+".html"),headers={"Cache-Control":"no-store"})
 
 def require(permission):
     def check(request: Request):
         runtime=request.app.state.runtime
-        user=runtime.accounts.identify(request.cookies.get("dashboard_session"))
-        if not user:raise HTTPException(401,"Login required")
+        user=dashboard_identity(request)
+        if not user:raise HTTPException(401,"Login and operator selection required")
         if permission not in user["permissions"]:raise HTTPException(403,"Access denied")
         # Browser-origin writes must originate from the local application.
         origin=request.headers.get("origin")
@@ -749,24 +779,58 @@ def require(permission):
     return check
 
 @app.post("/api/login")
-async def login(a:dict,response:Response):
+async def login(a:dict,response:Response,request:Request):
     r=app.state.runtime
     token=await asyncio.to_thread(r.accounts.login,a.get("name"),a.get("password"))
     if not token:raise HTTPException(401,"Invalid credentials or retry limit")
     response.set_cookie("dashboard_session",token,httponly=True,samesite="strict",max_age=28800)
     user=r.accounts.identify(token);r.audit.add(user["name"],"login")
-    r.native_delegation.login(token)
-    if "simulate" in user["permissions"]:r.operator_actor=user["name"]
-    return user
+    old=request.cookies.get("dashboard_session")
+    if old:
+        r.native_delegation.logout(old);r.operator_sessions.discard(old);r.accounts.logout(old)
+    r.operator_sessions.prune(r.accounts)
+    # A pending non-admin login is not eligible for native SSO or PLC actions.
+    r.native_delegation.login(token if user["role"]=="Admin" else None)
+    r.operator_actor=None;r.operator_context=None;r.operator_token=None
+    if user["role"]=="Admin" and "simulate" in user["permissions"]:
+        r.operator_actor=user["name"];r.operator_token=token
+    return {**user,"operator_required":user["role"]!="Admin"}
+
+@app.get("/api/operator-selection")
+def available_operators(request:Request):
+    user=dashboard_identity(request,selected=False)
+    if not user or "view" not in user["permissions"]:raise HTTPException(401,"Login required")
+    return {"required":user["operator_required"],"operators":request.app.state.runtime.operators.list(),"account":user["name"]}
+
+@app.post("/api/operator-selection")
+async def select_operator(a:dict,request:Request):
+    r=request.app.state.runtime
+    user=dashboard_identity(request,selected=False)
+    if not user or "view" not in user["permissions"]:raise HTTPException(401,"Login required")
+    if not user["operator_required"]:raise HTTPException(409,"Operator selection already completed or not required")
+    if set(a)!={"id"}:raise HTTPException(400,"Select a configured operator ID")
+    async with r.lock:
+        operator=r.operators.get(a["id"])
+        if not operator:raise HTTPException(400,"Operator ID is not configured")
+        token=request.cookies.get("dashboard_session")
+        if not r.accounts.identify(token):raise HTTPException(401,"Login required")
+        if not r.operator_sessions.select(token,operator):raise HTTPException(409,"Operator already selected")
+        r.audit.add(user["name"],"production operator selected",operator)
+        r.native_delegation.login(token)
+        if "simulate" in user["permissions"]:
+            r.operator_actor=user["name"];r.operator_token=token;r.operator_context={**operator,"account":user["name"]}
+        return {"operator":operator}
 
 @app.get("/api/me")
 async def me(user=Depends(require("view"))):return user
 
 @app.post("/api/logout")
-async def logout(request:Request,response:Response,user=Depends(require("view"))):
+async def logout(request:Request,response:Response):
     token=request.cookies.get("dashboard_session")
-    app.state.runtime.native_delegation.logout(token)
-    app.state.runtime.accounts.logout(token)
+    r=request.app.state.runtime
+    r.native_delegation.logout(token);r.operator_sessions.discard(token);r.accounts.logout(token)
+    if token and token==r.operator_token:
+        r.operator_actor=None;r.operator_context=None;r.operator_token=None
     response.delete_cookie("dashboard_session")
     return {"ok":True}
 
@@ -933,6 +997,24 @@ async def database_save(a:dict,user=Depends(require_database_admin)):
 def require_shift_access(user=Depends(require("configure"))):
     if "shifts" not in user["tools"]:raise HTTPException(403,"Shift configuration access denied")
     return user
+
+@app.get("/api/operators")
+async def operator_config(user=Depends(require_shift_access)):
+    return {"operators":app.state.runtime.operators.list()}
+
+@app.put("/api/operators")
+async def save_operator_config(a:dict,user=Depends(require_shift_access)):
+    r=app.state.runtime
+    async with r.lock:
+        if r.test or r.pending_ack or r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":
+            raise HTTPException(409,"Finish the active test and logging first")
+        try:
+            if set(a)!={"operators"}:raise ValueError("Expected operator entries")
+            rows=r.operators.save(a["operators"])
+        except (ValueError,TypeError) as exc:raise HTTPException(400,str(exc)) from exc
+        except OSError:raise HTTPException(503,"Unable to save operator configuration") from None
+        r.audit.add(user["name"],"operator roster changed",rows)
+        return {"operators":rows}
 
 @app.get("/api/shifts")
 async def shift_config(user=Depends(require_shift_access)):
@@ -1496,12 +1578,12 @@ async def backup(user=Depends(require("backup"))):
 async def stream(ws:WebSocket):
     r=app.state.runtime
     origin=ws.headers.get("origin")
-    if (origin and origin!=str(ws.base_url).rstrip("/").replace("ws://","http://").replace("wss://","https://")) or not r.accounts.identify(ws.cookies.get("dashboard_session")):
+    if (origin and origin!=str(ws.base_url).rstrip("/").replace("ws://","http://").replace("wss://","https://")) or not dashboard_identity(ws):
         await ws.close(code=1008);return
     await ws.accept()
     try:
         while True:
-            user=r.accounts.identify(ws.cookies.get("dashboard_session"))
+            user=dashboard_identity(ws)
             if not user or "view" not in user["permissions"]:
                 await ws.close(code=1008);return
             with r.probes.measure("Display","UI.STREAM",r.key()):await ws.send_json(r.state())

@@ -145,7 +145,16 @@ def test_dashboard_lifecycle_over_real_slmp(tmp_path,monkeypatch):
             time.sleep(.15);assert memory.writes==before
             memory.online=True;wait(c,lambda s:s["read_healthy"])
             assert c.post("/api/users",json={"name":"operator1","password":"operator-password","role":"Operator","permissions":["view","simulate"]}).status_code==200
-            assert c.post("/api/login",json={"name":"operator1","password":"operator-password"}).status_code==200
+            assert c.put("/api/operators",json={"operators":[{"id":"OP-001","name":"Demo operator 1"}]}).status_code==200
+            login=c.post("/api/login",json={"name":"operator1","password":"operator-password"})
+            assert login.status_code==200 and login.json()["operator_required"]
+            assert c.get("/api/state").status_code==401
+            assert c.get("/",follow_redirects=False).headers["location"]=="/operator-selection"
+            assert c.get("/api/operator-selection").json()["operators"]==[{"id":"OP-001","name":"Demo operator 1"}]
+            assert c.post("/api/operator-selection",json={"id":"invalid"}).status_code==400
+            assert c.post("/api/operator-selection",json={"id":"OP-001"}).status_code==200
+            assert c.get("/api/me").json()["operator"]=={"id":"OP-001","name":"Demo operator 1"}
+            assert c.post("/api/operator-selection",json={"id":"OP-001"}).status_code==409
             assert c.get("/api/diagnostics/tcp").status_code==403
             assert c.get("/tools/tags").status_code==403
             assert c.get("/tools/profile").status_code==403

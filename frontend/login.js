@@ -10,7 +10,7 @@ $('showPassword').addEventListener('click',()=>{
 });
 $('loginForm').addEventListener('submit',async e=>{
     e.preventDefault();$('loginSubmit').disabled=true;$('loginSubmit').textContent='Signing in…';$('loginError').textContent='';
-    try{await api('/api/login','POST',{name:$('loginName').value,password:$('loginPassword').value});$('loginPassword').value='';location.replace('/')}
+    try{const user=await api('/api/login','POST',{name:$('loginName').value,password:$('loginPassword').value});$('loginPassword').value='';location.replace(user.operator_required?'/operator-selection':'/')}
     catch(err){$('loginError').textContent=err.message;$('loginPassword').focus()}
     finally{$('loginSubmit').disabled=false;$('loginSubmit').textContent='Sign in'}
 });
@@ -45,4 +45,25 @@ try {
     }
 } catch {
     $('passwordLocation').textContent = 'Project data folder / initial-admin-password.txt';
+}
+
+if(location.pathname==='/operator-selection'){
+    const dialog=$('operatorSelection'),choice=$('operatorChoice'),ok=$('confirmOperator'),err=$('operatorSelectionError');
+    dialog.addEventListener('cancel',e=>e.preventDefault());
+    dialog.showModal();
+    choice.onchange=()=>{ok.disabled=!choice.value};
+    $('cancelOperator').onclick=async()=>{try{await api('/api/logout','POST',{})}finally{location.replace('/login')}};
+    $('operatorSelectionForm').onsubmit=async e=>{
+        e.preventDefault();if(!choice.value||ok.disabled)return;
+        ok.disabled=true;choice.disabled=true;err.textContent='';
+        try{await api('/api/operator-selection','POST',{id:choice.value});location.replace('/')}
+        catch(e){err.textContent=e.message;choice.disabled=false;ok.disabled=!choice.value}
+    };
+    try{
+        const info=await api('/api/operator-selection');
+        if(!info.required)location.replace('/');
+        $('operatorAccount').textContent='Signed in as '+info.account+'. Select the operator for production records.';
+        for(const operator of info.operators)choice.add(new Option(operator.id+' — '+operator.name,operator.id));
+        if(!info.operators.length)err.textContent='No operators configured. Sign out and ask an administrator to configure the operator list in Shift Entry.';
+    }catch(e){err.textContent=e.message}
 }

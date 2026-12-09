@@ -48,6 +48,7 @@
       <time id="loginClock" class="login-clock"><strong id="loginTime"></strong><span id="loginDate"></span></time>
     </div>
   </div>
-  <script type="module" src="/assets/login.js?v=20"></script>
+  <dialog id="operatorSelection" aria-labelledby="operatorSelectionTitle" style="max-width:min(460px,90vw);width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:24px"><form id="operatorSelectionForm"><h2 id="operatorSelectionTitle">Select production operator</h2><p id="operatorAccount" class="muted"></p><label for="operatorChoice">Operator ID — Name</label><select id="operatorChoice" required style="width:100%;min-height:42px"><option value="">Select operator</option></select><p id="operatorSelectionError" role="alert"></p><div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px"><button type="button" id="cancelOperator" class="quiet">Sign out</button><button type="submit" id="confirmOperator" class="primary" disabled>OK — Enter Dashboard</button></div></form></dialog>
+  <script type="module" src="/assets/login.js?v=21"></script>
 </body>
 </html>
