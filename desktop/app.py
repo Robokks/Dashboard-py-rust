@@ -22,7 +22,7 @@ from .recording.logging_engine import LoggingEngine
 from .operator.workflow import choose_recipe, PopupManager, sequence_available, PLCResetCommand
 from .operator.popup_config import normalize_popups, MEDIA_TYPES, operator_popup, resolve_media, validate_button_binding, validate_popup_bindings
 from .security.audit import Audit
-from .recording import viewers, press_reports, report_exports
+from .recording import viewers, press_reports, report_exports, report_paths
 from fastapi import Request, Response, Depends
 from fastapi.responses import JSONResponse
 import sqlite3
@@ -1511,7 +1511,7 @@ async def report_bulk(fmt:str,a:dict,user=Depends(require("reports"))):
         if fmt=="pdf" and mode=="reports" and len(rows)>1000:raise ValueError("Narrow PDF export to at most 1000 tests")
         content=await asyncio.to_thread(report_exports.export_excel if fmt=="xlsx" else report_exports.export_pdf,rows,mode,{**f,"demo_data":"SYNTHETIC - NOT FOR PRODUCTION"} if a.get("demo") is True else f)
     except ValueError as e:raise HTTPException(400,str(e)) from e
-    return Response(content,media_type="application/pdf" if fmt=="pdf" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":f"attachment; filename={'DEMO_' if a.get('demo') is True else ''}bearing_{mode}.{fmt}"})
+    return Response(content,media_type="application/pdf" if fmt=="pdf" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":f"attachment; filename={report_paths.export_filename(rows,mode,f,fmt,a.get('demo') is True)}"})
 
 @app.get("/api/reports/{uid}")
 async def detail(uid:str,user=Depends(require("reports"))):
@@ -1526,7 +1526,7 @@ async def report_export(uid:str,fmt:str,user=Depends(require("reports"))):
         content=await asyncio.to_thread(report_exports.export_excel,[data["inspection"]],"reports",{});mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     elif fmt=="pdf":content=await asyncio.to_thread(report_exports.export_pdf,[data["inspection"]],"reports",{});mime="application/pdf"
     else:raise HTTPException(400,"Unknown export format")
-    return Response(content,media_type=mime,headers={"Content-Disposition":f"attachment; filename=report.{fmt}"})
+    return Response(content,media_type=mime,headers={"Content-Disposition":f"attachment; filename={report_paths.export_filename([data['inspection']],'reports',{},fmt)}"})
 
 @app.get("/api/logs")
 async def logs(user=Depends(require("logs"))):
