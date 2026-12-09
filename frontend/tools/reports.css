@@ -169,36 +169,65 @@ body.report-window{height:100vh;display:flex;flex-direction:column;overflow:hidd
 .report-combo-options p{padding:6px 8px;margin:0;font-size:12px}
 #filterStatus{font-size:11px;line-height:1.4;margin:3px 0 5px}
 
-/* Prominent, centered individual test result, without changing print size. */
+/* Industrial report workspace: compact navigation and a legible inspection sheet.
+   Keep report print and summary table layout independent of screen styling. */
 @media screen {
-  .report-overall{flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:6px;min-height:108px;padding:14px 16px;box-sizing:border-box}
-  .report-overall>span{font-size:16px;font-weight:600;line-height:1.4}
-  .report-overall strong{font-size:42px;line-height:1.2;font-weight:750;overflow-wrap:anywhere;max-width:100%}
-}
-
-
-/* Individual report: readable measurements and explicit recorded PLC states.
-   Screen only: summary, SPC, exports and print layouts are unchanged. */
-@media screen {
-  #individualPanel .report-general small{font-size:13px;opacity:1;font-weight:500}
-  #individualPanel .report-general strong{font-size:17px;font-weight:700;line-height:1.4}
-  #individualPanel>.report-table{table-layout:fixed}
-  #individualPanel>.report-table th,#individualPanel>.report-table td{padding:14px 12px;line-height:1.4}
-  #individualPanel>.report-table th{font-size:16px;font-weight:700}
+  .report-layout{grid-template-columns:320px minmax(0,1fr);gap:16px}
+  .report-window main{padding:16px}
+  .report-window .report-toolbar{min-height:72px;padding:12px 20px;box-shadow:0 1px 3px #14223412}
+  .report-toolbar nav{padding:0;border:0}
+  .report-toolbar nav button{min-height:36px;border-radius:5px}
+  .report-toolbar nav button[aria-pressed=true]{background:var(--primary);color:white;box-shadow:none;border-color:var(--primary)}
+  .report-selection{padding:16px!important;border-radius:8px;gap:10px}
+  .report-selection-head h2{font-size:17px;margin-bottom:12px}
+  .report-selection-head #matchCount{font-size:13px;font-weight:650;color:var(--fg)}
+  .report-filter-scroll{gap:10px;padding-right:5px}
+  .report-window .report-selection label{font-size:12px;font-weight:600;gap:4px}
+  .report-window .report-selection input,.report-window .report-selection select{font-size:13px;min-height:36px;height:36px}
+  .report-combo-entry .combo-arrow{height:36px;min-height:36px}
+  .report-date-range{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  #repeatLabel{flex:1;min-height:180px}
+  .report-window .report-selection #reportRepeat{flex:1;height:auto;min-height:160px;font-size:13px;line-height:1.6;padding:4px}
+  #reportRepeat option{padding:5px 3px}
+  .report-content{gap:14px;padding-right:5px}
+  #demoBanner{font-size:12px;padding:9px 13px;border-radius:5px}
+  .report-content>#individualPanel{width:100%;max-width:1240px;justify-self:center;padding:24px!important;border-radius:10px;box-shadow:0 2px 8px #1422340d}
+  #individualPanel .report-section-head{padding-bottom:12px;border-bottom:1px solid var(--line);gap:12px}
+  #individualPanel .report-section-head h2,#individualPanel>h2{font-size:18px;font-weight:650;margin:0}
+  #reportHint{font-size:12px;color:var(--muted)}
+  #individualPanel .report-general{gap:0;margin:12px 0 26px;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+  #individualPanel .report-general>div{padding:13px 16px;border:0;border-radius:0;border-right:1px solid var(--line);border-bottom:1px solid var(--line);min-width:0}
+  #individualPanel .report-general>div:nth-child(3n){border-right:0}
+  #individualPanel .report-general>div:nth-last-child(-n+3){border-bottom:0}
+  #individualPanel .report-general small{font-size:12px;opacity:1;color:var(--muted);margin-bottom:5px}
+  #individualPanel .report-general strong{font-size:16px;font-weight:650;line-height:1.4}
+  #individualPanel>.report-table{table-layout:fixed;border:1px solid var(--line);border-collapse:separate;border-spacing:0;border-radius:7px;overflow:hidden;margin-top:12px}
+  #individualPanel>.report-table th{background:var(--raised);font-size:14px;font-weight:700;padding:12px 16px}
   #individualPanel>.report-table th:first-child{width:42%}
-  #individualPanel>.report-table td:first-child{font-size:16px;font-weight:600}
-  #individualPanel>.report-table th:not(:first-child),#reportData td:not(:first-child){text-align:center}
+  #individualPanel>.report-table td{padding:15px 16px;line-height:1.35}
+  #individualPanel>.report-table td:first-child{font-size:15px;font-weight:550}
+  #individualPanel>.report-table th:not(:first-child),#reportData td:not(:first-child){text-align:center;border-left:1px solid var(--line)}
   #reportData td:not(:first-child){font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
-  #reportData tr:last-child td:not(:first-child),#overallResult{color:#374151;background:#e5e7eb}
-  #reportData tr:last-child td.report-ok,#overallResult.report-ok{color:#075b36!important;background:#dcfce7}
-  #reportData tr:last-child td.report-nok,#overallResult.report-nok{color:#991b1b!important;background:#fee2e2}
-  #individualPanel .report-overall{gap:10px;padding:16px;min-height:132px}
-  #individualPanel .report-overall>span{font-size:18px;font-weight:700}
-  #overallResult{font-size:44px;font-weight:800;padding:8px 24px;border-radius:8px;min-width:min(150px,100%);box-sizing:border-box}
-  @media(max-width:900px){
-    #individualPanel>.report-table th,#individualPanel>.report-table td{padding:10px 6px}
-    #individualPanel>.report-table td:first-child{font-size:14px}
+  #reportData tr:last-child td{border-bottom:0}
+  #reportData .report-feedback-row td{background:transparent}
+  #reportData .feedback-status,#overallResult{display:inline-block;text-align:center;border-radius:6px;font-weight:700;background:#e5e7eb;color:#374151;max-width:100%;overflow-wrap:anywhere}
+  #reportData .feedback-status{font-size:15px;min-width:min(100px,100%);padding:7px 14px}
+  #reportData .feedback-status.report-ok,#overallResult.report-ok{color:#075b36!important;background:#dcfce7}
+  #reportData .feedback-status.report-nok,#overallResult.report-nok{color:#991b1b!important;background:#fee2e2}
+  #individualPanel .report-overall{justify-content:center;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:16px;min-height:0;margin-top:18px;background:var(--raised);border-radius:7px}
+  #individualPanel .report-overall>span{font-size:14px;font-weight:650;color:var(--fg)}
+  #overallResult{font-size:30px;line-height:1.2;padding:8px 24px;min-width:min(180px,100%);box-sizing:border-box}
+  @media(max-width:1100px){
+    .report-layout{grid-template-columns:270px minmax(0,1fr);gap:10px}
+    .report-window main{padding:10px}
+    .report-content>#individualPanel{padding:16px!important}
+    .report-date-range{grid-template-columns:1fr}
+    #individualPanel .report-general{grid-template-columns:repeat(2,minmax(0,1fr))}
+    #individualPanel .report-general>div:nth-child(n){border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+    #individualPanel .report-general>div:nth-child(2n){border-right:0}
+    #individualPanel .report-general>div:last-child{border-bottom:0;border-right:0;grid-column:1/-1}
+    #individualPanel>.report-table td,#individualPanel>.report-table th{padding:12px 8px}
     #reportData td:not(:first-child){font-size:18px}
-    #overallResult{font-size:36px;padding:8px 12px}
   }
+  @media(max-width:650px){.report-layout{grid-template-columns:1fr}.report-date-range{grid-template-columns:repeat(2,minmax(0,1fr))}}
 }
