@@ -13,7 +13,7 @@ from PySide6.QtCore import QUrl,QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QMenu
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings,QWebEngineHttpRequest
-from PySide6.QtWebEngineWidgets import QWebEngineView
+from desktop.native_window import FixedScaleWindow
 from .service import APPS, ROOT, create_app
 from desktop.configuration.profile import load_profile
 from desktop.security.native_instance import InstanceGate,project_identity,request_local,foreground
@@ -26,11 +26,14 @@ class LocalPage(QWebEnginePage):
     def acceptNavigationRequest(self,url,kind,main):
         return url.toString()=="about:blank" or (url.scheme()=="http" and url.host()=="127.0.0.1" and url.port()==self.port)
 
-class Window(QWebEngineView):
+class Window(FixedScaleWindow):
     def __init__(self,port,title):
         super().__init__()
         self.browser=QWebEngineProfile(self) # off-the-record, separate cookies
         self.setPage(LocalPage(self.browser,self,port))
+        self.install_desktop_scale()
+        self.setWindowIcon(QIcon(str(ROOT/"frontend/dashboard-icon.svg")))
+        self.setMinimumSize(900,560)
         self.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows,False)
         self.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls,False)
         self.page().windowCloseRequested.connect(self.close)

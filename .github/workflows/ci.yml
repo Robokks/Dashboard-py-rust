@@ -98,6 +98,10 @@ jobs:
       - run: python -m pip install -r desktop/requirements.txt playwright bandit pip-audit websocket-client
       - run: python -m playwright install chromium
       - run: python -m qa.standalone_gui
+      - name: Native viewer desktop sizing and zoom regression
+        if: success() || failure()
+        timeout-minutes: 5
+        run: python -m qa.native_viewer_scale
       - name: Native desktop session and duplicate-launch qualification
         if: success() || failure()
         timeout-minutes: 8

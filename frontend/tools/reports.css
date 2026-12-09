@@ -132,3 +132,28 @@ body.report-window{height:100vh;display:flex;flex-direction:column;overflow:hidd
 #nlpSuggestions [role=option]:last-child{border-bottom:0}
 #nlpSuggestions [role=option]:hover,#nlpSuggestions [aria-selected=true]{background:var(--raised);outline:1px solid var(--accent);outline-offset:-1px}
 @media print{#assistantHelpPanel,#nlpSuggestions{display:none!important}}
+
+/* Desktop workspace: fixed readable typography, toolbar groups, and local
+   scrolling for wide reports. Never scale the page to fit a wide table. */
+@media screen {
+  body.report-window{font-family:"Segoe UI",system-ui,sans-serif;font-size:14px}
+  .report-window .report-toolbar{border-bottom:1px solid var(--line);min-height:64px;padding:9px 14px}
+  .report-toolbar nav{gap:6px;min-width:0}
+  .report-toolbar nav button{font-size:13px;line-height:20px;min-height:34px;padding:6px 10px}
+  .report-toolbar nav #individualMode{margin-left:8px}
+  .report-toolbar nav #reportExcel,.report-toolbar nav #closeTool{margin-left:8px}
+  .report-toolbar nav button[aria-pressed=true]{font-weight:650;border-color:var(--accent)}
+  .report-window .report-selection label{font-size:12px;line-height:1.4}
+  .report-window .report-selection input,.report-window .report-selection select{font-size:13px;line-height:20px;min-height:34px;height:34px;padding:5px 7px}
+  .report-window .report-selection #reportRepeat{height:116px;min-height:116px}
+  .report-content{grid-template-columns:minmax(0,1fr);overflow-x:hidden}
+  .report-content>.card,.summary-details,.detail-scroll{min-width:0;max-width:100%;box-sizing:border-box}
+  .detail-scroll{overflow:auto}
+  .report-table th,.report-table td{font-size:13px;line-height:1.4}
+  .report-table th{font-weight:650}
+  .report-kpis small,.quality-legend,#nlpStatus{font-size:12px}
+  .report-graphs svg{max-height:220px}
+  #spcPanel #spcGraphs svg{max-height:290px}
+  @media(max-width:1100px){.report-layout{grid-template-columns:220px minmax(0,1fr)}.report-graphs{grid-template-columns:1fr}}
+  @media(max-width:650px){.report-layout{grid-template-columns:1fr}}
+}

@@ -10,11 +10,11 @@ import threading
 import time
 from pathlib import Path
 import uvicorn
-from PySide6.QtCore import QEvent, QProcess, Qt, QUrl, QTimer
+from PySide6.QtCore import QProcess, Qt, QUrl, QTimer
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QWidget
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox
 from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEnginePage, QWebEngineSettings,QWebEngineScript
-from PySide6.QtWebEngineWidgets import QWebEngineView
+from desktop.native_window import FixedScaleWindow
 from desktop.app import app, ROOT
 from desktop.configuration.profile import load_profile
 from desktop.splash import StartupSplash
@@ -35,14 +35,6 @@ TOOL_WINDOW_SIZES = {
     "/tools/profile": (1100, 720),
     "/tools/popups": (960, 640),
 }
-
-
-PAGE_ZOOM_KEYS = {Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus,
-                  Qt.Key.Key_Underscore, Qt.Key.Key_0}
-PAGE_ZOOM_EVENTS = frozenset({
-    QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress, QEvent.Type.Wheel,
-    QEvent.Type.NativeGesture, QEvent.Type.TouchBegin, QEvent.Type.TouchUpdate,
-})
 
 
 class LocalPage(QWebEnginePage):
@@ -98,7 +90,7 @@ class LocalPage(QWebEnginePage):
         return local
 
 
-class DesktopWindow(QWebEngineView):
+class DesktopWindow(FixedScaleWindow):
     """Shared browser profile preserves the authenticated session in tool windows."""
 
     def __init__(self, port, root=None, *, standalone_tools=True):
@@ -117,11 +109,7 @@ class DesktopWindow(QWebEngineView):
         self.setPage(LocalPage(profile, self))
         if self.standalone_tools and root is None:
             script=QWebEngineScript();script.setName('native-dashboard');script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation);script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld);script.setSourceCode('window.dashboardNative=true;');self.page().scripts().insert(script)
-        self.page().zoomFactorChanged.connect(self.restore_desktop_scale)
-        self.loadFinished.connect(self.restore_desktop_scale)
-        self.setZoomFactor(1.0)
-        # The web engine delivers input to a child widget inside this window.
-        QApplication.instance().installEventFilter(self)
+        self.install_desktop_scale()
         self.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
         self.page().windowCloseRequested.connect(self.close)
         self.page().newWindowRequested.connect(self.open_tool_window)
@@ -130,32 +118,6 @@ class DesktopWindow(QWebEngineView):
             profile.downloadRequested.connect(self.save_download)
             from desktop.operator.popup_video import PopupVideoBridge
             self.popup_video = PopupVideoBridge(self, app, ROOT / "frontend")
-
-    def restore_desktop_scale(self):
-        if self.zoomFactor() != 1.0:
-            self.setZoomFactor(1.0)
-
-    def eventFilter(self, watched, event):
-        kind = event.type()
-        if kind not in PAGE_ZOOM_EVENTS or not isinstance(watched, QWidget):
-            return super().eventFilter(watched, event)
-        if watched is not self and not self.isAncestorOf(watched):
-            return super().eventFilter(watched, event)
-
-        if kind in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
-            is_zoom = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier
-                           and event.key() in PAGE_ZOOM_KEYS)
-        elif kind == QEvent.Type.Wheel:
-            is_zoom = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
-        elif kind == QEvent.Type.NativeGesture:
-            is_zoom = event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture
-        else:
-            is_zoom = len(event.points()) > 1
-
-        if is_zoom:
-            event.accept()
-            return True
-        return super().eventFilter(watched, event)
 
     def open_external_application(self,kind):
         names={"report_viewer":"ReportViewer","data_viewer":"DataViewer","user_manager":"UserManager"}
