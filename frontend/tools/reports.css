@@ -70,16 +70,7 @@ body.report-window{height:100vh;display:flex;flex-direction:column;overflow:hidd
 
 .report-print-heading{display:none}@media print{.report-print-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:8px 0 12px;border-bottom:1px solid #cdd8e2;margin-bottom:16px;color:#17354d}.report-print-heading img{width:108px;height:44px;object-fit:contain}.report-print-heading h1{font-size:18px;margin:0}.report-print-heading p{font-size:10px;margin:4px 0 0}}
 
-.summary-drilldown{border:1px solid var(--line);border-radius:7px;padding:10px 12px;margin:10px 0;background:var(--panel)}
-.summary-drilldown h3{margin:0;font-size:14px}.summary-drill-controls{display:grid;grid-template-columns:minmax(110px,1fr) minmax(180px,2fr) auto;align-items:center;gap:8px;margin-top:6px}
-.summary-drill-controls input,.summary-drill-controls select,.summary-drill-controls button{box-sizing:border-box;height:40px;min-height:40px;margin:0!important;font-size:13px;line-height:20px;padding:8px 10px}
-.summary-drill-controls input,.summary-drill-controls select{width:100%;min-width:0}
-.summary-drill-controls select{padding-right:28px;text-overflow:ellipsis}
-.summary-drill-controls select option{font-size:13px;line-height:20px}
-.summary-drill-controls button{white-space:nowrap}.report-heading-actions{display:flex;align-items:center;gap:8px}
 #advancedSelection{border:1px solid var(--line);border-radius:5px;padding:6px;margin:4px 0;overflow-wrap:anywhere;max-height:100px;overflow:auto}#advancedFilters{display:block;font-size:11px}#clearAdvanced{font-size:10px;min-height:24px;padding:2px 6px}
-@media(max-width:850px){.summary-drill-controls{grid-template-columns:1fr}.summary-drill-controls button{width:100%}}
-@media print{.summary-drilldown,#backToSummary{display:none!important}}
 
 #summaryKpis{grid-template-columns:repeat(auto-fit,minmax(105px,1fr))}#reportHint{max-width:55ch;text-align:right;font-size:12px}
 
@@ -105,3 +96,15 @@ body.report-window{height:100vh;display:flex;flex-direction:column;overflow:hidd
 
 /* Keep native dropdown content visible even with shared control padding. */
 .detail-pagination select{height:36px;min-height:36px;line-height:20px;font-size:13px;padding:6px 22px 6px 8px}
+
+.report-heading-actions{display:flex;align-items:center;gap:8px}
+.detail-search-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px}
+.detail-search-bar input{flex:1 1 300px;min-width:0;height:40px;line-height:20px;font-size:13px;padding:8px 10px;margin:0}
+.detail-search-bar button{height:40px;min-height:40px;padding:8px 12px;white-space:nowrap;font-size:13px}
+.detail-search-bar span{font-size:11px}
+.detail-table th:last-child[rowspan],.detail-table td:last-child:not([colspan]){position:sticky;right:0;background:var(--panel);border-left:1px solid var(--line)}
+.detail-table th:last-child[rowspan]{z-index:4;background:#17354d;color:white}
+.detail-table td:last-child:not([colspan]){z-index:1}
+.detail-table td:last-child button{height:32px;min-height:32px;line-height:18px;font-size:12px;padding:5px 10px}
+@media(max-width:850px){.detail-search-bar span{flex-basis:100%}}
+@media print{.detail-search-bar,#backToSummary{display:none!important}}

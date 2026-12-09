@@ -81,19 +81,20 @@ def main():
                     assert page.evaluate("document.documentElement.scrollHeight <= innerHeight + 1")
                     page.screenshot(path=str(out/"bearing-spc-demo.png"))
                     page.locator("#summaryMode").click()
-                    page.wait_for_function("!document.querySelector('#viewIndividual').disabled")
+                    page.wait_for_function("!document.querySelector('#displayReport').disabled && document.querySelector('#summaryDetailBody button')!==null")
+                    assert page.locator("#drillTest,#drillSerial,#viewIndividual").count()==0
                     assert page.locator("#summaryDetailTable").is_visible()
                     # Native single-line controls need space for their full font line
                     # after padding and borders are subtracted (Windows WebView).
-                    for control in ("#drillSerial","#drillTest","#viewIndividual","#detailPageSize"):
+                    for control in ("#detailSearch","#detailClear","#detailPageSize"):
                         metrics=page.locator(control).evaluate("""el => {
                             const s=getComputedStyle(el),r=el.getBoundingClientRect();
-                            return {height:r.height, content:r.height-parseFloat(s.paddingTop)-parseFloat(s.paddingBottom)-parseFloat(s.borderTopWidth)-parseFloat(s.borderBottomWidth), line:parseFloat(s.lineHeight), font:parseFloat(s.fontSize)};
+                            return {height:r.height, content:r.height-parseFloat(s.paddingTop)-parseFloat(s.paddingBottom)-parseFloat(s.borderTopWidth)-parseFloat(s.borderBottomWidth), line:parseFloat(s.lineHeight)||parseFloat(s.fontSize)*1.2, font:parseFloat(s.fontSize)};
                         }""")
                         assert metrics["content"] >= metrics["line"], (control,metrics)
                         assert metrics["height"] >= 36 and metrics["font"] >= 13, (control,metrics)
-                    assert page.locator("#drillTest").evaluate("el => !/\\d{2}:\\d{2}:\\d{2}\\.\\d+/.test(el.selectedOptions[0].text)")
-                    page.locator(".summary-drill-controls").screenshot(path=str(out/"bearing-report-dropdown.png"))
+                    page.locator("#summaryDetails").scroll_into_view_if_needed()
+                    page.screenshot(path=str(out/"bearing-detailed-table-search.png"))
                     assert page.locator("#summaryDetailBody tr").count()==25
                     assert "of 315 records" in page.locator("#detailCount").inner_text()
                     page.locator("#detailNext").click()
@@ -103,13 +104,25 @@ def main():
                     assert first_serial in page.locator("#generalReport").inner_text()
                     page.locator("#backToSummary").click()
                     assert page.locator("#detailPageLabel").inner_text().startswith("Page 2")
-                    page.locator("#drillSerial").fill("DEMO-0015")
-                    page.locator("#viewIndividual").click()
+                    page.locator("#detailSearch").fill("DEMO-0015")
+                    assert page.locator("#summaryDetailBody tr[data-report-id]").count()==1
+                    assert "1 of 1 records" in page.locator("#detailCount").inner_text()
+                    page.locator("#summaryDetailBody tr").first.get_by_role("button").click()
                     assert page.locator("#individualPanel").is_visible()
                     assert "DEMO-0015" in page.locator("#generalReport").inner_text()
                     page.locator("#backToSummary").click()
                     assert page.locator("#summaryPanel").is_visible()
                     assert "315 matching tests" in page.locator("#matchCount").inner_text()
+                    assert page.locator("#detailSearch").input_value()=="DEMO-0015"
+                    assert page.locator("#summaryDetailBody tr[data-report-id]").count()==1
+                    page.locator("#detailSearch").fill("NO-SUCH-SERIAL")
+                    assert "No matching test records" in page.locator("#summaryDetailBody").inner_text()
+                    assert page.locator("#summaryDetailBody button").count()==0
+                    page.locator("#detailClear").click()
+                    assert page.locator("#summaryDetailBody tr[data-report-id]").count()==25
+                    page.locator("#detailSearch").fill("Demo operator 1")
+                    assert all("Demo operator 1" in t for t in page.locator("#summaryDetailBody tr[data-report-id]").all_text_contents())
+                    page.locator("#detailClear").click()
                     page.locator("#nlpQuery").fill("Generate table shift-wise include shifts A and B exclude NOT OK")
                     page.locator("#nlpSend").click()
                     page.wait_for_function("document.querySelector('#summaryGraphs').hidden && !document.querySelector('#displayReport').disabled")
@@ -126,14 +139,15 @@ def main():
                     page.wait_for_function("document.querySelector('#nlpStatus').textContent.includes('shift: A') && !document.querySelector('#nlpSend').disabled")
                     assert page.locator("#summaryPanel").is_visible()
                     assert not page.locator("#individualPanel").is_visible()
-                    page.locator("#nlpQuery").fill("today B shift summary report")
+                    page.locator("#nlpQuery").fill("today B shift summary report graph and table")
                     page.locator("#nlpSend").click()
                     page.wait_for_function("document.querySelector('#nlpStatus').textContent.includes('shift: B') && !document.querySelector('#nlpSend').disabled")
                     assert page.locator("#summaryPanel").is_visible()
                     expected=page.request.post(url+"/api/reports/query",data={"filters":{"from_date":page.locator("#fromDate").input_value(),"to_date":page.locator("#toDate").input_value(),"shift":"B"},"demo":True}).json()["rows"]
                     assert page.locator("#matchCount").inner_text()==str(len(expected))+" matching tests"
-                    assert page.locator("#drillTest option").count()==len(expected)
-                    assert all("Shift B" in label for label in page.locator("#drillTest option").all_text_contents())
+                    assert page.locator("#detailSearch").input_value()==""
+                    assert page.locator("#summaryDetailBody tr[data-report-id]").count()==min(25,len(expected))
+                    assert all(row.locator("td").nth(6).inner_text()=="B" for row in page.locator("#summaryDetailBody tr[data-report-id]").all())
                     page.screenshot(path=str(out/"bearing-nlp-reverse-shift.png"))
                     page.locator("#nlpQuery").fill("today all shifts")
                     page.locator("#nlpSend").click()
@@ -142,7 +156,7 @@ def main():
                     assert page.locator("#reportShift").input_value()==""
                     expected_all=page.request.post(url+"/api/reports/query",data={"filters":{"from_date":page.locator("#fromDate").input_value(),"to_date":page.locator("#toDate").input_value()},"demo":True}).json()["rows"]
                     assert page.locator("#matchCount").inner_text()==str(len(expected_all))+" matching tests"
-                    assert page.locator("#drillTest option").count()==len(expected_all)
+                    assert page.locator("#summaryDetailBody tr[data-report-id]").count()==min(25,len(expected_all))
                     page.screenshot(path=str(out/"bearing-nlp-all-shifts.png"))
                     page.locator("#nlpQuery").fill("failure report with trend graph what parameter failed last 20 days")
                     page.locator("#nlpSend").click()
