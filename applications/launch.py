@@ -38,7 +38,13 @@ class Window(QWebEngineView):
         self.setWindowTitle(title)
         self.port=port
         self.handoff_in_progress=False
-        self.loadFinished.connect(lambda _:setattr(self,"handoff_in_progress",False))
+        self.loadFinished.connect(self._handoff_finished)
+    def _handoff_finished(self,ok):
+        if not self.handoff_in_progress:return
+        self.handoff_in_progress=False
+        # Recover to the viewer or manual login instead of showing raw API JSON.
+        if self.url().path()=="/api/native-login":
+            self.load(QUrl(f"http://127.0.0.1:{self.port}/"))
     def open_session(self,delegation):
         if self.handoff_in_progress:return
         self.handoff_in_progress=True

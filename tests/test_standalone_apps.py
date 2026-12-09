@@ -96,8 +96,9 @@ def test_native_handoff_and_sticky_signout(project,kind):
         assert c.get("/api/me").status_code==401
         assert c.post("/api/native-login",follow_redirects=False).headers["location"]=="/login"
         ticket=viewer.prepare();assert ticket
-        response=c.post("/api/native-login",headers={"X-Native-Login":ticket},follow_redirects=False)
-        assert response.status_code==303 and response.headers["location"]=="/"
+        response=c.post("/api/native-login",headers={"X-Native-Login":ticket,"Origin":"null"},follow_redirects=False)
+        assert response.status_code==200 and "Opening viewer" in response.text
+        assert "samesite=strict" in response.headers["set-cookie"].lower()
         assert c.get("/api/me").json()["name"]=="admin"
         assert viewer.exchange(ticket) is None
         assert c.post("/api/logout").status_code==200
@@ -109,7 +110,7 @@ def test_native_handoff_and_sticky_signout(project,kind):
     fresh=ViewerDelegation(kind,broker.handle)
     with TestClient(create_app(kind,fresh)) as c:
         ticket=fresh.prepare();assert ticket
-        assert c.post("/api/native-login",headers={"X-Native-Login":ticket},follow_redirects=False).headers["location"]=="/"
+        assert c.post("/api/native-login",headers={"X-Native-Login":ticket},follow_redirects=False).status_code==200
         broker.logout(parent)
         assert c.get("/api/me").status_code==401
         assert fresh.blocked and fresh.prepare() is None
@@ -127,3 +128,26 @@ def test_native_grants_are_audience_bound_and_permission_checked(project):
     assert broker.handle({"op":"grant","kind":"data_viewer"})=={"ok":False}
     accounts.edit("admin","limited","","Operator",["view"])
     assert broker.handle({"op":"validate","kind":"report_viewer","grant":grant})=={"ok":False}
+
+
+@pytest.mark.parametrize("kind",["report_viewer","data_viewer"])
+def test_native_opaque_origin_is_scoped_and_one_use(project,kind):
+    from desktop.security.native_sessions import DashboardDelegation,ViewerDelegation
+    root,_=project
+    accounts=Accounts(root,bootstrap=False)
+    broker=DashboardDelegation(accounts);broker.login(accounts.login("admin","test-admin-password"))
+    viewer=ViewerDelegation(kind,broker.handle)
+    with TestClient(create_app(kind,viewer)) as c:
+        ticket=viewer.prepare();assert ticket
+        for origin in ("https://evil.invalid","http://127.0.0.1:12345"):
+            assert c.post("/api/native-login",headers={"Origin":origin,"X-Native-Login":ticket},follow_redirects=False).status_code==403
+        for endpoint in ("/api/login","/api/logout","/api/reports/query"):
+            assert c.post(endpoint,headers={"Origin":"null"},json={}).status_code==403
+        assert c.post("/api/native-login",headers={"Origin":"null","X-Native-Login":"invalid"},follow_redirects=False).headers["location"]=="/login"
+        assert c.get("/api/me").status_code==401
+        reply=c.post("/api/native-login",headers={"Origin":"null","X-Native-Login":ticket},follow_redirects=False)
+        assert reply.status_code==200 and "Opening viewer" in reply.text
+        assert c.get("/api/me").json()["name"]=="admin"
+        assert c.post("/api/native-login",headers={"Origin":"null","X-Native-Login":ticket},follow_redirects=False).headers["location"]=="/login"
+        assert c.post("/api/logout").status_code==200
+        assert viewer.prepare() is None and c.get("/api/me").status_code==401

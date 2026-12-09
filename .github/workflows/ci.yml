@@ -95,7 +95,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -r desktop/requirements.txt playwright bandit pip-audit
+      - run: python -m pip install -r desktop/requirements.txt playwright bandit pip-audit websocket-client
       - run: python -m playwright install chromium
       - run: python -m qa.standalone_gui
       - name: Native desktop session and duplicate-launch qualification

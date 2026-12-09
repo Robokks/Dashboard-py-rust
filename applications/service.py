@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager, closing
 from pathlib import Path
 
 from fastapi import FastAPI, Depends, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -49,7 +49,12 @@ def create_app(kind, native_session=None):
     @app.middleware("http")
     async def headers(request,call_next):
         origin=request.headers.get("origin")
-        if request.method not in ("GET","HEAD","OPTIONS") and origin and origin!=str(request.base_url).rstrip("/"):
+        # Native WebEngine POST from about:blank can send Origin: null.
+        # Only the one-use capability exchange accepts that opaque origin.
+        native_exchange=(native_session is not None and kind in ("report_viewer","data_viewer")
+                         and request.method=="POST" and request.url.path=="/api/native-login"
+                         and origin=="null")
+        if request.method not in ("GET","HEAD","OPTIONS") and origin and origin!=str(request.base_url).rstrip("/") and not native_exchange:
             return JSONResponse({"detail":"Invalid origin"},status_code=403)
         response=await call_next(request)
         response.headers.update({"X-Content-Type-Options":"nosniff","X-Frame-Options":"DENY","Referrer-Policy":"no-referrer","Cache-Control":"no-store"})
@@ -98,7 +103,7 @@ def create_app(kind, native_session=None):
         response.set_cookie(cookie,token,httponly=True,samesite="strict",max_age=28800)
         return user
 
-    if native_session is not None:
+    if native_session is not None and kind in ("report_viewer","data_viewer"):
         @app.post("/api/native-login")
         def native_login(request:Request):
             result=native_session.exchange(request.headers.get("X-Native-Login"))
@@ -108,7 +113,9 @@ def create_app(kind, native_session=None):
                 native_session.sign_out()
                 return RedirectResponse("/login",303)
             app.state.audit.add(user["name"],"inherited login",title)
-            response=RedirectResponse("/",303)
+            # Commit a same-origin document before navigating, so Strict
+            # cookies work even when the original POST had an opaque origin.
+            response=HTMLResponse('<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/"><title>Opening viewer</title></head><body>Opening viewer… <a href="/">Continue</a></body></html>')
             response.set_cookie(cookie,token,httponly=True,samesite="strict",max_age=28800)
             return response
 

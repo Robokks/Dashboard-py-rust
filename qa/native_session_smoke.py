@@ -3,6 +3,8 @@
 DevTools is enabled only in the isolated test processes via a temporary
 sitecustomize module. No production command-line flags or auth hooks.
 """
+import base64
+import fnmatch
 import json
 import os
 import socket
@@ -16,7 +18,7 @@ from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 
 import psutil
-from playwright.sync_api import sync_playwright
+from websocket import create_connection
 from desktop.configuration.profile import load_profile
 from desktop.security.auth import Accounts
 from desktop.plc.plc_engineering import DEFAULT,save_connection
@@ -61,9 +63,58 @@ def debug_ready(number):
             return bool(json.load(response).get("webSocketDebuggerUrl"))
     except (OSError,ValueError):return False
 
+class NativePage:
+    """Page-target CDP only; Qt lacks browser context management."""
+    def __init__(self,target):
+        self.ws=create_connection(target["webSocketDebuggerUrl"],timeout=12,suppress_origin=True)
+        self.seq=0
+    def call(self,method,params=None):
+        self.seq+=1;ident=self.seq
+        self.ws.send(json.dumps({"id":ident,"method":method,"params":params or {}}))
+        while True:
+            reply=json.loads(self.ws.recv())
+            if reply.get("id")!=ident:continue
+            if "error" in reply:raise RuntimeError(str(reply["error"]))
+            return reply.get("result",{})
+    def evaluate(self,expr):
+        if expr.startswith("async()=>"):expr="("+expr+")()"
+        try:r=self.call("Runtime.evaluate",{"expression":expr,"awaitPromise":True,"returnByValue":True})
+        except RuntimeError as exc:
+            if "context" in str(exc).lower():return None
+            raise
+        if "exceptionDetails" in r:return None
+        return r.get("result",{}).get("value")
+    @property
+    def url(self):return self.evaluate("location.href") or ""
+    def wait_for_url(self,pattern,timeout=30000):
+        wait(lambda:fnmatch.fnmatch(self.url,pattern),"Expected "+pattern+", initial URL "+self.url,timeout/1000)
+    def wait_for_function(self,expr,timeout=30000):
+        wait(lambda:self.evaluate(expr),"Native page condition: "+expr,timeout/1000)
+    def locator(self,selector):return NativeLocator(self,selector)
+    def reload(self):self.call("Page.reload")
+    def wait_for_timeout(self,ms):time.sleep(ms/1000)
+    def screenshot(self,path):Path(path).write_bytes(base64.b64decode(self.call("Page.captureScreenshot",{"format":"png"})["data"]))
+    def close(self):self.ws.close()
+
+class NativeLocator:
+    def __init__(self,page,selector):self.page=page;self.selector=selector
+    def run(self,action):
+        selector=json.dumps(self.selector)
+        expr="(()=>{const e=document.querySelector("+selector+");if(!e||e.disabled||!e.getClientRects().length)return false;"+action+";return true})()"
+        wait(lambda:self.page.evaluate(expr),"Native control unavailable: "+self.selector)
+    def fill(self,value):
+        self.run("e.focus();e.value="+json.dumps(value)+";e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}))")
+    def click(self):self.run("e.click()")
+
+def page_target(number):
+    try:
+        with urlopen("http://127.0.0.1:"+str(number)+"/json/list",timeout=.5) as response:
+            return next((p for p in json.load(response) if p.get("type")=="page" and p.get("url","").startswith("http://127.0.0.1:")),None)
+    except (OSError,ValueError):return None
+
 def main():
     out=ROOT/"qa-results";out.mkdir(exist_ok=True)
-    with TemporaryDirectory(prefix="native-session-qa-") as temp,sync_playwright() as pw:
+    with TemporaryDirectory(prefix="native-session-qa-") as temp:
         root=Path(temp);profile=load_profile(ROOT,"seal-press-demo")
         data=root/"project";project=data/profile["id"];project.mkdir(parents=True)
         env=dict(os.environ,DASHBOARD_DATA=str(data),DASHBOARD_PROFILE=profile["id"],DASHBOARD_DB_BACKEND="sqlite",DASHBOARD_BOOTSTRAP_PASSWORD="native-test-password",DASHBOARD_AUTO_COMMANDS="0",QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu")
@@ -85,10 +136,9 @@ def main():
             process=subprocess.Popen([sys.executable,"-m",MODULES[kind]],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT)
             opened.append(process);return process
         def attach(kind):
-            wait(lambda:debug_ready(ports[kind]),kind+" native DevTools unavailable")
-            browser=pw.chromium.connect_over_cdp("http://127.0.0.1:"+str(ports[kind]),timeout=20000)
-            page=wait(lambda:next((p for c in browser.contexts for p in c.pages if p.url.startswith("http://127.0.0.1:")),None),kind+" native page missing")
-            return browser,page
+            target=wait(lambda:page_target(ports[kind]),kind+" native DevTools page unavailable")
+            page=NativePage(target)
+            return None,page
         def me(page):
             return page.evaluate("async()=>{const r=await fetch('/api/me');return r.ok?await r.json():null}")
         def login(page,name="admin",password="native-test-password"):
@@ -123,7 +173,7 @@ def main():
             duplicate("report_viewer")
             dpage.locator('[data-tool="reports"]').click()
             # A delayed activation or background auth check must not re-login.
-            rpage.wait_for_timeout(1500)
+            rpage.wait_for_timeout(5500)
             assert rpage.url.endswith("/login") and me(rpage) is None
             assert len(set(pids("report_viewer"))-before["report_viewer"])==1
             rpage.screenshot(path=str(out/"native-report-sticky-signout.png"))
