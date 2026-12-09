@@ -135,7 +135,7 @@ def interpret(query,previous=None,today=None):
     # Reject SQL-shaped commands rather than silently interpreting them as broad
     # report requests. This is UX validation, not the SQL injection boundary:
     # repositories still bind every value, including quoted literal identifiers.
-    if re.search(r"(?i)(?:;|--|/\*|\*/|\bunion\s+select\b|\bor\s+\d+\s*=\s*\d+|\b(?:select|delete|drop|truncate|insert|update|alter|exec(?:ute)?)\s+(?:\*|from\b|table\b|database\b|into\b|set\b|master\b))",low):
+    if re.search(r"(?i)(?:;|--|/\*|\*/|\bunion\s+select\b|\bor\s+'?\d+'?\s*=\s*'?\d+'?|\b(?:select|delete|drop|truncate|insert|update|alter|exec(?:ute)?)\s+(?:\*|from\b|table\b|database\b|into\b|set\b|master\b))",low):
         raise ValueError("Use report search commands, not SQL; quoted identifiers are treated as literal values")
     prior=previous or {}
     if not isinstance(prior,dict) or prior.get("mode","reports") not in ("reports","summary","spc"):raise ValueError("Invalid report context")
