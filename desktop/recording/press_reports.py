@@ -48,6 +48,20 @@ def inspection(detail):
         return next((values[a] for a in ALIASES[k] if a in values),None)
     out={k:number(get(k)) for k in METRICS}
     out.update({k:result(get(k)) for k in ("lh_result","rh_result","overall_result")})
+    # Use only values and limit/result evidence saved with this test. Never
+    # infer a parameter-specific failure from an overall or side result.
+    out["parameter_evidence"]={}
+    for key in METRICS:
+        aliases=ALIASES[key]
+        def recorded(suffixes):
+            return next((values[a+"_"+suffix] for a in aliases for suffix in suffixes if a+"_"+suffix in values),None)
+        feedback=result(recorded(("result","ok_nok","status")))
+        lower=number(recorded(("lsl","lower_limit","min_limit")))
+        upper=number(recorded(("usl","upper_limit","max_limit")))
+        if lower is not None and upper is not None and lower>upper:lower=upper=None
+        actual=out[key]
+        outside=(actual is not None and ((lower is not None and actual<lower) or (upper is not None and actual>upper)))
+        out["parameter_evidence"][key]={"feedback":feedback,"lower":lower,"upper":upper,"outside":outside}
     if not end:out["overall_result"]="Incomplete"
     elif not rows:out["overall_result"]="Not tested"
     out["datalog_received"]=bool(rows)
@@ -63,7 +77,7 @@ def list_filter(k):
 
 def filters(raw):
     if not isinstance(raw,dict):raise ValueError("Invalid filters")
-    allowed={"from_date","to_date","serial","model","shift","operator","result","group_by","repeat_no","metric","lsl","usl","date_shift_pairs","measure_groups"}
+    allowed={"from_date","to_date","serial","model","shift","operator","result","group_by","repeat_no","metric","lsl","usl","date_shift_pairs","measure_groups","analysis","failure_metric"}
     if any(k not in allowed and not list_filter(k) and k!="presentation" for k in raw):raise ValueError("Unknown report filter")
     out={}
     for k,v in raw.items():
@@ -92,7 +106,8 @@ def filters(raw):
         if k in ("from_date","to_date"):v=date.fromisoformat(v).isoformat()
         if k=="result" and v not in RESULTS:raise ValueError("Invalid result")
         if k=="group_by" and v not in ("date","shift","model","operator"):raise ValueError("Invalid grouping")
-        if k=="metric" and v not in METRICS:raise ValueError("Invalid measurement")
+        if k in ("metric","failure_metric") and v not in METRICS:raise ValueError("Invalid measurement")
+        if k=="analysis" and v!="failure":raise ValueError("Invalid analysis")
         if k=="presentation" and v not in ("graph","table","both"):raise ValueError("Invalid presentation")
         out[k]=v
     if out.get("from_date","")>out.get("to_date","9999-12-31") or out.get("to_date")=="9999-12-31":raise ValueError("Invalid date range")
@@ -217,11 +232,20 @@ def interpret(query,previous=None,today=None):
     if action_only and previous:
         reuse=True;original=prior_filters;f=dict(original)
     actions=[action for pattern,action in ((r"\b(excel|xlsx)\b","xlsx"),(r"\bpdf\b","pdf"),(r"\bprint\b","print")) if re.search(pattern,low)]
+    failure_request=bool(re.search(r"\b(?:failure|rejection|failed|not[ -]?ok|nok)\s+(?:reports?|analysis|trends?|graphs?|charts?|breakdown|parameters?|reasons?|causes?)\b|\b(?:which|what)\s+(?:\w+\s+){0,3}parameters?\s+(?:has\s+|have\s+)?(?:failed|fail)\b|\b(?:parameter|reason|cause)[- ]wise\s+(?:failure|rejection|failed|not[ -]?ok|nok)\b|\b(?:lh|rh|left|right)\b.{0,45}\b(?:position|distance|load|force)\s+(?:failed|failures?|not[ -]?ok|nok)\b",low))
+    if failure_request:
+        f["analysis"]="failure"
+        mode="summary"
+        named=list(dict.fromkeys(measurement_field(m.group("field")) for m in re.finditer(MEAS,low,re.I)))
+        if len(named)==1 and named[0] in METRICS:f["failure_metric"]=named[0]
+        # A failure analysis normally retains the population so that the trend
+        # includes passing measurements. An explicit NOT OK filter still works.
     is_graph=bool(re.search(r"\b(graphs?|charts?|plot)\b",low))
     is_table=bool(re.search(r"\b(tables?|tabular)\b",low))
     if is_graph or is_table:
         f["presentation"]="both" if is_graph and is_table else "graph" if is_graph else "table"
         if mode=="reports":mode="summary"
+    if failure_request and not re.search(r"\b(?:graph|chart|table)\s+only\b|\bonly\s+(?:graphs?|charts?|tables?)\b",low):f["presentation"]="both"
     if explicit_summary or (mode!="spc" and re.search(r"\b(production|statistics|average|compare|trend|rejection rate)\b",low)):mode="summary"
     measurement_text,groups=extract_measurements(q)
     if groups:f["measure_groups"]=groups
@@ -284,7 +308,7 @@ def interpret(query,previous=None,today=None):
             else:
                 old=[f.pop(key)] if key in f else []
                 merge_list(f,"include_"+key,old+vals)
-        rs=result_tokens(clause)
+        rs=result_tokens(re.sub(r"\b(?:failed|failures|rejected)\b","",clause,flags=re.I) if failure_request and polarity=="base" else clause)
         if rs:
             consumed=True
             if polarity=="base" and len(rs)==1:f["result"]=rs[0]
@@ -305,6 +329,7 @@ def interpret(query,previous=None,today=None):
         for kind in ("position","load"):
             if re.search(r"\b"+side+r"\b",low) and kind in low:f["metric"]=side+"_press_"+kind
     if explicit_individual:mode="reports"
+    elif failure_request or f.get("analysis")=="failure":mode="summary";f.pop("metric",None)
     elif explicit_spc or (is_graph and "metric" in f):mode="spc"
     elif explicit_summary:mode="summary"
     if mode=="summary" and not explicit_spc and not explicit_individual:
@@ -378,6 +403,34 @@ def spc(rows,metric,lsl=None,usl=None):
     return {"metric":metric,"label":METRICS[metric][0],"unit":METRICS[metric][1],"n":n,"mean":mean,"min":min(values) if n else None,"max":max(values) if n else None,"sd":sd,
             "ucl":ucl,"lcl":lcl,"lsl":lsl,"usl":usl,"cp":cp,"cpk":cpk,"points":points,"provisional":True,
             "out_of_control":sum(p["value"]>ucl or p["value"]<lcl for p in points) if ucl is not None else None}
+def failure_analysis(rows,metric=None):
+    keys=[metric] if metric else list(METRICS)
+    parameters=[];events=[];unidentified=[]
+    ordered=sorted(rows,key=lambda r:(r.get("started") or "",r.get("id") or ""))
+    for key in keys:
+        label,unit=METRICS[key];points=[];confirmed=outside=assessed=0;daily=defaultdict(lambda:{"confirmed":0,"outside":0})
+        for r in ordered:
+            if not r.get("ended") or r.get("overall_result") in ("Not tested","Incomplete"):continue
+            ev=r.get("parameter_evidence",{}).get(key,{})
+            feedback=ev.get("feedback","Not available");actual=number(r.get(key));out=bool(ev.get("outside"))
+            has_limit=actual is not None and (ev.get("lower") is not None or ev.get("upper") is not None)
+            if feedback in ("OK","NOT OK") or has_limit:assessed+=1
+            day=(r.get("started") or "")[:10] or "Unknown"
+            daily[day]
+            if feedback=="NOT OK":confirmed+=1;daily[day]["confirmed"]+=1
+            if out:outside+=1;daily[day]["outside"]+=1
+            if actual is not None:points.append({"serial":r.get("serial"),"id":r.get("id"),"started":r.get("started"),"value":actual,"feedback":feedback,"outside":out,"lower":ev.get("lower"),"upper":ev.get("upper")})
+            if feedback=="NOT OK" or out:events.append({"id":r.get("id"),"serial":r.get("serial"),"started":r.get("started"),"shift":r.get("shift"),"parameter":label,"value":actual,"unit":unit,"lower":ev.get("lower"),"upper":ev.get("upper"),"feedback":feedback,"outside":out,"overall":r.get("overall_result")})
+        parameters.append({"key":key,"label":label,"unit":unit,"confirmed":confirmed,"outside":outside,"assessed":assessed,"recorded":len(points),"points":points,"daily":[{"date":d,**v} for d,v in sorted(daily.items())]})
+    for r in ordered:
+        if r.get("overall_result")!="NOT OK":continue
+        ev=r.get("parameter_evidence",{})
+        if not any(v.get("feedback")=="NOT OK" or v.get("outside") for v in ev.values()):
+            sides=[side.upper() for side in ("lh","rh") if r.get(side+"_result")=="NOT OK"]
+            unidentified.append({"id":r.get("id"),"serial":r.get("serial"),"started":r.get("started"),"shift":r.get("shift"),"side":", ".join(sides) or "Not available","reason":"Parameter cause not recorded"})
+    return {"parameters":parameters,"events":events,"unidentified":unidentified,"overall_nok":sum(r.get("overall_result")=="NOT OK" for r in rows),
+            "note":"Counts are parameter events, not unique failed tests. PLC parameter NOT OK and recorded-limit violations are separate evidence and may overlap. Trend uses recorded final measurements, not within-cycle samples."}
+
 def summary(rows,raw):
     f=filters(raw);group=f.get("group_by","date");groups=defaultdict(list)
     for r in rows:groups[(r["started"] or "")[:10] if group=="date" else r.get(group) or "Unassigned"].append(r)
@@ -387,7 +440,7 @@ def summary(rows,raw):
     return {"counts":counts(rows),"group_by":group,"groups":[{"label":k,**counts(v)} for k,v in sorted(groups.items())],"measurements":stats,
             "side_results":{side:dict(Counter(r[side+"_result"] for r in rows)) for side in ("lh","rh")},
             "cycle_seconds":{"min":min(cycles) if cycles else None,"max":max(cycles) if cycles else None,"mean":statistics.mean(cycles) if cycles else None},
-            "repeated_serials":sum(n>1 for n in repeats.values())}
+            "repeated_serials":sum(n>1 for n in repeats.values()),"failure":failure_analysis(rows,f.get("failure_metric")) if f.get("analysis")=="failure" else None}
 
 
 # Generate once per calendar day per process. The SQLite database is private to
@@ -420,6 +473,12 @@ def demo_seed(today):
             "rh_press_position":round(125.3+.13*math.cos(i*1.2),3),
             "lh_press_load":round(12450+200*math.sin(i*.8)+(750 if i%17==0 else 0),2),
             "rh_press_load":round(12380+180*math.cos(i*1.1)+(600 if i%23==0 else 0),2)}
+        # Explicit synthetic parameter feedback and capture-time limits.
+        for key in METRICS:
+            failed=(key=="lh_press_load" and i%17==0) or (key=="rh_press_load" and i%23==0)
+            values[key+"_result"]="NOT OK" if failed else "OK"
+            values[key+"_lsl"]=124.8 if key.endswith("_position") else 12000
+            values[key+"_usl"]=126.0 if key.endswith("_position") else 13000
         if i%19!=0:reports.append(("demo-report-"+str(i),uid,z,json.dumps({"report_sources":values})))
     return tuple(master),tuple(reports)
 

@@ -93,3 +93,9 @@ body.report-window{height:100vh;display:flex;flex-direction:column;overflow:hidd
 .detail-pagination{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 0;font-size:12px}
 .detail-pagination label,.detail-pagination>div{display:flex;align-items:center;gap:8px;margin:0}.detail-pagination select{min-width:68px;margin:0!important;min-height:30px}.detail-print-note{display:none}
 @media print{.detail-scroll{overflow:visible;max-height:none}.detail-table{min-width:0;width:100%;font-size:7px;table-layout:fixed}.detail-table th,.detail-table td{position:static!important;white-space:normal;overflow-wrap:anywhere;font-size:7px;padding:3px}.detail-table th:last-child[rowspan],.detail-table td:last-child{display:none}.detail-pagination{display:none}.detail-print-note{display:block}}
+
+#failurePanel .report-kpis{grid-template-columns:repeat(auto-fit,minmax(135px,1fr))}
+#failureGraphs svg{max-height:250px}
+#failureTables h3{margin-top:14px}
+.failure-events{min-width:850px}.failure-events td{white-space:nowrap}
+@media print{#clearFailure{display:none!important}.failure-events{min-width:0}.failure-events td{white-space:normal}#failureGraphs svg{max-height:160px}}
