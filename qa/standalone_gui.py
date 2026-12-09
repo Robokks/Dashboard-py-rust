@@ -406,7 +406,7 @@ def main():
                 page.wait_for_function("document.querySelector('#operatorRows input')?.value==='OP-001'")
                 page.screenshot(path=str(out/"operator-configuration.png"))
                 created=page.request.post(url+"/api/users",data={"name":"production-user","password":"test-password","role":"Operator","permissions":["view","simulate","reports","logs"]})
-                assert created.status_code==200,created.text()
+                assert created.status==200,created.text()
                 op_context=browser.new_context(viewport={"width":1280,"height":720})
                 op_page=op_context.new_page();op_page.goto(url)
                 op_page.locator("#loginName").fill("production-user")
