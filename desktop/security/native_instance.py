@@ -112,7 +112,7 @@ class InstanceGate:
 
 def foreground(window):
     if window is None:return
-    if window.isMinimized():window.showNormal()
+    if window.isMinimized():window.setWindowState(window.windowState() & ~window.windowState().__class__.WindowMinimized)
     else:window.show()
     window.raise_();window.activateWindow()
     # Windows can refuse focus theft; Qt will still restore/raise the window.

@@ -10,7 +10,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UsePreviousAppDir=yes
-AppMutex=Local\DynaspedeDashboardSimulator
+AppMutex=Local\DynaspedeDashboardSimulator,Local\Dynaspede_report_viewer,Local\Dynaspede_data_viewer,Local\Dynaspede_user_manager
 CloseApplications=no
 RestartApplications=no
 UninstallDisplayIcon={app}\Dashboard.exe
@@ -31,6 +31,9 @@ Type: files; Name: "{userdesktop}\Dashboard Simulator.lnk"
 [Icons]
 Name: "{group}\Dashboard"; Filename: "{app}\Dashboard.exe"
 Name: "{userdesktop}\Dashboard"; Filename: "{app}\Dashboard.exe"
+Name: "{group}\Report Viewer"; Filename: "{app}\ReportViewer\ReportViewer.exe"
+Name: "{group}\Data Viewer"; Filename: "{app}\DataViewer\DataViewer.exe"
+Name: "{group}\User Manager"; Filename: "{app}\UserManager\UserManager.exe"
 
 [Run]
 Filename: "{app}\Dashboard.exe"; Description: "Launch Dashboard"; Flags: nowait postinstall skipifsilent

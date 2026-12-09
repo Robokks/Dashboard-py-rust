@@ -1,5 +1,7 @@
 """Native host for independent applications. Does not import desktop.app."""
 import argparse
+import os
+import ctypes
 import socket
 import sys
 import threading
@@ -35,7 +37,11 @@ class Window(QWebEngineView):
         self.browser.downloadRequested.connect(self.save_export)
         self.setWindowTitle(title)
         self.port=port
+        self.handoff_in_progress=False
+        self.loadFinished.connect(lambda _:setattr(self,"handoff_in_progress",False))
     def open_session(self,delegation):
+        if self.handoff_in_progress:return
+        self.handoff_in_progress=True
         ticket=delegation.prepare()
         if ticket:
             request=QWebEngineHttpRequest(QUrl(f"http://127.0.0.1:{self.port}/api/native-login"))
@@ -57,29 +63,34 @@ class Window(QWebEngineView):
             if item.isEnabled():menu.addAction(item)
         if not menu.isEmpty():menu.exec(event.globalPos())
 
+def activate_existing(window,delegation):
+    foreground(window)
+    if window is not None and window.url().path()=="/login" and not delegation.blocked:
+        window.open_session(delegation)
+
 def main(kind=None):
     if kind is None:
         parser=argparse.ArgumentParser()
         parser.add_argument("application",choices=APPS)
         kind=parser.parse_args().application
     title=APPS[kind][0]
+    if sys.stdout is None or sys.stderr is None:
+        folder=Path(os.getenv("DASHBOARD_DATA",str(Path.home()/".dashboard-sim")))
+        folder.mkdir(parents=True,exist_ok=True)
+        stream=(folder/(kind+"-startup.log")).open("a",encoding="utf8",buffering=1)
+        sys.stdout=sys.stderr=stream
     qt=QApplication([sys.argv[0]])
     qt.setApplicationName(title)
     qt.setOrganizationName("Dynaspede")
     qt.setWindowIcon(QIcon(str(ROOT/"frontend/dashboard-icon.svg")))
     sock=socket.socket()
     worker=server=None
-    gate=None;window=None;delegation=None
+    gate=None;window=None;delegation=None;mutex=None;kernel=None
     try:
         identity=project_identity(load_profile(ROOT)["id"])
         delegation=ViewerDelegation(kind,lambda msg:request_local(identity,"dashboard",msg))
         def activate():
-            foreground(window)
-            # Never replace an active local session or an explicitly signed-out
-            # window. A fresh launch or an explicit activation of an initially
-            # unauthenticated viewer may request a single handoff.
-            if window is not None and window.url().path()=="/login" and not delegation.blocked:
-                window.open_session(delegation)
+            activate_existing(window,delegation)
         def handle(msg):
             if msg.get("op")=="activate":
                 QTimer.singleShot(0,activate)
@@ -87,6 +98,14 @@ def main(kind=None):
             return {"ok":False}
         gate=InstanceGate(identity,kind,handle)
         if not gate.enter():return 0
+        if os.name=="nt":
+            # Keep installer upgrades from replacing any running viewer.
+            kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+            kernel.CreateMutexW.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_wchar_p]
+            kernel.CreateMutexW.restype=ctypes.c_void_p
+            kernel.CloseHandle.argtypes=[ctypes.c_void_p]
+            mutex=kernel.CreateMutexW(None,0,"Local\\Dynaspede_"+kind)
+            if not mutex or ctypes.get_last_error()==183:raise RuntimeError("Another project or application instance is already open")
         sock.bind(("127.0.0.1",0));sock.listen(128)
         port=sock.getsockname()[1]
         server=uvicorn.Server(uvicorn.Config(create_app(kind,delegation),log_level="warning",access_log=False))
@@ -107,6 +126,8 @@ def main(kind=None):
         if server:server.should_exit=True
         if worker:worker.join(timeout=10)
         sock.close()
+        if delegation:delegation.sign_out()
+        if mutex and kernel:kernel.CloseHandle(mutex)
         if gate:gate.close()
 
 if __name__=="__main__":sys.exit(main())

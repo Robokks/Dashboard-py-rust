@@ -397,14 +397,14 @@ class Runtime:
             remaining=self.profile["poll_ms"]/1000-(monotonic()-start)
             if remaining<0:self.poll_overruns+=1
             await asyncio.sleep(max(0,remaining))
-    async def action(self,a,actor="Demo operator"):
+    async def action(self,a,actor="Demo operator",*,operator=None):
         """Validate the active request and perform commit-before-ACK."""
         async with self.lock:
             name=a.get("action")
             if self.virtual and name in {"start","stop","fault","clear_fault","connect","request","popup","interlock","inject_ack_failure","clear_popup"}:
                 raise ValueError("Machine control belongs to the connected PLC")
             if self.virtual and name=="barcode" and not self.sequence_actor:
-                self.sequence_actor=actor;self.sequence_operator=self.operator_context.copy() if self.operator_context else None
+                self.sequence_actor=actor;self.sequence_operator={**operator,"account":actor} if operator else self.operator_context.copy() if self.operator_context and self.operator_context.get("account")==actor else None
             s=self.telegram
             if name in {"barcode","timestamp","datalog"}:
                 self.require_healthy_read()
@@ -454,7 +454,7 @@ class Runtime:
                             self.barcode=component
                             self.sim_writes.update(events)
                             if workflow["combined_timestamp"]:
-                                registered=await self.register_master(request[0],component,actor)
+                                registered=await self.register_master(request[0],component,actor,operator=operator)
                                 if self.key()!=request[0] or not sequence_available(self.telegram) or self.telegram.get("pc_command")!=1:
                                     await self.db(self.store.end,registered["id"])
                                     raise ValueError("Barcode request changed during master-log commit")
@@ -473,7 +473,7 @@ class Runtime:
                                 # existing master record without registering another.
                                 if not plc_reset:self.pending_ack=request
                             else:
-                                await self.register_timestamp(actor,token=token)
+                                await self.register_timestamp(actor,token=token,operator=operator)
                         else:
                             if not self.test:raise ValueError("Master record required")
                             report_data=self.sim_plc.report(s)
@@ -551,21 +551,21 @@ class Runtime:
                     self.transfer_receipts+=await self.sim_plc.events({"fault_reset":False})
                 if name in {"start","stop"}:
                     self.sequence_actor=actor if name=="start" else None
-                    self.sequence_operator=self.operator_context.copy() if name=="start" and self.operator_context else None
+                    self.sequence_operator=({**operator,"account":actor} if operator else self.operator_context.copy() if self.operator_context and self.operator_context.get("account")==actor else None) if name=="start" else None
                     self.logger.submit(self.telegram,self.test)
                     if self.test:await self.db(self.store.end,self.test["id"])
                     self.test=None;self.barcode=None;self.pending_ack=None
                 if name=="fault":self.barcode=None;self.pending_ack=None
             else:raise ValueError("Unsupported simulator action")
-    async def register_master(self,key,component,actor):
-        selected=self.sequence_operator or self.operator_context
-        name=selected["name"] if selected and selected.get("account")==actor else actor
+    async def register_master(self,key,component,actor,*,operator=None):
+        selected=self.sequence_operator or ({**operator,"account":actor} if operator else self.operator_context if self.operator_context and self.operator_context.get("account")==actor else None)
+        name=selected["name"] if selected else self.sequence_actor or actor
         registered=await self.db(self.store.register,key,*component,name,self.shifts.current())
-        self.audit.add(actor,"production operator registered",{"record_id":registered["id"],"operator_name":name,"operator_id":selected.get("id") if selected and selected.get("account")==actor else None})
+        self.audit.add(actor,"production operator registered",{"record_id":registered["id"],"operator_name":name,"operator_id":selected.get("id") if selected else None,"production_account":selected.get("account") if selected else self.sequence_actor or actor})
         return registered
-    async def register_timestamp(self,actor,*,token=None):
+    async def register_timestamp(self,actor,*,token=None,operator=None):
         key=self.key()
-        registered=await self.register_master(key,self.barcode,actor)
+        registered=await self.register_master(key,self.barcode,actor,operator=operator)
         if self.key()!=key or not self.telegram.get("connected") or self.telegram.get("pc_command")!=2 or not self.telegram.get("sequence_on") or self.telegram.get("bench_status") in (2,3):
             await self.db(self.store.end,registered["id"]);raise ValueError("Request changed during database commit")
         self.test=registered
@@ -885,7 +885,7 @@ async def raw_tcp_control(a:dict,user=Depends(require("configure"))):
 async def action(a:dict,user=Depends(require("simulate"))):
     if a.get("action")=="download" and "configure" not in user["permissions"]:raise HTTPException(403,"Access denied")
     if a.get("action") in {"start","stop","fault","clear_fault","connect","request","popup","interlock","inject_ack_failure"} and "configure" not in user["permissions"]:raise HTTPException(403,"Engineering access required")
-    try:await app.state.runtime.action(a,user["name"]);return app.state.runtime.state()
+    try:await app.state.runtime.action(a,user["name"],operator=user.get("operator"));return app.state.runtime.state()
     except DownloadVerificationError as e:
         raise HTTPException(409,{"message":str(e),"transfer_receipts":e.receipts}) from e
     except (ValueError,RuntimeError) as e:raise HTTPException(409,str(e))

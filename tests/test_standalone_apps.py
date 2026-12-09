@@ -82,3 +82,48 @@ def test_report_http_injection_rejected_or_literal(project):
         assert c.post("/api/reports/query",json={"filters":r.json()["filters"]}).json()["rows"]==[]
         assert c.get("/api/reports/"+uid).status_code==200
         assert len(c.get("/api/reports").json())==1
+
+
+@pytest.mark.parametrize("kind",["report_viewer","data_viewer"])
+def test_native_handoff_and_sticky_signout(project,kind):
+    from desktop.security.native_sessions import DashboardDelegation,ViewerDelegation
+    root,_=project
+    accounts=Accounts(root,bootstrap=False)
+    parent=accounts.login("admin","test-admin-password")
+    broker=DashboardDelegation(accounts);broker.login(parent)
+    viewer=ViewerDelegation(kind,broker.handle)
+    with TestClient(create_app(kind,viewer)) as c:
+        assert c.get("/api/me").status_code==401
+        assert c.post("/api/native-login",follow_redirects=False).headers["location"]=="/login"
+        ticket=viewer.prepare();assert ticket
+        response=c.post("/api/native-login",headers={"X-Native-Login":ticket},follow_redirects=False)
+        assert response.status_code==303 and response.headers["location"]=="/"
+        assert c.get("/api/me").json()["name"]=="admin"
+        assert viewer.exchange(ticket) is None
+        assert c.post("/api/logout").status_code==200
+        assert viewer.blocked and viewer.prepare() is None
+        assert c.get("/",follow_redirects=False).headers["location"]=="/login"
+        assert c.get("/api/me").status_code==401
+        assert sign_in(c).status_code==200 # explicit credentials remain allowed
+        assert c.get("/api/me").status_code==200
+    fresh=ViewerDelegation(kind,broker.handle)
+    with TestClient(create_app(kind,fresh)) as c:
+        ticket=fresh.prepare();assert ticket
+        assert c.post("/api/native-login",headers={"X-Native-Login":ticket},follow_redirects=False).headers["location"]=="/"
+        broker.logout(parent)
+        assert c.get("/api/me").status_code==401
+        assert fresh.blocked and fresh.prepare() is None
+
+def test_native_grants_are_audience_bound_and_permission_checked(project):
+    from desktop.security.native_sessions import DashboardDelegation,ViewerDelegation
+    root,_=project;accounts=Accounts(root,bootstrap=False)
+    broker=DashboardDelegation(accounts)
+    broker.login(accounts.login("reader","test-reader-password"))
+    assert ViewerDelegation("report_viewer",broker.handle).prepare() is None # no dashboard view permission
+    accounts.create("admin","limited","123","Operator",["view","reports"])
+    token=accounts.login("limited","123");broker.login(token)
+    grant=broker.handle({"op":"grant","kind":"report_viewer"})["grant"]
+    assert broker.handle({"op":"validate","kind":"data_viewer","grant":grant})=={"ok":False}
+    assert broker.handle({"op":"grant","kind":"data_viewer"})=={"ok":False}
+    accounts.edit("admin","limited","","Operator",["view"])
+    assert broker.handle({"op":"validate","kind":"report_viewer","grant":grant})=={"ok":False}
