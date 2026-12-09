@@ -27,7 +27,10 @@ def test_viewer_isolation(project):
         assert c.get("/api/reports").status_code==401
         assert sign_in(c,"reader","test-reader-password").status_code==200
         assert c.get("/api/reports/"+uid).json()["report"]==[{"speed":10}]
-        assert c.get("/api/reports/"+uid+"/export/xlsx").content.startswith(b"PK")
+        exported=c.get("/api/reports/"+uid+"/export/xlsx")
+        assert exported.content.startswith(b"PK")
+        assert exported.headers["content-disposition"].startswith("attachment; filename=Individual_Report_001_")
+        assert exported.headers["content-disposition"].endswith(".xlsx")
         assert c.post("/api/sim",json={"action":"start"}).status_code==404
         assert c.get("/api/users").status_code==404
         assert c.post("/api/logout").status_code==200
@@ -60,7 +63,10 @@ def test_report_query_nlp_and_bulk(project):
         d=c.post("/api/reports/query",json={"filters":q["filters"]}).json()
         assert len(d["rows"])==1 and d["summary"]["counts"]["unknown"]==1
         assert c.post("/api/reports/bulk/xlsx",json={"filters":q["filters"],"mode":"summary"}).content.startswith(b"PK")
-        assert c.post("/api/reports/bulk/pdf",json={"filters":q["filters"],"mode":"summary"}).content.startswith(b"%PDF")
+        exported=c.post("/api/reports/bulk/pdf",json={"filters":q["filters"],"mode":"summary"})
+        assert exported.content.startswith(b"%PDF")
+        assert exported.headers["content-disposition"].startswith("attachment; filename=Summary_Report_")
+        assert exported.headers["content-disposition"].endswith(".pdf")
         assert c.post("/api/reports/query",json={"filters":{"sql":"select *"}}).status_code==400
 
 
