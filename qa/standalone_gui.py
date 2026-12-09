@@ -105,6 +105,44 @@ def main():
                     assert page.locator("#displayReport").evaluate("(e) => e.getBoundingClientRect().bottom <= innerHeight")
                     assert page.evaluate("document.documentElement.scrollHeight <= innerHeight + 1")
                     page.screenshot(path=str(out/"bearing-spc-demo.png"))
+                    # All selection changes are live; no Refresh clicks.
+                    page.locator("#individualMode").click()
+                    page.wait_for_function("!document.querySelector('#displayReport').disabled && !document.querySelector('#individualPanel').hidden")
+                    from datetime import datetime,timedelta
+                    from desktop.configuration.shifts import IST
+                    day=(datetime.now(IST).date()-timedelta(days=1)).isoformat()
+                    page.locator("#fromDate").fill(day)
+                    page.locator("#toDate").fill(day)
+                    page.wait_for_function("document.querySelector('#matchCount').textContent==='15 matching tests' && !document.querySelector('#displayReport').disabled")
+                    page.locator("#reportModelArrow").click()
+                    page.locator("#reportModelChoices [role=option]").filter(has_text="DEMO-MODEL-1").click()
+                    page.wait_for_function("document.querySelector('#matchCount').textContent==='5 matching tests' && !document.querySelector('#displayReport').disabled")
+                    page.locator("#searchArrow").click()
+                    serial_options=page.locator("#searchChoices [role=option]")
+                    assert serial_options.count()==6
+                    serial=serial_options.nth(1).inner_text()
+                    page.locator("#search").fill(serial[:-1])
+                    assert page.locator("#searchChoices [role=option]").filter(has_text=serial).count()==1
+                    page.locator("#searchChoices [role=option]").filter(has_text=serial).click()
+                    page.wait_for_function("document.querySelector('#matchCount').textContent==='1 matching tests' && !document.querySelector('#displayReport').disabled")
+                    assert serial in page.locator("#generalReport").inner_text()
+                    shifts=page.locator("#reportShift option").all_text_contents()
+                    assert len(shifts)==2 and shifts[1] in ("A","B","C")
+                    assert page.locator("#repeatNumber option").all_text_contents()==["All repeats","0"]
+                    page.locator("#reportShift").select_option(shifts[1])
+                    page.locator("#repeatNumber").select_option("0")
+                    page.wait_for_function("document.querySelector('#matchCount').textContent==='1 matching tests' && document.querySelector('#filterStatus').textContent==='Filters update automatically.'")
+                    page.screenshot(path=str(out/"bearing-cascading-selection.png"))
+                    page.locator("#search").fill("UNKNOWN-SERIAL")
+                    page.wait_for_function("document.querySelector('#matchCount').textContent==='0 matching tests' && !document.querySelector('#displayReport').disabled")
+                    page.locator("#searchArrow").click()
+                    # Own mistyped value must not hide the valid alternatives.
+                    assert page.locator("#searchChoices [role=option]").filter(has_text=serial).count()==1
+                    page.locator("#searchChoices [role=option]").filter(has_text=serial).click()
+                    page.wait_for_function("document.querySelector('#matchCount').textContent==='1 matching tests'")
+                    page.locator("#clearReport").click()
+                    page.wait_for_function("document.querySelector('#matchCount').textContent==='315 matching tests' && !document.querySelector('#displayReport').disabled")
+                    assert page.locator("#search").input_value()=="" and page.locator("#repeatNumber").input_value()==""
                     page.locator("#summaryMode").click()
                     page.wait_for_function("!document.querySelector('#displayReport').disabled && document.querySelector('#summaryDetailBody button')!==null")
                     assert page.locator("#drillTest,#drillSerial,#viewIndividual").count()==0
