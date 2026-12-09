@@ -132,7 +132,7 @@ def inspection_sheet(book,r,demo):
     section(13,"BEARING PRESS INSPECTION RESULTS")
     ws.row_dimensions[14].height=23
     for c1,c2,h in ((1,4,"Parameter"),(5,6,"LH"),(7,8,"RH")):merged(ws,14,c1,c2,h,bg=LIGHT,fg=NAVY,bold=True,center=c1>1)
-    for ri,label,lk,rk in ((15,"Press position (mm)","lh_press_position","rh_press_position"),(16,"Press load (N)","lh_press_load","rh_press_load"),(17,"PLC result feedback","lh_result","rh_result")):
+    for ri,label,lk,rk in ((15,"Press position (mm)","lh_press_position","rh_press_position"),(16,"Press load (N)","lh_press_load","rh_press_load"),(17,"Press result","lh_result","rh_result")):
         ws.row_dimensions[ri].height=29
         merged(ws,ri,1,4,label,bold=True)
         for c1,c2,k in ((5,6,lk),(7,8,rk)):
@@ -317,7 +317,7 @@ def export_pdf(rows,mode,filters):
         g.setStyle(TableStyle([("BACKGROUND",(0,0),(0,-1),colors.HexColor("#"+LIGHT)),("BACKGROUND",(2,0),(2,-1),colors.HexColor("#"+LIGHT)),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("GRID",(0,0),(-1,-1),.4,colors.HexColor("#"+LINE)),("TOPPADDING",(0,0),(-1,-1),10),("BOTTOMPADDING",(0,0),(-1,-1),10),("LEFTPADDING",(0,0),(-1,-1),8)]))
         story.extend([g,Spacer(1,20)])
         section("BEARING PRESS INSPECTION RESULTS")
-        table(["Parameter","LH","RH"],[["Press position (mm)",r["lh_press_position"],r["rh_press_position"]],["Press load (N)",r["lh_press_load"],r["rh_press_load"]],["PLC result feedback",r["lh_result"],r["rh_result"]]],[width*.44,width*.28,width*.28])
+        table(["Parameter","LH","RH"],[["Press position (mm)",r["lh_press_position"],r["rh_press_position"]],["Press load (N)",r["lh_press_load"],r["rh_press_load"]],["Press result",r["lh_result"],r["rh_result"]]],[width*.44,width*.28,width*.28])
         bg,fg=status_style(r.get("overall_result"))
         large=ParagraphStyle("Overall",parent=body,fontName="Helvetica-Bold",fontSize=19,leading=23,textColor=colors.HexColor("#"+fg),alignment=TA_CENTER)
         overall=Table([[para("OVERALL TEST RESULT",label_style),para(r.get("overall_result"),large)]],colWidths=[width*.52,width*.48],hAlign="LEFT")

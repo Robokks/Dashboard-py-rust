@@ -57,6 +57,7 @@ def main():
                 page.wait_for_function("document.querySelector('#closeTool').textContent==='Sign out'")
                 if kind=="report_viewer":
                     page.wait_for_function("document.querySelector('#overallResult').textContent==='OK'")
+                    assert page.locator("#reportData tr").last.locator("td").first.inner_text()=="Press result"
                     metrics=page.locator(".report-overall").evaluate("""el=>{const r=el.getBoundingClientRect(),label=el.querySelector('span'),value=el.querySelector('strong'),a=label.getBoundingClientRect(),b=value.getBoundingClientRect();return {font:parseFloat(getComputedStyle(value).fontSize),labelFont:parseFloat(getComputedStyle(label).fontSize),offset:Math.abs((b.left+b.right-r.left-r.right)/2),labelOffset:Math.abs((a.left+a.right-r.left-r.right)/2),stacked:a.bottom<=b.top,color:getComputedStyle(value).color}}""")
                     assert metrics["font"]>=40 and metrics["labelFont"]>=16 and metrics["offset"]<=2 and metrics["labelOffset"]<=2 and metrics["stacked"],metrics
                     assert metrics["color"]=="rgb(33, 151, 106)",metrics
