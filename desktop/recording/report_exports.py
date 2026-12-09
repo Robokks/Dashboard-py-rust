@@ -86,7 +86,8 @@ def brand(ws,title,cols,demo=False):
 
 def fill_sheet(book,name,headers,rows,demo=False):
     ws=book.create_sheet(name);cols=max(4,len(headers))
-    brand(ws,name,cols,demo)
+    titles={"Summary":TITLES["summary"],"Production":"Grouped Production Results","Measurement stats":TITLES["spc"],"Test records":"Detailed Test Records","Selection":"Report Selection"}
+    brand(ws,titles.get(name,METRICS[name][0].title() if name in METRICS else name),cols,demo)
     for i,h in enumerate(headers,1):
         band(ws.cell(5,i),h);ws.column_dimensions[get_column_letter(i)].width=max(17,min(36,len(h)+5))
     ws.row_dimensions[5].height=30

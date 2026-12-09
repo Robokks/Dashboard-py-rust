@@ -80,6 +80,14 @@ def main():
                     assert page.locator("#displayReport").evaluate("(e) => e.getBoundingClientRect().bottom <= innerHeight")
                     assert page.evaluate("document.documentElement.scrollHeight <= innerHeight + 1")
                     page.screenshot(path=str(out/"bearing-spc-demo.png"))
+                    for report_mode in ("reports","summary","spc"):
+                        for fmt in ("xlsx","pdf"):
+                            selected={"serial":"DEMO-0015"} if report_mode=="reports" else {}
+                            export=page.request.post(url+"/api/reports/bulk/"+fmt,data={"filters":selected,"mode":report_mode,"demo":True})
+                            assert export.ok,export.text() if not export.ok else ""
+                            content=export.body()
+                            assert content.startswith(b"%PDF" if fmt=="pdf" else b"PK")
+                            (out/("DEMO_SML_"+report_mode+"."+fmt)).write_bytes(content)
                 page.screenshot(path=str(out/(kind+".png")))
                 page.locator("#closeTool").click();page.wait_for_url("**/login")
                 assert not errors,errors

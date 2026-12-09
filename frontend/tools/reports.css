@@ -67,3 +67,5 @@ body.report-window{height:100vh;display:flex;flex-direction:column;overflow:hidd
 #spcFilters{display:grid;gap:7px}#spcPanel #spcGraphs{grid-template-columns:repeat(2,minmax(0,1fr))}#spcPanel #spcGraphs svg{max-height:290px}#spcPanel .report-kpis{grid-template-columns:repeat(4,minmax(0,1fr))}@media(max-width:900px){#spcPanel #spcGraphs{grid-template-columns:1fr}#spcPanel .report-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 .report-brand{display:flex;align-items:center;gap:14px}.report-brand img{width:116px;height:44px;object-fit:contain;background:white;padding:3px;border-radius:4px}.report-brand .eyebrow{letter-spacing:.07em}
+
+.report-print-heading{display:none}@media print{.report-print-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:8px 0 12px;border-bottom:1px solid #cdd8e2;margin-bottom:16px;color:#17354d}.report-print-heading img{width:108px;height:44px;object-fit:contain}.report-print-heading h1{font-size:18px;margin:0}.report-print-heading p{font-size:10px;margin:4px 0 0}}
