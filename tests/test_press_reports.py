@@ -129,3 +129,12 @@ def test_advanced_nlp_and_demo_search():
     assert e.export_pdf(subset,"summary",f).startswith(b"%PDF")
     with pytest.raises(ValueError):p.filters({"exclude_shift":"A"})
     with pytest.raises(ValueError):p.interpret("Show reports between 31/02/2026 and 09/12/2026",today=today)
+
+
+def test_nlp_action_words_and_date_connectors():
+    today=date(2026,12,9)
+    assert p.interpret("Find serial 001 and export PDF",today=today)["filters"]=={"serial":"001"}
+    q=p.interpret("Show from 01/12/2026 to 09/12/2026 shift A or B",today=today)
+    assert q["filters"]=={"from_date":"2026-12-01","to_date":"2026-12-09","include_shift":["A","B"]}
+    assert p.interpret("Generate graph pass rate by shift",today=today)["filters"]=={"presentation":"graph","group_by":"shift"}
+    with pytest.raises(ValueError):p.interpret("Show between yesterday",today=today)

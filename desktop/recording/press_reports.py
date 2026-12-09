@@ -99,7 +99,7 @@ def parse_date(token,today):
 
 FIELD_PATTERN=r"\b(serial(?:\s+(?:no\.?|number))?s?|models?(?:\s+(?:no\.?|number))?|shifts?|operators?)\b"
 IDENT=r'"([^"]+)"|([A-Za-z0-9_][A-Za-z0-9_.-]*)'
-STOP=set("all wise summary report reports performance comparison today yesterday tomorrow and or to from between include including exclude excluding except not with by for on in of excel pdf print spc production result results model models serial serials shift shifts operator operators date dates group graph graphs chart charts table tables ok nok failed failures pass passed incomplete unknown view generate".split())
+STOP=set("all wise summary report reports performance comparison today yesterday tomorrow and or to from between include including exclude excluding except not with by for on in of excel pdf print spc production result results model models serial serials shift shifts operator operators date dates group graph graphs chart charts table tables ok nok failed failures pass passed incomplete unknown view generate export download save create show display list find search get compare calculate select".split())
 def identifiers(tail):
     out=[];rest=tail.lstrip(" :#=")
     while rest:
@@ -118,6 +118,7 @@ def merge_list(f,key,values):
 
 def result_tokens(text):
     text=re.sub(r'"[^"]+"',"",text)
+    text=re.sub(r"\b(?:pass|rejection|failure)\s+rate\b","",text,flags=re.I)
     matches=re.findall(r"\b(?:not[ -]?ok|nok|failed|failures|rejected|not available|unknown|incomplete|ok|passed|pass)\b",text,re.I)
     return list(dict.fromkeys("NOT OK" if norm(v) in ("not_ok","notok","nok","failed","failures","rejected") else "Not available" if norm(v) in ("unknown","not_available") else "Incomplete" if v.lower()=="incomplete" else "OK" for v in matches))
 
@@ -139,10 +140,12 @@ def interpret(query,previous=None,today=None):
     base=pieces[0]
     clauses=[("base",base)]+[("exclude" if pieces[i].lower() in ("exclude","excluding","except","without") else "include",pieces[i+1]) for i in range(1,len(pieces),2)]
     date_text=re.sub(r'"[^"]+"',"",base)
-    found=[parse_date(m.group(),today).isoformat() for m in re.finditer(DATE_TOKEN,date_text,re.I)]
+    date_matches=list(re.finditer(DATE_TOKEN,date_text,re.I))
+    found=[parse_date(m.group(),today).isoformat() for m in date_matches]
+    if re.search(r"\bbetween\b",date_text,re.I) and len(found)!=2:raise ValueError("Between requires two dates")
     if found:
         if len(found)>2:raise ValueError("Use one date or a between/from-to date range, or include dates explicitly")
-        if len(found)==2 and re.search(r"\bor\b",date_text,re.I) and not re.search(r"\bbetween\b",date_text,re.I):
+        if len(found)==2 and re.search(r"\bor\b",date_text[date_matches[0].end():date_matches[1].start()],re.I) and not re.search(r"\bbetween\b",date_text,re.I):
             f.pop("from_date",None);f.pop("to_date",None);merge_list(f,"include_date",found)
         else:
             f.update(from_date=min(found),to_date=max(found))
