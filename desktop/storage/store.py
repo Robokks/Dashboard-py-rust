@@ -66,16 +66,24 @@ class Store:
     def report_history(self,filters):
         from datetime import date,datetime,time,timedelta,timezone
         from desktop.configuration.shifts import IST
-        clauses=[];args=[]
-        for k in ("serial","model","shift","operator"):
-            if k in filters:clauses.append(k+" COLLATE NOCASE = ?");args.append(filters[k])
-        if "repeat_no" in filters:clauses.append("repeat_no = ?");args.append(filters["repeat_no"])
-        for k,op,offset in (("from_date",">=",0),("to_date","<",1)):
-            if k in filters:
-                boundary=datetime.combine(date.fromisoformat(filters[k])+timedelta(days=offset),time.min,IST).astimezone(timezone.utc)
-                clauses.append("started "+op+" ?");args.append(boundary.isoformat())
-        sql="SELECT * FROM master"+(" WHERE "+" AND ".join(clauses) if clauses else "")+" ORDER BY started DESC,id LIMIT 10001"
-        rows=[dict(x) for x in self.db.execute(sql,args)]
+        def boundary(k,offset):
+            if k not in filters:return None
+            return datetime.combine(date.fromisoformat(filters[k])+timedelta(days=offset),time.min,IST).astimezone(timezone.utc).isoformat()
+        args=[]
+        for k in ("serial","model","shift","operator","repeat_no"):
+            v=filters.get(k);args.extend((v,v))
+        for v in (boundary("from_date",0),boundary("to_date",1)):args.extend((v,v))
+        rows=[dict(x) for x in self.db.execute("""
+            SELECT * FROM master WHERE
+            (? IS NULL OR serial COLLATE NOCASE = ?) AND
+            (? IS NULL OR model COLLATE NOCASE = ?) AND
+            (? IS NULL OR shift COLLATE NOCASE = ?) AND
+            (? IS NULL OR operator COLLATE NOCASE = ?) AND
+            (? IS NULL OR repeat_no = ?) AND
+            (? IS NULL OR started >= ?) AND
+            (? IS NULL OR started < ?)
+            ORDER BY started DESC,id LIMIT 10001
+            """,args)]
         if len(rows)>10000:raise ValueError("More than 10000 tests match; narrow the date range")
         return rows
     def detail(self,uid):

@@ -4,7 +4,6 @@ from collections import Counter,defaultdict
 import re
 import math
 import statistics
-from . import viewers
 from ..configuration.shifts import IST
 
 METRICS={
@@ -71,7 +70,7 @@ def filters(raw):
         if k=="group_by" and v not in ("date","shift","model","operator"):raise ValueError("Invalid grouping")
         if k=="metric" and v not in METRICS:raise ValueError("Invalid measurement")
         out[k]=v
-    if out.get("from_date","")>out.get("to_date","9999-12-31"):raise ValueError("Invalid date range")
+    if out.get("from_date","")>out.get("to_date","9999-12-31") or out.get("to_date")=="9999-12-31":raise ValueError("Invalid date range")
     if "lsl" in out and "usl" in out and out["lsl"]>=out["usl"]:raise ValueError("LSL must be below USL")
     return out
 
