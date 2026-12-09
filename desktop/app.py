@@ -20,7 +20,7 @@ from .recording.logging_engine import LoggingEngine
 from .operator.workflow import choose_recipe, PopupManager, sequence_available, PLCResetCommand
 from .operator.popup_config import normalize_popups, MEDIA_TYPES, operator_popup, resolve_media, validate_button_binding, validate_popup_bindings
 from .security.audit import Audit
-from .recording import viewers
+from .recording import viewers, press_reports
 from fastapi import Request, Response, Depends
 from fastapi.responses import JSONResponse
 import sqlite3
@@ -470,7 +470,7 @@ class Runtime:
                         else:
                             if not self.test:raise ValueError("Master record required")
                             report_data=self.sim_plc.report(s)
-                            await self.db(self.store.report,self.key(),self.test["id"],{**s,"report_data":report_data})
+                            await self.db(self.store.report,self.key(),self.test["id"],{**s,"report_data":report_data,"report_sources":press_reports.capture(report_data,getattr(self.sim_plc,"mapping",{}))})
                         # Preparation and DB commit are complete. ACK retries must not
                         # repeat the download, scanner transfer or report commit.
                         if not plc_reset:self.pending_ack=request

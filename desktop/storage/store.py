@@ -63,6 +63,21 @@ class Store:
             return self.db.execute("UPDATE master SET ended=? WHERE ended IS NULL",(now(),)).rowcount
     def history(self):
         return [dict(x) for x in self.db.execute("SELECT * FROM master ORDER BY started DESC LIMIT 1000")]
+    def report_history(self,filters):
+        from datetime import date,datetime,time,timedelta,timezone
+        from desktop.configuration.shifts import IST
+        clauses=[];args=[]
+        for k in ("serial","model","shift","operator"):
+            if k in filters:clauses.append(k+" COLLATE NOCASE = ?");args.append(filters[k])
+        if "repeat_no" in filters:clauses.append("repeat_no = ?");args.append(filters["repeat_no"])
+        for k,op,offset in (("from_date",">=",0),("to_date","<",1)):
+            if k in filters:
+                boundary=datetime.combine(date.fromisoformat(filters[k])+timedelta(days=offset),time.min,IST).astimezone(timezone.utc)
+                clauses.append("started "+op+" ?");args.append(boundary.isoformat())
+        sql="SELECT * FROM master"+(" WHERE "+" AND ".join(clauses) if clauses else "")+" ORDER BY started DESC,id LIMIT 10001"
+        rows=[dict(x) for x in self.db.execute(sql,args)]
+        if len(rows)>10000:raise ValueError("More than 10000 tests match; narrow the date range")
+        return rows
     def detail(self,uid):
         row=self.db.execute("SELECT * FROM master WHERE id=?",(uid,)).fetchone()
         if not row:return None

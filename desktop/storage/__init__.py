@@ -5,6 +5,7 @@ from .connection import connection_url
 
 class ReportRepository(Protocol):
     def history(self): ...
+    def report_history(self,filters): ...
     def detail(self, uid): ...
     def close(self): ...
 
@@ -18,6 +19,7 @@ class ReadOnlyRepository:
     """Expose only historical query operations; server account must also be SELECT-only."""
     def __init__(self,store):self._store=store
     def history(self):return self._store.history()
+    def report_history(self,filters):return self._store.report_history(filters)
     def detail(self,uid):return self._store.detail(uid)
     def close(self):self._store.close()
 
