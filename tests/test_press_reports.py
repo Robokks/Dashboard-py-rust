@@ -347,3 +347,21 @@ def test_real_feedback_mismatch_remains_visible():
     assert ev["feedback"]=="OK" and ev["limit_result"]=="NOT OK"
     assert ev["evidence_note"]=="PLC OK conflicts with recorded limits"
     assert a["overall_nok"]==0
+
+
+def test_every_report_help_example_parses():
+    from pathlib import Path
+    from html.parser import HTMLParser
+    class Guide(HTMLParser):
+        def __init__(self):
+            super().__init__();self.commands=[]
+        def handle_starttag(self,tag,attrs):
+            value=dict(attrs).get("data-command")
+            if tag=="button" and value:self.commands.append(value)
+    guide=Guide()
+    guide.feed((Path(__file__).resolve().parents[1]/"frontend/tools/reports.html").read_text(encoding="utf-8"))
+    assert len(guide.commands)==28
+    for command in guide.commands:
+        parsed=p.interpret(command,{"mode":"summary","filters":{"from_date":"2026-12-01","to_date":"2026-12-09"}},date(2026,12,9))
+        assert parsed["mode"] in ("reports","summary","spc"),command
+        assert p.filters(parsed["filters"])==parsed["filters"],command

@@ -119,10 +119,61 @@ $('clearAdvanced').onclick=()=>{advancedFilters={};$('advancedSelection').hidden
 $('displayReport').onclick=()=>search();
 for(const [id,next] of [['individualMode','reports'],['summaryMode','summary'],['spcMode','spc']])$(id).onclick=()=>{if(busy)return;switchMode(next);search(readFilters(),next)};
 $('clearReport').onclick=()=>{setFilters({});search()};
-$('askAI').onclick=()=>{$('assistantPanel').hidden=!$('assistantPanel').hidden;$('askAI').setAttribute('aria-expanded',String(!$('assistantPanel').hidden));if(!$('assistantPanel').hidden)$('nlpQuery').focus()};
+let suggestionIndex=-1,suggestions=[];
+const commandExamples=[...$('assistantHelpPanel').querySelectorAll('[data-command]')].map(b=>b.dataset.command);
+const suggestionRules=[
+ [/\b(?:shift|shifts)\s*$/i,['A','B','C','A and B','all']],
+ [/\b(?:today|yesterday|day before yesterday|days?)\s*$/i,['all shifts','A shift','B shift','C shift','summary','pass trend','failure trend','graph and table','cycle time greater than 30 seconds']],
+ [/\b(?:lh|rh)\s*$/i,['position','distance','load']],
+ [/\b(?:position|distance|load|cycle time|duration)\s*$/i,['above','below','between','greater than','less than']],
+ [/\b(?:include|exclude)\s*$/i,['shift A','shift B','NOT OK','OK','Not tested','model','operator name']],
+ [/\b(?:export|download)\s*$/i,['current summary to Excel','current summary to PDF','current summary to Excel and PDF']],
+ [/\b(?:to|export to)\s*$/i,['Excel','PDF','Excel and PDF']],
+ [/\b(?:generate|show)\s*$/i,['summary','graph','table','failure trend','pass trend','LH position SPC']],
+ [/\b(?:pass|failure)\s*$/i,['trend','graph']],
+ [/\b(?:and|or)\s*$/i,['shift A','shift B','LH load','RH load','cycle time','yesterday','today']]
+];
+const suffixes=['all shifts','A shift','B shift','C shift','summary','pass trend','failure trend','graph and table','include shifts A and B','exclude NOT OK','cycle time greater than 30 seconds','LH distance above 125 mm','RH load less than 12000 N','export to Excel','export to PDF'];
+function closeSuggestions(){suggestions=[];suggestionIndex=-1;$('nlpSuggestions').hidden=true;$('nlpSuggestions').replaceChildren();$('nlpQuery').setAttribute('aria-expanded','false');$('nlpQuery').removeAttribute('aria-activedescendant')}
+function paintSuggestionSelection(){[...$('nlpSuggestions').children].forEach((el,i)=>el.setAttribute('aria-selected',String(i===suggestionIndex)));if(suggestionIndex>=0){const el=$('nlpSuggestions').children[suggestionIndex];$('nlpQuery').setAttribute('aria-activedescendant',el.id);el.scrollIntoView({block:'nearest'})}else $('nlpQuery').removeAttribute('aria-activedescendant')}
+function acceptSuggestion(i){if(busy||!suggestions[i])return;$('nlpQuery').value=suggestions[i];closeSuggestions();$('nlpQuery').focus()}
+function refreshSuggestions(){
+ const field=$('nlpQuery'),raw=field.value,trim=raw.trim(),low=trim.toLowerCase();
+ if(busy||$('assistantPanel').hidden||field.selectionStart!==raw.length||field.selectionEnd!==raw.length||(raw.match(/"/g)||[]).length%2){closeSuggestions();return}
+ const out=[],add=v=>{if(v.length<=500&&v.toLowerCase()!==low&&!out.some(x=>x.toLowerCase()===v.toLowerCase()))out.push(v)};
+ if(!trim)commandExamples.slice(0,6).forEach(add);
+ else{
+   commandExamples.filter(c=>c.toLowerCase().startsWith(low)).forEach(add);
+   for(const [pattern,words] of suggestionRules)if(pattern.test(trim))words.forEach(w=>add(trim+' '+w));
+   const match=trim.match(/^(.*\s)([A-Za-z][A-Za-z-]*)$/);
+   if(match&&!/\s$/.test(raw)){
+     const head=match[1],prefix=match[2].toLowerCase();
+     for(const [pattern,words] of suggestionRules)if(pattern.test(head.trim()))words.filter(w=>w.toLowerCase().startsWith(prefix)).forEach(w=>add(head+w));
+     if(/\b(?:today|yesterday|days?|shift\s+[ABC])\b/i.test(head))suffixes.filter(w=>w.toLowerCase().startsWith(prefix)).forEach(w=>add(head+w));
+   }
+   if(/\s$/.test(raw)&&/\b(?:today|yesterday|days?|shift\s+[ABC])\b/i.test(trim))suffixes.forEach(w=>add(trim+' '+w));
+ }
+ suggestions=out.slice(0,8);suggestionIndex=-1;const target=$('nlpSuggestions');
+ target.replaceChildren(...suggestions.map((v,i)=>{const el=node('div',v);el.id='nlpOption'+i;el.setAttribute('role','option');el.setAttribute('aria-selected','false');el.onmousedown=e=>e.preventDefault();el.onclick=()=>acceptSuggestion(i);return el}));
+ target.hidden=!suggestions.length;field.setAttribute('aria-expanded',String(!!suggestions.length));field.removeAttribute('aria-activedescendant')
+}
+$('nlpQuery').addEventListener('input',refreshSuggestions);
+$('nlpQuery').addEventListener('keydown',e=>{
+ if(e.isComposing)return;
+ if(e.key==='Escape'){closeSuggestions();return}
+ if(e.key==='ArrowDown'||e.key==='ArrowUp'){if(!suggestions.length)refreshSuggestions();if(!suggestions.length)return;e.preventDefault();suggestionIndex=(suggestionIndex+(e.key==='ArrowDown'?1:suggestionIndex<0?0:-1)+suggestions.length)%suggestions.length;paintSuggestionSelection()}
+ else if(suggestions.length&&(e.key==='Tab'&&!e.shiftKey||e.key==='Enter'&&suggestionIndex>=0)){e.preventDefault();acceptSuggestion(Math.max(0,suggestionIndex))}
+});
+$('nlpQuery').addEventListener('blur',closeSuggestions);
+function showAssistantHelp(open){closeSuggestions();$('assistantHelpPanel').hidden=!open;$('assistantHelp').setAttribute('aria-expanded',String(open));if(open){$('assistantPanel').hidden=false;$('askAI').setAttribute('aria-expanded','true');$('closeAssistantHelp').focus()}}
+$('askAI').onclick=()=>{$('assistantPanel').hidden=!$('assistantPanel').hidden;$('askAI').setAttribute('aria-expanded',String(!$('assistantPanel').hidden));if($('assistantPanel').hidden)showAssistantHelp(false);else $('nlpQuery').focus()};
+$('assistantHelp').onclick=()=>{const open=$('assistantHelpPanel').hidden;showAssistantHelp(open);if(!open)$('nlpQuery').focus()};
+$('closeAssistantHelp').onclick=()=>{showAssistantHelp(false);$('assistantHelp').focus()};
+$('assistantHelpPanel').addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();showAssistantHelp(false);$('assistantHelp').focus()}});
+for(const btn of $('assistantHelpPanel').querySelectorAll('[data-command]'))btn.onclick=()=>{if(busy)return;$('nlpQuery').value=btn.dataset.command;showAssistantHelp(false);$('nlpQuery').focus()};
 $('demoToggle').onclick=()=>{if(busy)return;summaryReturn=null;rows=[];selected=null;summaryData=null;$('reportRepeat').replaceChildren();renderIndividual(null);for(const id of ['spcKpis','summaryKpis','qualityGraph','productionGraph','summaryData','summaryDetailBody','failureGraphs','failureEvents','failureCounts','failureKpis','qualityTrendRows','qualityTrendGraphs','measurementStats','spcGraphs'])$(id).replaceChildren();$('summaryNotes').textContent='';demo=!demo;$('demoToggle').textContent=demo?'Return to production':'Load demo data';$('demoToggle').setAttribute('aria-pressed',String(demo));$('demoBanner').hidden=!demo;setFilters({});search({},mode)};
 $('reportExcel').onclick=()=>exportFile('xlsx').catch(warn);$('reportPdf').onclick=()=>exportFile('pdf').catch(warn);$('reportPrint').onclick=printReport;
-$('nlpForm').onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;controls();$('error').textContent='';$('nlpStatus').textContent='Interpreting request…';try{const d=await api('/api/reports/nlp','POST',{query:$('nlpQuery').value,previous:{filters:activeFilters,mode}});const oldMode=mode;$('nlpStatus').textContent='Recognized: '+d.mode+' · '+(Object.entries(d.filters).map(([k,v])=>filterLabel(k,v)).join(' · ')||'All tests');if(!d.reuse||oldMode!==d.mode||!rows.length||mode!=='reports'&&!summaryData){if(!await search(d.filters,d.mode)){$('nlpStatus').textContent='Request failed — previous results retained';return}setFilters(d.filters)}else{setFilters(d.filters);showPresentation()}for(const action of d.actions){if(action==='print'){if(mode==='reports'&&rows.length>1&&!d.reuse){await exportFile('pdf','all');$('nlpStatus').textContent+=' · Multiple reports: open PDF for printing'}else printReport()}else await exportFile(action,d.reuse?'selected':'all')} $('nlpStatus').textContent+=' · '+rows.length+' matches'}catch(err){warn(err);$('nlpStatus').textContent='Unable to complete request: '+err.message}finally{busy=false;controls()}};
+$('nlpForm').onsubmit=async e=>{e.preventDefault();closeSuggestions();if(busy)return;busy=true;controls();$('error').textContent='';$('nlpStatus').textContent='Interpreting request…';try{const d=await api('/api/reports/nlp','POST',{query:$('nlpQuery').value,previous:{filters:activeFilters,mode}});const oldMode=mode;$('nlpStatus').textContent='Recognized: '+d.mode+' · '+(Object.entries(d.filters).map(([k,v])=>filterLabel(k,v)).join(' · ')||'All tests');if(!d.reuse||oldMode!==d.mode||!rows.length||mode!=='reports'&&!summaryData){if(!await search(d.filters,d.mode)){$('nlpStatus').textContent='Request failed — previous results retained';return}setFilters(d.filters)}else{setFilters(d.filters);showPresentation()}for(const action of d.actions){if(action==='print'){if(mode==='reports'&&rows.length>1&&!d.reuse){await exportFile('pdf','all');$('nlpStatus').textContent+=' · Multiple reports: open PDF for printing'}else printReport()}else await exportFile(action,d.reuse?'selected':'all')} $('nlpStatus').textContent+=' · '+rows.length+' matches'}catch(err){warn(err);$('nlpStatus').textContent='Unable to complete request: '+err.message}finally{busy=false;controls()}};
 await applicationSession();
 document.title='Report Viewer | SML Mahindra';
 try{const history=await api('/api/reports');for(const [id,k] of [['modelChoices','model'],['shiftChoices','shift']])$(id).replaceChildren(...[...new Set(history.map(r=>r[k]).filter(Boolean))].map(v=>new Option(v,v)));if(history.length){const now=new Date();const local=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);const p=Object.fromEntries(local.map(x=>[x.type,x.value]));$('fromDate').value=p.year+'-'+p.month+'-01';$('toDate').value=p.year+'-'+p.month+'-'+p.day}await search()}catch(e){warn(e)}

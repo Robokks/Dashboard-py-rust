@@ -59,7 +59,32 @@ def main():
                     page.wait_for_function("document.querySelector('#overallResult').textContent==='OK'")
                     assert page.locator("#reportData").inner_text().find("125.4")>=0
                     page.screenshot(path=str(out/"bearing-report.png"))
-                    page.locator("#askAI").click()
+                    page.locator("#assistantHelp").click()
+                    assert page.locator("#assistantHelpPanel").is_visible()
+                    assert "What you should not ask" in page.locator("#assistantHelpPanel").inner_text()
+                    assert page.locator("#assistantHelpPanel [data-command]").count()==28
+                    page.screenshot(path=str(out/"bearing-nlp-help.png"))
+                    before=page.locator("#matchCount").inner_text()
+                    page.locator('[data-command="Yesterday pass trend"]').click()
+                    assert page.locator("#nlpQuery").input_value()=="Yesterday pass trend"
+                    assert page.locator("#assistantHelpPanel").is_hidden()
+                    assert page.locator("#matchCount").inner_text()==before
+                    page.locator("#nlpQuery").fill("yest")
+                    assert page.locator("#nlpSuggestions").is_visible()
+                    page.locator("#nlpQuery").press("ArrowDown")
+                    page.locator("#nlpQuery").press("Tab")
+                    assert page.locator("#nlpQuery").input_value().lower().startswith("yesterday")
+                    assert page.locator("#nlpSuggestions").is_hidden()
+                    page.locator("#nlpQuery").fill("yesterday B shift fail")
+                    assert page.locator("#nlpSuggestions").is_visible()
+                    page.locator("#nlpSuggestions [role=option]").filter(has_text="failure trend").first.click()
+                    assert page.locator("#nlpQuery").input_value()=="yesterday B shift failure trend"
+                    assert page.locator("#matchCount").inner_text()==before
+                    page.locator("#nlpQuery").fill("today ")
+                    assert page.locator("#nlpSuggestions").is_visible()
+                    page.screenshot(path=str(out/"bearing-nlp-suggestions.png"))
+                    page.locator("#nlpQuery").press("Escape")
+                    assert page.locator("#nlpSuggestions").is_hidden()
                     page.locator("#nlpQuery").fill("Show model-wise summary for serial 0001")
                     page.locator("#nlpSend").click()
                     page.wait_for_function("document.querySelector('#summaryData').children.length>0")

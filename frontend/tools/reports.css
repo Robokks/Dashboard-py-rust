@@ -110,3 +110,25 @@ body.report-window{height:100vh;display:flex;flex-direction:column;overflow:hidd
 @media print{.detail-search-bar,#backToSummary{display:none!important}}
 
 @media print{#clearQualityTrend{display:none!important}}
+
+.report-toolbar .assistant-help-icon{display:inline-grid;place-items:center;width:32px;height:32px;min-height:32px;padding:0}
+.assistant-help-icon span{display:grid;place-items:center;width:20px;height:20px;line-height:1;border:1.5px solid currentColor;border-radius:50%;font-size:14px;font-weight:700}
+.assistant-help{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+.assistant-help p,.assistant-help li{font-size:12px;line-height:1.5}
+.assistant-help .report-section-head{align-items:center}
+.assistant-help-rules{background:var(--raised);border-radius:5px;padding:10px 12px;margin:8px 0 12px}
+.assistant-help ul{margin:5px 0 0;padding-left:19px}
+.assistant-help-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}
+.assistant-help-grid section{border:1px solid var(--line);border-radius:5px;padding:9px;min-width:0}
+.assistant-help-grid h4{margin:0 0 7px;font-size:13px}
+.assistant-help-grid .assistant-example{display:block;width:100%;text-align:left;font-size:12px;font-weight:400;line-height:1.4;padding:6px 8px;min-height:32px;margin:4px 0;white-space:normal;overflow-wrap:anywhere}
+.assistant-help-grid .assistant-example:hover{background:var(--raised);border-color:var(--accent)}
+.nlp-input-wrap{flex:1;min-width:0}
+#nlpForm{align-items:flex-start}
+#nlpQuery{width:100%;height:38px;font-size:13px;line-height:20px}
+#nlpSend{height:38px;min-height:38px}
+#nlpSuggestions{margin-top:4px;max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:5px;background:var(--panel)}
+#nlpSuggestions [role=option]{font-size:13px;line-height:1.4;cursor:pointer;padding:8px 10px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#nlpSuggestions [role=option]:last-child{border-bottom:0}
+#nlpSuggestions [role=option]:hover,#nlpSuggestions [aria-selected=true]{background:var(--raised);outline:1px solid var(--accent);outline-offset:-1px}
+@media print{#assistantHelpPanel,#nlpSuggestions{display:none!important}}
