@@ -45,6 +45,10 @@ for(const button of document.querySelectorAll('[data-tool]')){
     button.hidden=false;
     button.addEventListener('click',()=>{
         const tool=button.dataset.tool;
+        const external={reports:'report_viewer',logs:'data_viewer',users:'user_manager'};
+        if(window.dashboardNative===true&&external[tool]){
+            location.assign('/desktop/open-application/'+external[tool]);return;
+        }
         const existing=children.get(tool);
         if(existing&&!existing.closed){existing.focus();return}
         const sizes={download:'width=920,height=560',settings:'width=960,height=480',barcode:'width=960,height=640',profiles:'width=960,height=640',profile:'width=1100,height=720',popups:'width=960,height=640'};

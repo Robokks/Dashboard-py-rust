@@ -13,11 +13,12 @@ import uvicorn
 from PySide6.QtCore import QEvent, QProcess, Qt, QUrl, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QWidget
-from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEnginePage, QWebEngineSettings
+from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEnginePage, QWebEngineSettings,QWebEngineScript
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from desktop.app import app, ROOT
 from desktop.configuration.profile import load_profile
 from desktop.splash import StartupSplash
+from desktop.security.native_instance import InstanceGate,project_identity,foreground
 
 
 def dashboard_icon():
@@ -68,6 +69,11 @@ class LocalPage(QWebEnginePage):
             and url.host() == "127.0.0.1"
             and url.port() == self.owner.port
         )
+        if local and is_main_frame and url.path().startswith("/desktop/open-application/"):
+            if self.owner is self.owner.root:
+                kind=url.path().rsplit("/",1)[-1]
+                QTimer.singleShot(0,lambda:self.owner.open_external_application(kind))
+            return False
         if local and is_main_frame and url.path() == "/desktop/exit":
             QTimer.singleShot(0, self.owner.close)
             return False
@@ -95,10 +101,11 @@ class LocalPage(QWebEnginePage):
 class DesktopWindow(QWebEngineView):
     """Shared browser profile preserves the authenticated session in tool windows."""
 
-    def __init__(self, port, root=None):
+    def __init__(self, port, root=None, *, standalone_tools=True):
         super().__init__()
         self.port = port
         self.root = root or self
+        self.standalone_tools=root.standalone_tools if root else standalone_tools
         if root is None:
             self.children_windows = []
         else:
@@ -108,6 +115,8 @@ class DesktopWindow(QWebEngineView):
         self.last_media_folder = str(Path.home())
         profile = root.page().profile() if root else self.page().profile()
         self.setPage(LocalPage(profile, self))
+        if self.standalone_tools and root is None:
+            script=QWebEngineScript();script.setName('native-dashboard');script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation);script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld);script.setSourceCode('window.dashboardNative=true;');self.page().scripts().insert(script)
         self.page().zoomFactorChanged.connect(self.restore_desktop_scale)
         self.loadFinished.connect(self.restore_desktop_scale)
         self.setZoomFactor(1.0)
@@ -148,15 +157,28 @@ class DesktopWindow(QWebEngineView):
             return True
         return super().eventFilter(watched, event)
 
+    def open_external_application(self,kind):
+        names={"report_viewer":"ReportViewer","data_viewer":"DataViewer","user_manager":"UserManager"}
+        runtime=getattr(app.state,"runtime",None)
+        if kind not in names or not runtime or not runtime.native_delegation.can_launch(kind):
+            QMessageBox.warning(self,"Access denied","Application access is not available for this account.")
+            return
+        if getattr(sys,"frozen",False):
+            name=names[kind]
+            program=Path(sys.executable).parent/name/(name+".exe")
+            if not program.is_file():
+                QMessageBox.warning(self,"External application","Install the matching standalone application package.")
+                return
+            started,_=QProcess.startDetached(str(program),[],str(program.parent))
+        else:
+            started,_=QProcess.startDetached(sys.executable,["-m","applications."+kind],str(ROOT))
+        if not started:QMessageBox.warning(self,"External application","Could not start application.")
+
     def open_tool_window(self, request):
         url=request.requestedUrl()
         external={"/tools/users":"user_manager","/tools/reports":"report_viewer","/tools/logs":"data_viewer"}
-        if url.scheme()=="http" and url.host()=="127.0.0.1" and url.port()==self.port and url.path() in external:
-            if getattr(sys,"frozen",False):
-                QMessageBox.information(self,"External application","Independent application packaging is deferred.")
-                return
-            started,_=QProcess.startDetached(sys.executable,["-m","applications."+external[url.path()]],str(ROOT))
-            if not started:QMessageBox.warning(self,"External application","Could not start application.")
+        if self.standalone_tools and url.scheme()=="http" and url.host()=="127.0.0.1" and url.port()==self.port and url.path() in external:
+            self.open_external_application(external[url.path()])
             return
         # The request identifies the tool before the native window is shown.
         child = DesktopWindow(self.port, self.root)
@@ -333,6 +355,21 @@ def main():
     qt.setOrganizationName("Dynaspede")
     mutex=None
     kernel=None
+    gate=None
+    view=None
+    try:
+        identity=project_identity(load_profile(ROOT)["id"])
+        def handle(msg):
+            if msg.get("op")=="activate":
+                QTimer.singleShot(0,lambda:foreground(view));return {"ok":True}
+            runtime=getattr(app.state,"runtime",None)
+            broker=getattr(runtime,"native_delegation",None)
+            return broker.handle(msg) if broker else {"ok":False}
+        gate=InstanceGate(identity,"dashboard",handle)
+        if not gate.enter():return 0
+    except Exception as exc:
+        if gate:gate.close()
+        QMessageBox.critical(None,"Application startup failed",str(exc));return 1
     if os.name=="nt":
         kernel=ctypes.WinDLL("kernel32",use_last_error=True)
         kernel.CreateMutexW.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_wchar_p]
@@ -341,7 +378,8 @@ def main():
         mutex=kernel.CreateMutexW(None,0,"Local\\DynaspedeDashboardSimulator")
         if not mutex or ctypes.get_last_error()==183:
             if mutex:kernel.CloseHandle(mutex)
-            QMessageBox.warning(None,"Dashboard already open","Close the running dashboard before opening another instance.")
+            gate.close()
+            QMessageBox.warning(None,"Dashboard already open","Another project or an older Dashboard instance is running.")
             return 1
     splash = None
     server = None
@@ -400,6 +438,7 @@ def main():
         if sock:
             sock.close()
         if mutex and kernel:kernel.CloseHandle(mutex)
+        if gate:gate.close()
     return 0
 
 

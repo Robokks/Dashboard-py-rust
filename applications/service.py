@@ -1,5 +1,6 @@
 """Independent loopback-only applications with explicit, narrow API surfaces."""
 import os
+import sys
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
 
@@ -17,14 +18,14 @@ from desktop.storage import open_storage
 from desktop.storage.connection import load as load_database
 from desktop.recording import viewers, press_reports, report_exports
 
-ROOT=Path(__file__).resolve().parents[1]
+ROOT=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parents[1]))
 APPS={
     "user_manager":("User Manager","users","users"),
     "report_viewer":("Report Viewer","reports","reports"),
     "data_viewer":("Data Viewer","logs","logs"),
 }
 
-def create_app(kind):
+def create_app(kind, native_session=None):
     title,permission,tool=APPS[kind]
     cookie="dynaspede_"+kind
     @asynccontextmanager
@@ -56,7 +57,9 @@ def create_app(kind):
     app.mount("/assets",StaticFiles(directory=ROOT/"frontend"),name="assets")
 
     def identify(request):
-        user=app.state.accounts.identify(request.cookies.get(cookie))
+        token=request.cookies.get(cookie)
+        user=app.state.accounts.identify(token)
+        if not user and native_session is not None:user=native_session.identify(token)
         return user if user and permission in user["permissions"] else None
 
     def require(request:Request):
@@ -90,9 +93,24 @@ def create_app(kind):
         if not user or permission not in user["permissions"]:
             if token:a.logout(token)
             raise HTTPException(401,"Invalid credentials or application access denied")
+        if native_session is not None:native_session.manual_login()
         app.state.audit.add(user["name"],"login",title)
         response.set_cookie(cookie,token,httponly=True,samesite="strict",max_age=28800)
         return user
+
+    if native_session is not None:
+        @app.post("/api/native-login")
+        def native_login(request:Request):
+            result=native_session.exchange(request.headers.get("X-Native-Login"))
+            if not result:return RedirectResponse("/login",303)
+            token,user=result
+            if permission not in user["permissions"]:
+                native_session.sign_out()
+                return RedirectResponse("/login",303)
+            app.state.audit.add(user["name"],"inherited login",title)
+            response=RedirectResponse("/",303)
+            response.set_cookie(cookie,token,httponly=True,samesite="strict",max_age=28800)
+            return response
 
     @app.get("/api/me")
     def me(user=Depends(require)):return user
@@ -100,6 +118,7 @@ def create_app(kind):
     @app.post("/api/logout")
     def logout(request:Request,response:Response):
         app.state.accounts.logout(request.cookies.get(cookie))
+        if native_session is not None:native_session.sign_out()
         response.delete_cookie(cookie)
         return {"ok":True}
 

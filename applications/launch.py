@@ -7,12 +7,15 @@ import time
 from pathlib import Path
 
 import uvicorn
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QUrl,QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QMenu
-from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
+from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings,QWebEngineHttpRequest
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from .service import APPS, ROOT, create_app
+from desktop.configuration.profile import load_profile
+from desktop.security.native_instance import InstanceGate,project_identity,request_local,foreground
+from desktop.security.native_sessions import ViewerDelegation
 
 class LocalPage(QWebEnginePage):
     def __init__(self,profile,view,port):
@@ -31,7 +34,15 @@ class Window(QWebEngineView):
         self.page().windowCloseRequested.connect(self.close)
         self.browser.downloadRequested.connect(self.save_export)
         self.setWindowTitle(title)
-        self.load(QUrl(f"http://127.0.0.1:{port}/"))
+        self.port=port
+    def open_session(self,delegation):
+        ticket=delegation.prepare()
+        if ticket:
+            request=QWebEngineHttpRequest(QUrl(f"http://127.0.0.1:{self.port}/api/native-login"))
+            request.setMethod(QWebEngineHttpRequest.Method.Post)
+            request.setHeader(b"X-Native-Login",ticket.encode())
+            self.load(request)
+        else:self.load(QUrl(f"http://127.0.0.1:{self.port}/"))
     def save_export(self,request):
         name,_=QFileDialog.getSaveFileName(self,"Save export",request.suggestedFileName())
         if not name:request.cancel();return
@@ -58,10 +69,27 @@ def main(kind=None):
     qt.setWindowIcon(QIcon(str(ROOT/"frontend/dashboard-icon.svg")))
     sock=socket.socket()
     worker=server=None
+    gate=None;window=None;delegation=None
     try:
+        identity=project_identity(load_profile(ROOT)["id"])
+        delegation=ViewerDelegation(kind,lambda msg:request_local(identity,"dashboard",msg))
+        def activate():
+            foreground(window)
+            # Never replace an active local session or an explicitly signed-out
+            # window. A fresh launch or an explicit activation of an initially
+            # unauthenticated viewer may request a single handoff.
+            if window is not None and window.url().path()=="/login" and not delegation.blocked:
+                window.open_session(delegation)
+        def handle(msg):
+            if msg.get("op")=="activate":
+                QTimer.singleShot(0,activate)
+                return {"ok":True}
+            return {"ok":False}
+        gate=InstanceGate(identity,kind,handle)
+        if not gate.enter():return 0
         sock.bind(("127.0.0.1",0));sock.listen(128)
         port=sock.getsockname()[1]
-        server=uvicorn.Server(uvicorn.Config(create_app(kind),log_level="warning",access_log=False))
+        server=uvicorn.Server(uvicorn.Config(create_app(kind,delegation),log_level="warning",access_log=False))
         worker=threading.Thread(target=lambda:server.run(sockets=[sock]),daemon=True)
         worker.start()
         deadline=time.monotonic()+15
@@ -69,6 +97,7 @@ def main(kind=None):
             qt.processEvents();time.sleep(.025)
         if not server.started:raise RuntimeError("Initialize the project with Dashboard and verify data settings.")
         window=Window(port,title)
+        window.open_session(delegation)
         window.showMaximized()
         return qt.exec()
     except Exception as exc:
@@ -78,5 +107,6 @@ def main(kind=None):
         if server:server.should_exit=True
         if worker:worker.join(timeout=10)
         sock.close()
+        if gate:gate.close()
 
 if __name__=="__main__":sys.exit(main())

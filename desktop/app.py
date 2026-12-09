@@ -16,6 +16,7 @@ from .diagnostics.probes import Probes
 from .configuration.settings import Settings
 from .configuration.shifts import ShiftSchedule
 from .security.auth import Accounts
+from .security.native_sessions import DashboardDelegation
 from .recording.logging_engine import LoggingEngine
 from .operator.workflow import choose_recipe, PopupManager, sequence_available, PLCResetCommand
 from .operator.popup_config import normalize_popups, MEDIA_TYPES, operator_popup, resolve_media, validate_button_binding, validate_popup_bindings
@@ -84,7 +85,7 @@ class Runtime:
         if (data/".data-layout-v1").exists() and "DASHBOARD_DATA_LAYOUT" not in os.environ:mode="auto"
         self.layout=DataLayout.open(data,mode)
         folder=self.layout.folder
-        self.settings=Settings(folder("settings"));self.shifts=ShiftSchedule(folder("settings"));self.accounts=Accounts(folder("security"));self.audit=Audit(folder("audit"))
+        self.settings=Settings(folder("settings"));self.shifts=ShiftSchedule(folder("settings"));self.accounts=Accounts(folder("security"));self.audit=Audit(folder("audit"));self.native_delegation=DashboardDelegation(self.accounts)
         self.display_config=DisplayConfig(folder("display"),self.profile)
         self.fault_catalog=FaultCatalog(folder("faults"),self.profile.get("faults",{}))
         self.recipe=None;self.sim_writes={}
@@ -754,6 +755,7 @@ async def login(a:dict,response:Response):
     if not token:raise HTTPException(401,"Invalid credentials or retry limit")
     response.set_cookie("dashboard_session",token,httponly=True,samesite="strict",max_age=28800)
     user=r.accounts.identify(token);r.audit.add(user["name"],"login")
+    r.native_delegation.login(token)
     if "simulate" in user["permissions"]:r.operator_actor=user["name"]
     return user
 
@@ -762,7 +764,9 @@ async def me(user=Depends(require("view"))):return user
 
 @app.post("/api/logout")
 async def logout(request:Request,response:Response,user=Depends(require("view"))):
-    app.state.runtime.accounts.logout(request.cookies.get("dashboard_session"))
+    token=request.cookies.get("dashboard_session")
+    app.state.runtime.native_delegation.logout(token)
+    app.state.runtime.accounts.logout(token)
     response.delete_cookie("dashboard_session")
     return {"ok":True}
 
