@@ -28,6 +28,7 @@ def dashboard_icon():
 
 
 TOOL_WINDOW_SIZES = {
+    "/tools/fault": (1440, 900),
     "/tools/download": (920, 560),
     "/tools/settings": (960, 480),
     "/tools/shifts": (760, 540),

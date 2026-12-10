@@ -18,5 +18,5 @@ if(user.permissions.includes('configure')){
     }catch(e){warn(e)}};
 }
 
-import {bindFaultHistory} from './fault-history.js';
+import {bindFaultHistory} from './fault-history.js?v=8';
 bindFaultHistory();
