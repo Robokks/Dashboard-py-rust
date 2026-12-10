@@ -202,9 +202,12 @@ def test_mapped_bit_and_word_readback_and_cancellation(simulator, monkeypatch):
             await runtime.exchange({"action": "stop"})
 
     scan = send("request", command=1)
-    previous_memory = runtime.sim_plc.memory.copy()
+    # PC heartbeat is intentionally updated by the independent poll loop.
+    def event_memory():
+        return {k:v for k,v in runtime.sim_plc.memory.items() if k != ("D",2567)}
+    previous_memory = event_memory()
     with monkeypatch.context() as patch:
         patch.setattr("desktop.sim_plc.write_verified", stop_during_scan)
         send("barcode", expected=409, occurrence=scan["barcode_occurrence"], serial="OBSOLETE", part="P")
-    assert runtime.sim_plc.memory == previous_memory
+    assert event_memory() == previous_memory
     assert runtime.telegram["pc_ack"] == 0 and runtime.barcode is None

@@ -73,14 +73,12 @@ class Store:
                     cur=self.db.execute("INSERT INTO fault(fault_id,captured,payload) VALUES(?,?,?)",(fid,stamp,json.dumps(snapshot,allow_nan=False)))
                     self.db.execute("INSERT INTO fault_lifecycle(event_id,scope,fault_id) VALUES(?,?,?)",(cur.lastrowid,scope,fid))
     def fault_history(self, start=None, end=None, limit=100, offset=0):
-        clauses=[];args=[]
-        for op,value in ((">=",start),("<",end)):
-            if value is not None:
-                clauses.append("captured "+op+" ?");args.append(value)
-        where=" WHERE "+" AND ".join(clauses) if clauses else ""
         return [dict(row) for row in self.db.execute(
-            "SELECT f.id,f.fault_id,f.captured,f.payload,l.event_id AS tracked,l.cleared,l.uncertain FROM fault f LEFT JOIN fault_lifecycle l ON l.event_id=f.id"+where+
-            " ORDER BY f.captured DESC,f.id DESC LIMIT ? OFFSET ?",(*args,limit,offset))]
+            """SELECT f.id,f.fault_id,f.captured,f.payload,l.event_id AS tracked,l.cleared,l.uncertain
+               FROM fault f LEFT JOIN fault_lifecycle l ON l.event_id=f.id
+               WHERE (? IS NULL OR f.captured >= ?) AND (? IS NULL OR f.captured < ?)
+               ORDER BY f.captured DESC,f.id DESC LIMIT ? OFFSET ?""",
+            (start,start,end,end,limit,offset))]
     def end(self,uid):
         with self.db:self.db.execute("UPDATE master SET ended=? WHERE id=? AND ended IS NULL",(now(),uid))
     def interrupt_open(self):

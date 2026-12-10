@@ -196,6 +196,7 @@ def test_popup_master_api(tmp_path, monkeypatch):
 
         assert client.get("/api/popup-config").status_code == 401
         login("admin", "popup-api-test-secret")
+        assert client.put("/api/operators",json={"operators":[{"id":"QA01","name":"QA Operator"}]}).status_code == 200
         assert client.get("/api/popup-config/capabilities").json()=={"save_method":"POST","save_path":"/api/popup-config/save","revision":2}
         stale_settings = client.get("/api/settings").json()
         assert (client.get("/api/popup-config/template").content == template_csv()
@@ -272,7 +273,6 @@ def test_popup_master_api(tmp_path, monkeypatch):
         assert client.post("/api/sim", json={"action": "stop"}).status_code == 200
         assert client.post("/api/users", json={"name": "viewer", "password": "viewer-popup-test",
                            "role": "Operator", "permissions": ["view"]}).status_code == 200
-        assert client.put("/api/operators",json={"operators":[{"id":"QA01","name":"QA Operator"}]}).status_code == 200
         client.post("/api/logout")
         assert client.get(media).status_code == 401
         login("viewer", "viewer-popup-test")

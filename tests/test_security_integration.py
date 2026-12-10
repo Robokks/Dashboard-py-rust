@@ -22,6 +22,7 @@ def test_auth_and_integration(tmp_path,monkeypatch):
         assert c.get("/api/state").status_code==401
         assert c.post("/api/login",headers={"Origin":"https://evil.invalid"},json={"name":"admin","password":"integration-password"}).status_code==403
         assert c.post("/api/login",json={"name":"admin","password":"integration-password"}).status_code==200
+        assert c.put("/api/operators",json={"operators":[{"id":"QA01","name":"QA Operator"}]}).status_code==200
         workbook=c.get("/api/tags/workbook")
         assert workbook.status_code==200
         assert c.put("/api/tags/workbook",content=workbook.content).status_code==200
@@ -54,7 +55,6 @@ def test_auth_and_integration(tmp_path,monkeypatch):
         assert c.get("/api/reports/"+uid+"/export/pdf").content.startswith(b"%PDF")
         assert c.post("/api/backup").status_code==200
         assert c.post("/api/users",json={"name":"reader","password":"reader-password-123","role":"Operator","permissions":["view"]}).status_code==200
-        assert c.put("/api/operators",json={"operators":[{"id":"QA01","name":"QA Operator"}]}).status_code==200
         c.post("/api/logout");assert c.post("/api/login",json={"name":"reader","password":"reader-password-123"}).status_code==200
         assert c.get("/api/state").status_code==401
         assert c.post("/api/operator-selection",json={"id":"QA01"}).status_code==200

@@ -29,7 +29,11 @@ jobs:
       - if: success() || failure()
         run: python -m pip_audit -r desktop/requirements.txt -f json -o qa-results/dependency-audit.json
       - if: success() || failure()
-        run: python -m bandit -r desktop -ll -f json -o qa-results/static-security.json
+        run: |
+          python -m bandit -r desktop -ll -f json -o qa-results/static-security.json
+          $scanExit = $LASTEXITCODE
+          if (Test-Path qa-results/static-security.json) { Get-Content qa-results/static-security.json -Raw | ConvertFrom-Json | Select-Object -ExpandProperty results | Select-Object filename,line_number,test_id,issue_severity,issue_text | Format-Table -Wrap }
+          exit $scanExit
       - uses: actions/upload-artifact@v4
         if: always()
         with:
