@@ -19,6 +19,8 @@ class Store:
         CREATE TABLE IF NOT EXISTS gp_reference(request TEXT PRIMARY KEY, test_id TEXT NOT NULL, database_name TEXT NOT NULL, captured TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS idx_gp_test ON gp_reference(test_id,captured);
         CREATE TABLE IF NOT EXISTS fault(id INTEGER PRIMARY KEY, fault_id INTEGER, captured TEXT, payload TEXT);
+        CREATE TABLE IF NOT EXISTS fault_lifecycle(event_id INTEGER PRIMARY KEY, scope TEXT NOT NULL, fault_id INTEGER NOT NULL, cleared TEXT, uncertain INTEGER NOT NULL DEFAULT 0);
+        CREATE INDEX IF NOT EXISTS idx_fault_lifecycle_open ON fault_lifecycle(scope,cleared);
         """)
     def register(self,key,serial,part,model,operator="Demo operator",shift="Demo"):
         """Allocate repeat and master record atomically; retries return the original record."""
@@ -55,6 +57,30 @@ class Store:
         finally:self.db.execute("DETACH DATABASE gp")
     def fault(self,fid,snapshot):
         with self.db:self.db.execute("INSERT INTO fault(fault_id,captured,payload) VALUES(?,?,?)",(fid,now(),json.dumps(snapshot)))
+    def sync_faults(self,scope,active,stamp,gap=False):
+        """Reconcile only a verified PLC fault sample in one transaction."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            opened={row["fault_id"]:row["event_id"] for row in self.db.execute(
+                "SELECT event_id,fault_id FROM fault_lifecycle WHERE scope=? AND cleared IS NULL",(scope,))}
+            if gap:
+                self.db.execute("UPDATE fault_lifecycle SET uncertain=1 WHERE scope=? AND cleared IS NULL",(scope,))
+            for fid,event_id in opened.items():
+                if fid not in active:
+                    self.db.execute("UPDATE fault_lifecycle SET cleared=? WHERE event_id=?",(stamp,event_id))
+            for fid,snapshot in active.items():
+                if fid not in opened:
+                    cur=self.db.execute("INSERT INTO fault(fault_id,captured,payload) VALUES(?,?,?)",(fid,stamp,json.dumps(snapshot,allow_nan=False)))
+                    self.db.execute("INSERT INTO fault_lifecycle(event_id,scope,fault_id) VALUES(?,?,?)",(cur.lastrowid,scope,fid))
+    def fault_history(self, start=None, end=None, limit=100, offset=0):
+        clauses=[];args=[]
+        for op,value in ((">=",start),("<",end)):
+            if value is not None:
+                clauses.append("captured "+op+" ?");args.append(value)
+        where=" WHERE "+" AND ".join(clauses) if clauses else ""
+        return [dict(row) for row in self.db.execute(
+            "SELECT f.id,f.fault_id,f.captured,f.payload,l.event_id AS tracked,l.cleared,l.uncertain FROM fault f LEFT JOIN fault_lifecycle l ON l.event_id=f.id"+where+
+            " ORDER BY f.captured DESC,f.id DESC LIMIT ? OFFSET ?",(*args,limit,offset))]
     def end(self,uid):
         with self.db:self.db.execute("UPDATE master SET ended=? WHERE id=? AND ended IS NULL",(now(),uid))
     def interrupt_open(self):

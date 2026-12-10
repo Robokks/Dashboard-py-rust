@@ -42,6 +42,7 @@ from .plc.virtual_slmp import VirtualTransport
 from .plc.real_slmp import RealPLC,RealTransport
 from .plc.plc_engineering import validate_connection
 from .operator.fault_catalog import FaultCatalog, import_catalog
+from .recording.fault_history import date_bounds, history_row, capture_context, summarize_faults, observation_time
 from .operator.popup_workbook import MAX_BYTES as POPUP_MAX_BYTES, import_popups, template_csv, export_popups
 from .security.project_lock import ProjectLock
 from datetime import datetime
@@ -93,6 +94,8 @@ class Runtime:
         self.mapping_file=MappingDraft(folder("plc")/'sim-active-map.json',self.profile)
         connection=load_connection(folder("plc")/"plc-connection.json")
         self.running_connection=connection
+        self.fault_scope=connection["engine"]+":"+str(connection["slmp"]["ip"])+":"+str(connection["slmp"]["port"])
+        self.fault_observed=None;self.fault_gap=True
         self.real=connection["engine"]=="real_slmp"
         self.virtual=self.real or connection["engine"]=="virtual_slmp" or os.getenv("DASHBOARD_VIRTUAL_PLC")=="1"
         if self.real:
@@ -370,12 +373,17 @@ class Runtime:
                                 else:self.heartbeat_status="unmapped"
                             except (ValueError,RuntimeError) as exc:self.heartbeat_status=str(exc)
                 if (s["connected"] if not self.real else self.group_quality()["Fault"]["quality"]=="good") and s.get("faults_available",True):
-                    active={x for x in s["faults"] if x!=-1}
-                    self.faults.intersection_update(active)
-                    for fid in active-self.faults-self.fault_pending:
-                        if len(self.fault_tasks)>=64:break
-                        self.fault_pending.add(fid)
-                        task=asyncio.create_task(self.save_fault(fid,s.copy()));self.fault_tasks.add(task);task.add_done_callback(self.fault_tasks.discard)
+                    active={x for x in s["faults"] if x not in (-1,0)}
+                    if active!=self.fault_observed or self.fault_gap:
+                        stamp=observation_time()
+                        snapshots={fid:capture_context(s,fid,self.fault_catalog.value,self.test,
+                            (self.sequence_operator or {}).get("name") or self.sequence_actor,self.shifts.current()) for fid in active}
+                        try:
+                            await self.db(self.store.sync_faults,self.fault_scope,snapshots,stamp,self.fault_gap)
+                            self.fault_observed=active;self.fault_gap=False;self.faults=active.copy()
+                        except Exception as e:
+                            self.db_error=type(e).__name__;self.fault_gap=True
+                else:self.fault_gap=True
                 event=self.scanner.take()
                 while event:
                     generation,value=event
@@ -388,6 +396,7 @@ class Runtime:
                 self.error=None
             except asyncio.CancelledError:raise
             except Exception as e:
+                self.fault_gap=True
                 self.error=str(e);self.invalidate_read()
                 self.observe_prompts({})
                 if self.transport.broken:
@@ -897,6 +906,26 @@ async def acknowledge_faults(a:dict,user=Depends(require("simulate"))):
     try:ids=await app.state.runtime.acknowledge_faults_locally(a["ids"],user["name"])
     except ValueError as e:raise HTTPException(409,str(e))
     return {"acknowledged_faults":ids,"plc_write":False}
+
+@app.get("/api/fault-history")
+async def fault_history(from_date:str="",to_date:str="",offset:int=0,limit:int=100,user=Depends(require("view"))):
+    if not 0<=offset<=1000000 or not 1<=limit<=200:
+        raise HTTPException(400,"Invalid history page")
+    try:start,end=date_bounds(from_date,to_date)
+    except ValueError as e:raise HTTPException(400,str(e)) from e
+    r=app.state.runtime
+    rows=await r.db(r.store.fault_history,start,end,limit+1,offset)
+    return {"rows":[history_row(row,r.fault_catalog.value) for row in rows[:limit]],
+            "has_more":len(rows)>limit,"offset":offset}
+
+@app.get("/api/fault-analysis")
+async def fault_analysis(from_date:str="",to_date:str="",user=Depends(require("view"))):
+    try:start,end=date_bounds(from_date,to_date)
+    except ValueError as e:raise HTTPException(400,str(e)) from e
+    r=app.state.runtime
+    rows=await r.db(r.store.fault_history,start,end,10001,0)
+    if len(rows)>10000:raise HTTPException(400,"More than 10000 occurrences; narrow the date range")
+    return summarize_faults(history_row(row,r.fault_catalog.value) for row in rows)
 
 @app.get("/api/fault-catalog")
 async def fault_catalog(user=Depends(require("configure"))):
