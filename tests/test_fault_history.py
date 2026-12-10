@@ -28,3 +28,24 @@ def test_fault_history_storage(tmp_path,remote):
 def test_ist_date_bounds():
     assert date_bounds("2026-12-10","2026-12-10")==("2026-12-09T18:30:00+00:00","2026-12-10T18:30:00+00:00")
     with pytest.raises(ValueError):date_bounds("2026-12-11","2026-12-10")
+
+@pytest.mark.parametrize("remote",[False,True])
+def test_fault_lifecycle_and_analysis(tmp_path,remote):
+    from desktop.recording.fault_history import summarize_faults
+    store=RelationalStore("sqlite:///"+str(tmp_path/"remote.sqlite")) if remote else Store(tmp_path/"local.sqlite")
+    try:
+        a="2026-12-10T01:00:00+00:00";b="2026-12-10T01:02:00+00:00";c="2026-12-10T01:03:00+00:00"
+        store.sync_faults("machine",{1:{},2:{}},a)
+        store.sync_faults("machine",{1:{},2:{}},a)
+        store.sync_faults("machine",{2:{}},b)
+        store.sync_faults("machine",{1:{}},c,True)
+        store.sync_faults("other",{},c,True)
+        rows=[history_row(x,{}) for x in store.fault_history()]
+        assert len(rows)==3
+        assert sorted(x["duration_s"] for x in rows if x["duration_s"] is not None)==[120,180]
+        assert sum(x["uncertain"] for x in rows)==1
+        assert sum(x["status"]=="Open / unconfirmed" for x in rows)==1
+        stats=summarize_faults(rows)
+        assert stats["total"]==3 and stats["timed_count"]==1 and stats["avg_s"]==120
+        assert stats["open"]==1 and stats["closed"]==2
+    finally:store.close()

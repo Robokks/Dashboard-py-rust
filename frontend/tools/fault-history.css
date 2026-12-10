@@ -9,3 +9,5 @@
 .fh-list th{white-space:nowrap}.fh-pages{justify-content:flex-end;margin:10px 0}
 .fh-details h3{margin:8px 0}.fh-details dl{display:grid;grid-template-columns:minmax(110px,1fr) minmax(150px,3fr);gap:6px 12px;margin:0}
 .fh-details dt{font-weight:600}.fh-details dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+
+.fh-analysis{margin:12px 0}.fh-analysis progress{width:70px;max-width:100%;vertical-align:middle}.fh-analysis p{font-size:0.92em}

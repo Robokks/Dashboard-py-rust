@@ -30,6 +30,10 @@ class RelationalStore:
             Column("id",Unicode(32),primary_key=True),
             Column("fault_id",Integer,nullable=False),
             Column("captured",Unicode(40)),Column("payload",UnicodeText,nullable=False))
+        self.fault_lifecycle=Table("dashboard_fault_lifecycle",m,
+            Column("event_id",Unicode(32),primary_key=True),Column("scope",Unicode(128),nullable=False,index=True),
+            Column("fault_id",Integer,nullable=False),Column("cleared",Unicode(40)),
+            Column("uncertain",Integer,nullable=False,default=0))
         try:
             if not read_only:m.create_all(self.engine)
             self.rollover=None
@@ -79,8 +83,23 @@ class RelationalStore:
         with self.engine.begin() as c:
             c.execute(insert(self.faults).values(id=uuid.uuid4().hex,fault_id=fid,captured=now(),payload=json.dumps(snapshot,allow_nan=False)))
 
+    def sync_faults(self,scope,active,stamp,gap=False):
+        t=self.fault_lifecycle;f=self.faults
+        with self.engine.begin() as c:
+            opened={row["fault_id"]:row["event_id"] for row in c.execute(
+                select(t.c.fault_id,t.c.event_id).where(t.c.scope==scope,t.c.cleared.is_(None))).mappings()}
+            if gap:c.execute(update(t).where(t.c.scope==scope,t.c.cleared.is_(None)).values(uncertain=1))
+            for fid,event_id in opened.items():
+                if fid not in active:c.execute(update(t).where(t.c.event_id==event_id).values(cleared=stamp))
+            for fid,snapshot in active.items():
+                if fid not in opened:
+                    event_id=uuid.uuid4().hex
+                    c.execute(insert(f).values(id=event_id,fault_id=fid,captured=stamp,payload=json.dumps(snapshot,allow_nan=False)))
+                    c.execute(insert(t).values(event_id=event_id,scope=scope,fault_id=fid,uncertain=0))
+
     def fault_history(self, start=None, end=None, limit=100, offset=0):
-        t=self.faults;query=select(t)
+        t=self.faults;l=self.fault_lifecycle
+        query=select(t,l.c.event_id.label("tracked"),l.c.cleared,l.c.uncertain).select_from(t.outerjoin(l,t.c.id==l.c.event_id))
         if start is not None:query=query.where(t.c.captured>=start)
         if end is not None:query=query.where(t.c.captured<end)
         with self.engine.connect() as c:
