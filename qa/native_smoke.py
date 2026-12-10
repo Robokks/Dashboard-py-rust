@@ -328,7 +328,7 @@ def check_tdms(view, output):
                               document.getElementById('graphEmpty').getBoundingClientRect().height > 0""")
     assert fits_viewport(child, "logExcel", "logText", "closeTool")
     screenshot(child, output / "native-tdms-empty.png")
-    ident = seed_recording(app.state.runtime.data)
+    ident = seed_recording(app.state.runtime.layout.folder('logs'))
     evaluate(child, "document.getElementById('refreshLogs').click();true")
     wait_until(lambda: evaluate(child, f"document.getElementById('logList').value === '{ident}' && "
                                      "!document.getElementById('showLog').disabled"),
@@ -537,7 +537,22 @@ def main():
             assert child.isWindow()
             assert (child.width(), child.height()) == expected, (child.size(), expected)
             assert fits_viewport(child, "closeTool", "recipeName", "downloadLog", "downloadRecipe")
-            assert evaluate(child, "document.getElementById('tripOption').hidden === false")
+            # Setup and trip limits now use a single selection and source.
+            assert evaluate(child, """(() => {
+                const setup = document.getElementById('dlSetup');
+                const label = setup?.closest('label');
+                return setup?.type === 'checkbox' && !setup.disabled &&
+                    label?.getBoundingClientRect().height > 0 &&
+                    label.textContent.includes('System Setup & Trip Limits') &&
+                    !document.getElementById('tripOption') &&
+                    !!document.getElementById('source_setup_trip');
+            })()"""), "Combined setup/trip download controls must be visible and available"
+            evaluate(child, "document.getElementById('configureSources').click();true")
+            wait_until(lambda: evaluate(child, """document.getElementById('sourceDialog').open &&
+                       document.getElementById('source_setup_trip').getBoundingClientRect().height > 0"""),
+                       "Combined file configuration did not open")
+            screenshot(child, output / "native-download-sources.png")
+            evaluate(child, "document.getElementById('cancelSources').click();true")
             screenshot(child, output / "native-download.png")
             close_tool(view, child)
             check_tdms(view, output)
