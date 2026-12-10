@@ -110,12 +110,16 @@ def main():
                     result = page.locator(".tool-strip").evaluate("""nav => {
                         const buttons = [...nav.querySelectorAll('button:not([hidden])')];
                         const rects = buttons.map(b => b.getBoundingClientRect());
-                        return {count: buttons.length, height: nav.getBoundingClientRect().height,
+                        return {count: buttons.length, tools: buttons.map(b => b.dataset.tool), height: nav.getBoundingClientRect().height,
                                 sameRow: rects.every(r => Math.abs(r.top - rects[0].top) < 1),
                                 fits: nav.scrollWidth <= nav.clientWidth + 1,
                                 maxIcon: Math.max(...buttons.map(b => b.querySelector('svg').getBoundingClientRect().width))};
                     }""")
-                    assert result["count"] == 13, result
+                    expected_tools = ["settings", "shifts", "barcode", "profiles", "profile",
+                                      "popups", "download", "fault", "tags", "diag", "io",
+                                      "reports", "logs", "users", "sim"]
+                    assert result["count"] == len(expected_tools), result
+                    assert result["tools"] == expected_tools, result
                     assert result["sameRow"] and result["fits"], result
                     assert result["height"] <= 50 and result["maxIcon"] == 24, result
 
@@ -132,7 +136,8 @@ def main():
                     child.locator("#closeTool").wait_for()
                     child.wait_for_function("document.body.classList.contains('light')")
                     assert page.locator("#operatorScreen").input_value() == selected
-                    expected_tabs = {"logs": ["graphTab", "tableTab"]}.get(name, [])
+                    expected_tabs = {"logs": ["graphTab", "tableTab"],
+                                     "fault": ["fhHistory", "fhAnalysis"]}.get(name, [])
                     assert child.locator("[role=tab]").evaluate_all("tabs => tabs.map(t => t.id)") == expected_tabs
                     return child
 
