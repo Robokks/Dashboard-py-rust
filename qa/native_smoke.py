@@ -438,6 +438,9 @@ def main():
             screenshot(splash, output / "native-splash.png")
             assert splash.progress.timer.isActive()
             view = DesktopWindow(port,standalone_tools=False)
+            view.loadFinished.connect(lambda ok: print("NATIVE PAGE LOAD:", ok, view.url().path(), flush=True))
+            view.page().renderProcessTerminated.connect(
+                lambda status, code: print("NATIVE RENDERER TERMINATED:", status, code, flush=True))
             assert not view.windowIcon().isNull(), "Dashboard application icon missing"
             assert not view.windowIcon().pixmap(16, 16).isNull(), "Dashboard title-bar icon cannot render"
             view.resize(1280, 720)
@@ -455,7 +458,43 @@ def main():
             screenshot(view, output / "native-login.png")
             check_maximized_login(view, output)
             evaluate(view, "document.getElementById('loginPassword').value='native-test-password';document.getElementById('loginSubmit').click();true")
-            wait_until(lambda: evaluate(view, "Boolean(document.getElementById('health')?.textContent.includes('PLC Online'))"), "Native main window not connected")
+            # Hosted Windows Qt can take considerably longer than Chromium to
+            # navigate, load ES modules, authenticate, and deliver its first
+            # WebSocket message. Keep the live-feedback requirement unchanged.
+            try:
+                wait_until(lambda: evaluate(view, """location.pathname === '/' &&
+                           document.readyState === 'complete' &&
+                           Boolean(document.getElementById('metrics')?.children.length)"""),
+                           "Native dashboard modules did not initialize", timeout=90)
+                wait_until(lambda: evaluate(view, """document.getElementById('health')?.classList.contains('online') &&
+                           document.getElementById('health')?.textContent.includes('PLC Online') &&
+                           document.getElementById('status')?.textContent === 'MACHINE IDLE'"""),
+                           "Native main window did not receive healthy idle telemetry", timeout=90)
+                assert app.state.runtime.read_healthy(), "Backend PLC telemetry must also be fresh"
+            except Exception:
+                try:
+                    ui = json.loads(evaluate(view, """JSON.stringify({
+                        path:location.pathname, ready:document.readyState,
+                        health:document.getElementById('health')?.textContent,
+                        machine:document.getElementById('status')?.textContent,
+                        error:document.getElementById('error')?.textContent,
+                        cards:document.getElementById('metrics')?.children.length,
+                        resources:performance.getEntriesByType('resource').map(r=>({
+                            path:new URL(r.name).pathname, duration:Math.round(r.duration)
+                        }))
+                    })"""))
+                    rt = app.state.runtime
+                    details = {"ui":ui, "backend":{"healthy":rt.read_healthy(),
+                        "plc_online":rt.plc_online(), "error":rt.error,
+                        "bench_status":rt.telegram.get("bench_status"),
+                        "connected":rt.telegram.get("connected"),
+                        "revision":rt.telegram.get("revision"),
+                        "poll_overruns":rt.poll_overruns, "poll_interval_ms":rt.poll_interval}}
+                    print("NATIVE STARTUP DIAGNOSTICS:", json.dumps(details), flush=True)
+                    (output / "native-startup-diagnostics.json").write_text(json.dumps(details, indent=2), encoding="utf8")
+                except Exception as diagnostic_error:
+                    print("Startup diagnostic capture failed:", diagnostic_error, flush=True)
+                raise
             assert evaluate(view, "document.getElementById('operatorScreen').options.length") == 3
             assert evaluate(view, "document.getElementById('rigTitle').textContent") == "Bearing Press Test Rig"
             wait_until(lambda: evaluate(view, """document.getElementById('clientLogo').naturalWidth > 0 &&
