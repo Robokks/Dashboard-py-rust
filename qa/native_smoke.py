@@ -17,7 +17,7 @@ from PySide6.QtCore import QUrl
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from desktop.app import app
-from desktop.launch import DesktopWindow
+from desktop.launch import DesktopWindow, TOOL_WINDOW_SIZES
 from desktop.log_recovery import write_manifest
 from desktop.logging_engine import CHANNELS, write_samples
 from desktop.splash import StartupSplash
@@ -514,7 +514,13 @@ def main():
             child = open_tool(view, "download")
             wait_until(lambda: evaluate(child, "document.getElementById('downloadRecipe')?.disabled === false"),
                        "Download controls did not initialize")
-            assert child.isWindow() and child.width() <= 720 and child.height() <= 440
+            # Compare against the current desktop policy and available work area.
+            bounds = (view.screen() or qt.primaryScreen()).availableGeometry()
+            width, height = TOOL_WINDOW_SIZES["/tools/download"]
+            expected = (min(width, max(400, bounds.width()-32)),
+                        min(height, max(300, bounds.height()-64)))
+            assert child.isWindow()
+            assert (child.width(), child.height()) == expected, (child.size(), expected)
             assert fits_viewport(child, "closeTool", "recipeName", "downloadLog", "downloadRecipe")
             assert evaluate(child, "document.getElementById('tripOption').hidden === false")
             screenshot(child, output / "native-download.png")
