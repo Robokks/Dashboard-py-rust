@@ -5,6 +5,7 @@ import socket
 import tempfile
 import threading
 import time
+import traceback
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
@@ -176,10 +177,22 @@ def check_main_controls(view):
             });
     })()""")
 
+    def request(path, payload=None):
+        options = {"method": "GET"} if payload is None else {
+            "method": "POST", "headers": {"Content-Type": "application/json"},
+            "body": json.dumps(payload)}
+        evaluate(view, """window.qaResponse = null;
+            fetch(%s, %s).then(async r => {
+                window.qaResponse = JSON.stringify({status:r.status, body:await r.json()});
+            }).catch(e => {window.qaResponse = JSON.stringify({error:String(e)});});
+            true""" % (json.dumps(path), json.dumps(options)))
+        wait_until(lambda: evaluate(view, "window.qaResponse !== null"), f"{path} response timed out")
+        response = json.loads(evaluate(view, "window.qaResponse"))
+        assert response.get("status") == 200, response
+        return response["body"]
+
     def simulate(action, **fields):
-        payload = json.dumps({"action": action, **fields})
-        evaluate(view, "fetch('/api/sim', {method:'POST',headers:{'Content-Type':'application/json'},"
-                       "body:" + json.dumps(payload) + "}); true")
+        return request("/api/sim", {"action": action, **fields})
 
     simulate("interlock", id=7)
     wait_until(lambda: evaluate(view, """document.getElementById('interlock').dataset.state === 'active'
@@ -188,15 +201,31 @@ def check_main_controls(view):
     simulate("interlock", id=0)
     wait_until(lambda: evaluate(view, "document.getElementById('interlock').dataset.state === 'clear'"),
                "The interlock strip must clear when the ID is zero")
-    simulate("fault", index=0, id=205)
-    wait_until(lambda: evaluate(view, "document.getElementById('fault').open"), "Fault window did not open")
-    evaluate(view, "document.getElementById('exit').click();document.getElementById('faultReset').click();true")
-    wait_until(lambda: evaluate(view, "document.getElementById('faultResetStatus').textContent.includes('pulse sent')"),
-               "Fault Reset pulse was not confirmed")
-    assert evaluate(view, "document.getElementById('status').textContent") == "FAULT STATUS"
-    simulate("clear_fault", index=0)
-    wait_until(lambda: evaluate(view, "document.getElementById('faultReset').disabled"),
-               "Fault Reset must disable after fault feedback clears")
+    fault = simulate("fault", index=0, id=205)
+    try:
+        assert fault["telegram"]["faults"][0] == 205 and fault["telegram"]["bench_status"] == 2, fault["telegram"]
+        wait_until(lambda: evaluate(view, """document.getElementById('fault').open &&
+                   document.getElementById('status').textContent === 'FAULT STATUS' &&
+                   !document.getElementById('faultReset').disabled"""), "Fresh fault status and reset permission did not arrive")
+        evaluate(view, "document.getElementById('exit').click();document.getElementById('faultReset').click();true")
+        wait_until(lambda: evaluate(view, "document.getElementById('faultResetStatus').textContent.includes('pulse sent')"),
+                   "Fault Reset pulse was not confirmed")
+        # Check authoritative PLC feedback independently of transient rendering.
+        state = request("/api/state")
+        assert state["telegram"]["faults"][0] == 205, "Reset request must not clear the active fault"
+        assert state["telegram"]["bench_status"] == 2, "Reset request must not change the faulted machine state"
+        wait_until(lambda: evaluate(view, """document.getElementById('health').classList.contains('online') &&
+                   document.getElementById('status').textContent === 'FAULT STATUS' &&
+                   document.getElementById('faultArrayStatus').dataset.state === 'active'"""),
+                   "Fault must remain visible after reset and fresh telemetry")
+    finally:
+        # Only the test's injected simulator fault is cleared here.
+        cleared = simulate("clear_fault", index=0)
+        assert cleared["telegram"]["faults"][0] == -1
+    wait_until(lambda: evaluate(view, """document.getElementById('health').classList.contains('online') &&
+               document.getElementById('status').textContent === 'MACHINE IDLE' &&
+               document.getElementById('faultReset').disabled"""),
+               "Fault Reset must disable after confirmed fault clearance")
 
 
 def maximize(view, label):
@@ -521,41 +550,66 @@ def main():
             maximize(view, "Maximized main")
             assert_main_fit(main_fit(view), "maximized Windows viewport")
             screenshot(view, output / "native-main-maximized.png")
-            check_overview_io_bindings(view, output)
-            check_main_controls(view)
-            check_settings(view, output)
+            # Collect independent tool failures in one run. Never suppress a
+            # failed section: the aggregate assertion still blocks release.
+            failures = []
+            def qualify(name, check):
+                print("NATIVE QA START:", name, flush=True)
+                try:
+                    check()
+                    print("NATIVE QA PASS:", name, flush=True)
+                except Exception:
+                    detail = traceback.format_exc()
+                    failures.append({"section": name, "traceback": detail})
+                    print("NATIVE QA FAIL:", name, detail, flush=True)
+                    try:
+                        screenshot(view, output / f"native-failure-{name}.png")
+                        for index, window in enumerate(view.children_windows):
+                            screenshot(window, output / f"native-failure-{name}-{index}.png")
+                    except Exception as exc:
+                        print("Failure capture:", exc, flush=True)
+                finally:
+                    for window in list(view.children_windows):
+                        window.close()
+                    wait_until(lambda: not view.children_windows, f"Could not close tools after {name}")
 
-
-            child = open_tool(view, "download")
-            wait_until(lambda: evaluate(child, "document.getElementById('downloadRecipe')?.disabled === false"),
-                       "Download controls did not initialize")
-            # Compare against the current desktop policy and available work area.
-            bounds = (view.screen() or qt.primaryScreen()).availableGeometry()
-            width, height = TOOL_WINDOW_SIZES["/tools/download"]
-            expected = (min(width, max(400, bounds.width()-32)),
-                        min(height, max(300, bounds.height()-64)))
-            assert child.isWindow()
-            assert (child.width(), child.height()) == expected, (child.size(), expected)
-            assert fits_viewport(child, "closeTool", "recipeName", "downloadLog", "downloadRecipe")
-            # Setup and trip limits now use a single selection and source.
-            assert evaluate(child, """(() => {
-                const setup = document.getElementById('dlSetup');
-                const label = setup?.closest('label');
-                return setup?.type === 'checkbox' && !setup.disabled &&
-                    label?.getBoundingClientRect().height > 0 &&
-                    label.textContent.includes('System Setup & Trip Limits') &&
-                    !document.getElementById('tripOption') &&
-                    !!document.getElementById('source_setup_trip');
-            })()"""), "Combined setup/trip download controls must be visible and available"
-            evaluate(child, "document.getElementById('configureSources').click();true")
-            wait_until(lambda: evaluate(child, """document.getElementById('sourceDialog').open &&
-                       document.getElementById('source_setup_trip').getBoundingClientRect().height > 0"""),
-                       "Combined file configuration did not open")
-            screenshot(child, output / "native-download-sources.png")
-            evaluate(child, "document.getElementById('cancelSources').click();true")
-            screenshot(child, output / "native-download.png")
-            close_tool(view, child)
-            check_tdms(view, output)
+            def download_check():
+                child = open_tool(view, "download")
+                wait_until(lambda: evaluate(child, "document.getElementById('downloadRecipe')?.disabled === false"),
+                           "Download controls did not initialize")
+                # Compare against the current desktop policy and available work area.
+                bounds = (view.screen() or qt.primaryScreen()).availableGeometry()
+                width, height = TOOL_WINDOW_SIZES["/tools/download"]
+                expected = (min(width, max(400, bounds.width()-32)),
+                            min(height, max(300, bounds.height()-64)))
+                assert child.isWindow()
+                assert (child.width(), child.height()) == expected, (child.size(), expected)
+                assert fits_viewport(child, "closeTool", "recipeName", "downloadLog", "downloadRecipe")
+                # Setup and trip limits now use a single selection and source.
+                assert evaluate(child, """(() => {
+                    const setup = document.getElementById('dlSetup');
+                    const label = setup?.closest('label');
+                    return setup?.type === 'checkbox' && !setup.disabled &&
+                        label?.getBoundingClientRect().height > 0 &&
+                        label.textContent.includes('System Setup & Trip Limits') &&
+                        !document.getElementById('tripOption') &&
+                        !!document.getElementById('source_setup_trip');
+                })()"""), "Combined setup/trip download controls must be visible and available"
+                evaluate(child, "document.getElementById('configureSources').click();true")
+                wait_until(lambda: evaluate(child, """document.getElementById('sourceDialog').open &&
+                           document.getElementById('source_setup_trip').getBoundingClientRect().height > 0"""),
+                           "Combined file configuration did not open")
+                screenshot(child, output / "native-download-sources.png")
+                evaluate(child, "document.getElementById('cancelSources').click();true")
+                screenshot(child, output / "native-download.png")
+                close_tool(view, child)
+            qualify("overview-io", lambda: check_overview_io_bindings(view, output))
+            qualify("main-controls", lambda: check_main_controls(view))
+            qualify("settings", lambda: check_settings(view, output))
+            qualify("download", download_check)
+            qualify("tdms", lambda: check_tdms(view, output))
+            (output / "native-sections.json").write_text(json.dumps(failures, indent=2), encoding="utf8")
+            assert not failures, "Native QA failed sections: " + ", ".join(x["section"] for x in failures)
             evaluate(view, "document.getElementById('logout').click();true")
             wait_until(lambda: evaluate(view, "Boolean(document.getElementById('loginForm'))"),
                        "Logout did not return to the login screen")
