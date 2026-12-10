@@ -74,7 +74,11 @@ def main():
                 assert page.url.endswith("/login")
                 page.wait_for_function("document.body.classList.contains('light')")
                 assert page.locator("[role=tab]").count() == 0
-                assert page.locator(".login-shell").bounding_box()["width"] <= 420
+                # Current approved login layout caps the form at 540 CSS pixels.
+                shell = page.locator(".login-shell").bounding_box()
+                assert 0 < shell["width"] <= 541 and shell["x"] >= 0
+                assert shell["x"] + shell["width"] <= 1441
+                assert shell["y"] >= 0 and shell["y"] + shell["height"] <= 901
                 assert page.locator(".login-side").count() == 0
                 assert not page.locator(".login-help").evaluate("el => el.open")
                 page.wait_for_function("document.getElementById('loginRig').textContent === 'Bearing Press Test Rig'")
