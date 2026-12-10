@@ -71,7 +71,10 @@ def import_buttons(client, buttons):
 
 def test_two_clients_retry_preemption_and_stale_responses(simulator):
     client = simulator
-    first, second = login(client), login(client)
+    first = login(client)
+    # Independent browser sessions must not carry the previous login cookie.
+    client.cookies.clear()
+    second = login(client)
 
     def post(action, headers=first, **fields):
         return client.post("/api/sim", headers=headers, json={"action": action, **fields})

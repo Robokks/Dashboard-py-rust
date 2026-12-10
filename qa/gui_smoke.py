@@ -390,6 +390,17 @@ def main():
                     if name == "fault":
                         child.locator("#cancelFaultConfig").click()
                         assert child.locator(".fv-description").count() == 2
+                        child.locator("#faultHistory").click()
+                        child.locator("#faultHistoryDialog").wait_for(state="visible")
+                        child.wait_for_function("document.getElementById('fhPage').textContent.length > 0")
+                        assert child.locator("#fhHistoryPanel").is_visible()
+                        assert not child.locator("#fhAnalysisPanel").is_visible()
+                        child.screenshot(path=str(output / "fault-history.png"))
+                        child.locator("#fhAnalysis").click()
+                        child.locator("#fhMetrics .fh-metric").first.wait_for(state="visible")
+                        assert not child.locator("#fhHistoryPanel").is_visible()
+                        child.screenshot(path=str(output / "fault-analysis.png"))
+                        child.locator("#fhClose").click()
                     child.screenshot(path=str(output / (name + ".png")), full_page=True)
                     child.close()
 

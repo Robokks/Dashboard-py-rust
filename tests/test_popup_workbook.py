@@ -272,9 +272,12 @@ def test_popup_master_api(tmp_path, monkeypatch):
         assert client.post("/api/sim", json={"action": "stop"}).status_code == 200
         assert client.post("/api/users", json={"name": "viewer", "password": "viewer-popup-test",
                            "role": "Operator", "permissions": ["view"]}).status_code == 200
+        assert client.put("/api/operators",json={"operators":[{"id":"QA01","name":"QA Operator"}]}).status_code == 200
         client.post("/api/logout")
         assert client.get(media).status_code == 401
         login("viewer", "viewer-popup-test")
+        assert client.get(media).status_code == 401
+        assert client.post("/api/operator-selection",json={"id":"QA01"}).status_code == 200
         assert client.get(media).status_code == 200
         assert upload(master).status_code == 403
         assert client.post("/api/popup-config/save",json={"popups":[],"previous":[]}).status_code==403

@@ -43,8 +43,11 @@ def test_window_permissions_and_navigation(tmp_path, monkeypatch):
         assert client.get("/api/settings").json()["recipes"]==before["recipes"]
         assert client.put("/api/settings/logging",json={"barcode":changed}).status_code==400
         assert client.post("/api/users",json={"name":"viewer","password":"viewer-password-123","role":"Operator","permissions":["view"]}).status_code==200
+        assert client.put("/api/operators",json={"operators":[{"id":"QA01","name":"QA Operator"}]}).status_code==200
         client.post("/api/logout")
         assert client.post("/api/login",json={"name":"viewer","password":"viewer-password-123"}).status_code==200
+        assert client.get("/tools/fault").status_code==401
+        assert client.post("/api/operator-selection",json={"id":"QA01"}).status_code==200
         for tool in ("download","settings","barcode","profiles","popups","tags","reports","logs","users","sim"):
             assert client.get("/tools/"+tool).status_code==403
         assert client.get("/tools/diag").status_code==403
