@@ -335,7 +335,8 @@ def main():
                             assert child.locator("#arrayAddress").input_value() == "D1500[50]"
                             assert child.locator('#tagRows input[aria-label="Array count"]').input_value() == "50"
                         if name == "io":
-                            child.wait_for_function("document.getElementById('ioHealth').textContent.includes('ONLINE')")
+                            child.wait_for_function("document.getElementById('ioHealth').dataset.state === 'ok'")
+                            assert child.locator("#ioHealth").inner_text().endswith(" CONNECTED")
                             assert child.locator(".io-panel").count() == 4
                             assert child.locator("#rowsDI .io-indicator").count() >= 2
                             assert "No mapped channels" in child.locator("#rowsAO").inner_text()

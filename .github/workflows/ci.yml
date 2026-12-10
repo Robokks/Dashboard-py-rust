@@ -76,7 +76,39 @@ jobs:
         id: compile_python
         if: ${{ !cancelled() && steps.python_deps.outcome == 'success' }}
         run: python -m compileall -q desktop
-      - name: Production packaging gate
+      - name: Build dashboard candidate
+        id: package_dashboard
+        if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.package_exe) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[package-exe]'))) && steps.rust_build.outcome == 'success' && steps.python_deps.outcome == 'success' && steps.functional.outcome == 'success' && steps.dependency_audit.outcome == 'success' && steps.static_audit.outcome == 'success' && steps.compile_python.outcome == 'success' }}
+        timeout-minutes: 20
+        run: python -m PyInstaller --noconfirm --onedir --windowed --version-file packaging/version_info.txt --name Dashboard --paths . --add-data "frontend;frontend" --add-data "config;config" --hidden-import sqlalchemy.dialects.mysql.pymysql --hidden-import sqlalchemy.dialects.mssql.pyodbc --hidden-import pymysql --hidden-import pyodbc --add-binary "core/target/release/dashboard-core.exe;bin" --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.protocols.websockets.wsproto_impl --collect-submodules wsproto --collect-submodules grpc --collect-submodules google.protobuf --hidden-import uvicorn.lifespan.on desktop/launch.py
+
+      - name: Build standalone viewer executables
+        id: package_viewers
+        if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.package_exe) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[package-exe]'))) && steps.package_dashboard.outcome == 'success' }}
+        timeout-minutes: 30
+        shell: pwsh
+        run: |
+          foreach ($item in @(@{Name='ReportViewer';Module='report_viewer'},@{Name='DataViewer';Module='data_viewer'},@{Name='UserManager';Module='user_manager'})) {
+            python -m PyInstaller --noconfirm --onedir --windowed --name $item.Name --distpath dist/Dashboard --paths . --add-data "frontend;frontend" --add-data "config;config" --hidden-import sqlalchemy.dialects.mysql.pymysql --hidden-import sqlalchemy.dialects.mssql.pyodbc --hidden-import pymysql --hidden-import pyodbc --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.lifespan.on "applications/$($item.Module)/__main__.py"
+            if ($LASTEXITCODE -ne 0) { throw "Standalone application build failed" }
+          }
+      - name: Build Windows installer
+        id: package_installer
+        if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.package_exe) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[package-exe]'))) && steps.package_viewers.outcome == 'success' }}
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $compiler)) { choco install innosetup --yes --no-progress }
+          & $compiler packaging/dashboard.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup build failed' }
+      - name: Install, upgrade and uninstall verification
+        id: verify_installer
+        if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.package_exe) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[package-exe]'))) && steps.package_installer.outcome == 'success' }}
+        timeout-minutes: 10
+        shell: pwsh
+        run: ./qa/installer_smoke.ps1
+      - name: Production release gate
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
@@ -94,6 +126,12 @@ jobs:
             StaticAudit = '${{ steps.static_audit.outcome }}'
             CompilePython = '${{ steps.compile_python.outcome }}'
           }
+          if ('${{ ((github.event_name == 'workflow_dispatch' && inputs.package_exe) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[package-exe]'))) }}' -eq 'true') {
+            $checks['DashboardPackage'] = '${{ steps.package_dashboard.outcome }}'
+            $checks['ViewerPackages'] = '${{ steps.package_viewers.outcome }}'
+            $checks['InstallerPackage'] = '${{ steps.package_installer.outcome }}'
+            $checks['InstallerVerification'] = '${{ steps.verify_installer.outcome }}'
+          }
           '## Windows qualification' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
           '| Check | Outcome |' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
           '| --- | --- |' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
@@ -101,30 +139,7 @@ jobs:
             "| $($check.Key) | $($check.Value) |" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
           }
           $failed = @($checks.GetEnumerator() | Where-Object Value -ne 'success')
-          if ($failed.Count -gt 0) { throw "Packaging blocked: $($failed.Key -join ', ')" }
-      - if: ((github.event_name == 'workflow_dispatch' && inputs.package_exe) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[package-exe]')))
-        run: python -m PyInstaller --noconfirm --onedir --windowed --version-file packaging/version_info.txt --name Dashboard --paths . --add-data "frontend;frontend" --add-data "config;config" --hidden-import sqlalchemy.dialects.mysql.pymysql --hidden-import sqlalchemy.dialects.mssql.pyodbc --hidden-import pymysql --hidden-import pyodbc --add-binary "core/target/release/dashboard-core.exe;bin" --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.protocols.websockets.wsproto_impl --collect-submodules wsproto --collect-submodules grpc --collect-submodules google.protobuf --hidden-import uvicorn.lifespan.on desktop/launch.py
-
-      - name: Build standalone viewer executables
-        if: ((github.event_name == 'workflow_dispatch' && inputs.package_exe) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[package-exe]')))
-        shell: pwsh
-        run: |
-          foreach ($item in @(@{Name='ReportViewer';Module='report_viewer'},@{Name='DataViewer';Module='data_viewer'},@{Name='UserManager';Module='user_manager'})) {
-            python -m PyInstaller --noconfirm --onedir --windowed --name $item.Name --distpath dist/Dashboard --paths . --add-data "frontend;frontend" --add-data "config;config" --hidden-import sqlalchemy.dialects.mysql.pymysql --hidden-import sqlalchemy.dialects.mssql.pyodbc --hidden-import pymysql --hidden-import pyodbc --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.lifespan.on "applications/$($item.Module)/__main__.py"
-            if ($LASTEXITCODE -ne 0) { throw "Standalone application build failed" }
-          }
-      - name: Build Windows installer
-        if: ((github.event_name == 'workflow_dispatch' && inputs.package_exe) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[package-exe]')))
-        shell: pwsh
-        run: |
-          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          if (-not (Test-Path $compiler)) { choco install innosetup --yes --no-progress }
-          & $compiler packaging/dashboard.iss
-          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup build failed' }
-      - name: Install, upgrade and uninstall verification
-        if: ((github.event_name == 'workflow_dispatch' && inputs.package_exe) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[package-exe]')))
-        shell: pwsh
-        run: ./qa/installer_smoke.ps1
+          if ($failed.Count -gt 0) { throw "Production release blocked: $($failed.Key -join ', ')" }
       - uses: actions/upload-artifact@v4
         if: ((github.event_name == 'workflow_dispatch' && inputs.package_exe) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[package-exe]'))) && success()
         with:

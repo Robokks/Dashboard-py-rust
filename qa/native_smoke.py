@@ -101,21 +101,11 @@ def assert_main_fit(fit, label):
     )
 
 def check_overview_io_bindings(view, output):
+    # Use the active simulator digital map rather than obsolete legacy I/O
+    # diagnostic mappings, which are intentionally overridden by active tags.
     runtime = app.state.runtime
-    runtime.sim_plc.memory[("M", 250)] = 0
-    runtime.sim_plc.memory[("M", 251)] = 1
-    shared = [
-        ("DO", "M250", "FIXTURE CYL.-1 UP"),
-        ("DI", "D1639", "FIXTURE CYL.-1 UP"),
-        ("DO", "M251", "MACHINE HOME INDICATION"),
-    ]
-
-    def map_presence(address):
-        runtime.io_diagnostics.save([
-            {"group": group, "address": device, "name": signal, "type": "boolean",
-             "scale": 1, "offset": 0, "unit": "", "word_order": "low_first"}
-            for group, device, signal in [*shared, ("DI", address, "TEST UNIT PRESENCE")]
-        ])
+    def digital(group, name, value):
+        runtime.sim_plc.set_digital({"group": group, "name": name, "value": value})
 
     def geometry_state(expected):
         return evaluate(view, """(() => {
@@ -124,8 +114,12 @@ def check_overview_io_bindings(view, output):
             return state === %s && hidden === (state !== 'on');
         })()""" % json.dumps(expected))
 
-    wait_until(lambda: geometry_state("unmapped"), "Unmapped presence must not appear as an empty-confirmed fixture")
-    map_presence("D1630")  # Simulator sequence flag is false while idle.
+    runtime.sim_plc.set_digital({"reset": True})
+    wait_until(lambda: geometry_state("unavailable"), "Unset mapped presence must not appear as an empty-confirmed fixture")
+    digital("DO", "FIXTURE CYL.-1 UP", False)
+    digital("DI", "FIXTURE CYL.-1 UP", True)
+    digital("DO", "MACHINE HOME INDICATION", True)
+    digital("DI", "TEST UNIT PRESENCE", False)
     wait_until(lambda: geometry_state("off"), "Fixture must be empty with valid false DI feedback")
     wait_until(lambda: evaluate(view, """(() => {
         const indicator = group => [...document.querySelectorAll('#pressIO [data-group="' + group + '"]')]
@@ -135,7 +129,7 @@ def check_overview_io_bindings(view, output):
             home.dataset.state === 'on';
     })()"""), "The same-named DO and DI must display their own cached values")
     screenshot(view, output / "native-main-fixture-empty.png")
-    map_presence("D1639")  # Simulator connection flag is true while online.
+    digital("DI", "TEST UNIT PRESENCE", True)
     wait_until(lambda: geometry_state("on"), "Workpiece must appear with valid true DI feedback")
     screenshot(view, output / "native-main-fixture-present.png")
 
@@ -147,6 +141,7 @@ def check_overview_io_bindings(view, output):
     wait_until(lambda: geometry_state("stale"), "Stale presence must hide the workpiece and mark feedback stale")
     connection(True)
     wait_until(lambda: geometry_state("on"), "Workpiece should return after feedback reconnects")
+    runtime.sim_plc.set_digital({"reset": True})
 
 
 def check_main_controls(view):
@@ -433,17 +428,32 @@ def main():
                        !document.getElementById('clientLogo').hidden &&
                        document.getElementById('clientBrandText').hidden"""),
                        "SML Mahindra logo must replace the top-left text")
-            assert evaluate(view, """['lh', 'rh'].every(side => {
-                const card = document.querySelector('[data-key="' + side + '_servo_press_load"]');
-                return card?.lastElementChild.textContent === 'N' &&
-                       card.querySelector('.number').textContent === '—';
-            })"""), "Unmapped servo loads must retain their N unit and show no fabricated value"
+            # The current seal-press profile maps both load words. Check that
+            # the readout matches the authoritative mapped telegram, not an
+            # old expectation that all load channels are unmapped.
+            runtime = app.state.runtime
+            load_keys = ("lh_servo_press_load", "rh_servo_press_load")
+            mapped = {field.name for field in runtime.sim_plc.plan.telegram.fields}
+            assert set(load_keys) <= mapped, "Default press load tags must be mapped"
+            def load_readouts_match():
+                expected = {key: runtime.telegram.get(key) for key in load_keys}
+                if any(value is None for value in expected.values()):
+                    return False
+                return evaluate(view, """Object.entries(%s).every(([key,value]) => {
+                    const card = document.querySelector('[data-key="' + key + '"]');
+                    const shown = card?.querySelector('.number')?.textContent;
+                    const text = Number.isInteger(value) ? String(value) : value.toFixed(2);
+                    return card?.lastElementChild.textContent === 'N' && shown === text;
+                })""" % json.dumps(expected))
+            wait_until(load_readouts_match, "Mapped servo load readouts must match live telegram values in N")
             assert evaluate(view, """document.querySelector('#pressTower [data-lamp="idle"]')
                        .getAttribute('aria-current') === 'true'"""), "Idle telegram must light Machine Idle"
             assert evaluate(view, "document.querySelector('#metrics [data-key=elapsed_ms]') === null")
-            wait_until(lambda: evaluate(view, """[...document.querySelectorAll('#overviewIO .overview-io-state, #pressIO .overview-io-state')]
-                       .filter(el => el.dataset.state === 'unmapped').length === 20"""),
-                       "Unmapped DO and DI channels should be shown separately")
+            wait_until(lambda: evaluate(view, """(() => {
+                const indicators = [...document.querySelectorAll('#overviewIO .overview-io-state, #pressIO .overview-io-state')];
+                return indicators.length === 20 &&
+                    indicators.every(el => el.dataset.state === 'unavailable');
+            })()"""), "Mapped but unset demo DI/DO channels must be unavailable, not fabricated ON/OFF")
             # Exercise the native command on a real QWebEnginePage, not a JS bridge mock.
             child = open_tool(view, "popups")
             wait_until(lambda: evaluate(child, "document.getElementById('previewPopup')?.disabled === false"), "Popup configuration did not initialize")
@@ -531,6 +541,15 @@ def main():
                        "Logout did not return to the login screen")
             view.close()
             qt.processEvents()
+        except Exception:
+            if view is not None:
+                try:
+                    screenshot(view, output / "native-failure.png")
+                    for index, child in enumerate(view.children_windows):
+                        screenshot(child, output / f"native-child-failure-{index}.png")
+                except Exception as capture_error:
+                    print("Native failure screenshot unavailable:", capture_error)
+            raise
         finally:
             if view is not None:
                 view.close()
