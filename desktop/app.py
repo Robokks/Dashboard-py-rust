@@ -42,6 +42,7 @@ from .plc.virtual_slmp import VirtualTransport
 from .plc.real_slmp import RealPLC,RealTransport
 from .plc.plc_engineering import validate_connection
 from .operator.fault_catalog import FaultCatalog, import_catalog
+from .recording.fault_history import date_bounds, history_row, capture_context
 from .operator.popup_workbook import MAX_BYTES as POPUP_MAX_BYTES, import_popups, template_csv, export_popups
 from .security.project_lock import ProjectLock
 from datetime import datetime
@@ -375,7 +376,8 @@ class Runtime:
                     for fid in active-self.faults-self.fault_pending:
                         if len(self.fault_tasks)>=64:break
                         self.fault_pending.add(fid)
-                        task=asyncio.create_task(self.save_fault(fid,s.copy()));self.fault_tasks.add(task);task.add_done_callback(self.fault_tasks.discard)
+                        snapshot=capture_context(s,fid,self.fault_catalog.value,self.test,self.sequence_actor,self.shifts.current())
+                        task=asyncio.create_task(self.save_fault(fid,snapshot));self.fault_tasks.add(task);task.add_done_callback(self.fault_tasks.discard)
                 event=self.scanner.take()
                 while event:
                     generation,value=event
@@ -897,6 +899,17 @@ async def acknowledge_faults(a:dict,user=Depends(require("simulate"))):
     try:ids=await app.state.runtime.acknowledge_faults_locally(a["ids"],user["name"])
     except ValueError as e:raise HTTPException(409,str(e))
     return {"acknowledged_faults":ids,"plc_write":False}
+
+@app.get("/api/fault-history")
+async def fault_history(from_date:str="",to_date:str="",offset:int=0,limit:int=100,user=Depends(require("view"))):
+    if not 0<=offset<=1000000 or not 1<=limit<=200:
+        raise HTTPException(400,"Invalid history page")
+    try:start,end=date_bounds(from_date,to_date)
+    except ValueError as e:raise HTTPException(400,str(e)) from e
+    r=app.state.runtime
+    rows=await r.db(r.store.fault_history,start,end,limit+1,offset)
+    return {"rows":[history_row(row,r.fault_catalog.value) for row in rows[:limit]],
+            "has_more":len(rows)>limit,"offset":offset}
 
 @app.get("/api/fault-catalog")
 async def fault_catalog(user=Depends(require("configure"))):

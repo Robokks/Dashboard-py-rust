@@ -17,3 +17,6 @@ if(user.permissions.includes('configure')){
         await refresh();$('error').textContent='Fault catalog imported';
     }catch(e){warn(e)}};
 }
+
+import {bindFaultHistory} from './fault-history.js';
+bindFaultHistory();

@@ -79,6 +79,13 @@ class RelationalStore:
         with self.engine.begin() as c:
             c.execute(insert(self.faults).values(id=uuid.uuid4().hex,fault_id=fid,captured=now(),payload=json.dumps(snapshot,allow_nan=False)))
 
+    def fault_history(self, start=None, end=None, limit=100, offset=0):
+        t=self.faults;query=select(t)
+        if start is not None:query=query.where(t.c.captured>=start)
+        if end is not None:query=query.where(t.c.captured<end)
+        with self.engine.connect() as c:
+            return [dict(row) for row in c.execute(query.order_by(t.c.captured.desc(),t.c.id.desc()).limit(limit).offset(offset)).mappings()]
+
     def end(self,uid):
         t=self.master
         with self.engine.begin() as c:

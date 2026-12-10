@@ -55,6 +55,15 @@ class Store:
         finally:self.db.execute("DETACH DATABASE gp")
     def fault(self,fid,snapshot):
         with self.db:self.db.execute("INSERT INTO fault(fault_id,captured,payload) VALUES(?,?,?)",(fid,now(),json.dumps(snapshot)))
+    def fault_history(self, start=None, end=None, limit=100, offset=0):
+        clauses=[];args=[]
+        for op,value in ((">=",start),("<",end)):
+            if value is not None:
+                clauses.append("captured "+op+" ?");args.append(value)
+        where=" WHERE "+" AND ".join(clauses) if clauses else ""
+        return [dict(row) for row in self.db.execute(
+            "SELECT id,fault_id,captured,payload FROM fault"+where+
+            " ORDER BY captured DESC,id DESC LIMIT ? OFFSET ?",(*args,limit,offset))]
     def end(self,uid):
         with self.db:self.db.execute("UPDATE master SET ended=? WHERE id=? AND ended IS NULL",(now(),uid))
     def interrupt_open(self):
