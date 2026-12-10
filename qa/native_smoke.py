@@ -90,6 +90,11 @@ def main_fit(view):
             roomBelow: main.getBoundingClientRect().bottom - details.bottom,
             verticalOverflow: main.scrollHeight - main.clientHeight,
             horizontalOverflow: main.scrollWidth - main.clientWidth,
+            viewport: [innerWidth, innerHeight],
+            panels: Object.fromEntries(['.overview-split','.process-panel','#pressMimic','#pressIO','#metrics','.machine-status','#details'].map(selector => {
+                const r = document.querySelector(selector).getBoundingClientRect();
+                return [selector, {top:r.top, height:r.height, bottom:r.bottom}];
+            })),
         });
     })()"""))
 

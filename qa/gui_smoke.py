@@ -564,6 +564,21 @@ def main():
                             page.locator("#operatorScreen").select_option(screen)
                             assert page.locator(".operator-main").evaluate("el => el.clientWidth >= el.scrollWidth - 1")
                             assert page.locator("#closeApp").is_visible()
+                            if screen == "main":
+                                page.wait_for_function("""() => {
+                                    const main = document.querySelector('.operator-main');
+                                    const details = document.getElementById('details').getBoundingClientRect();
+                                    const bounds = main.getBoundingClientRect();
+                                    const tables = [...document.querySelectorAll('#pressIO table')];
+                                    const cards = [...document.querySelectorAll('#metrics .card')];
+                                    return main.scrollHeight <= main.clientHeight + 1 &&
+                                        details.bottom <= bounds.bottom + 1 &&
+                                        tables.length === 5 && cards.length === 5 &&
+                                        tables.every((table, i) => {
+                                            const t = table.getBoundingClientRect(), c = cards[i].getBoundingClientRect();
+                                            return Math.abs(t.left - c.left) <= 1 && Math.abs(t.width - c.width) <= 1;
+                                        });
+                                }""")
                         page.locator("#operatorScreen").select_option("main")
                         page.screenshot(path=str(output / f"responsive-{width}x{height}.png"))
                     page.set_viewport_size({"width": 1280, "height": 720})

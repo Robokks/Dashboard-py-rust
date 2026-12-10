@@ -1087,3 +1087,56 @@ dialog#fault.fault-viewer[open],.fault-tool-window .fault-viewer{display:flex;fl
   .press-io th, .press-io td { padding-block: 2px; }
   .overview-io-matrix li { min-height: 76px; padding-block: 7px; }
 }
+
+
+/* Keep the five press feedback tables aligned with their five readouts on
+   desktop HMIs. Compact short screens instead of forcing a second table row. */
+@media (min-width: 961px) {
+  .operator #main .seal-press-panel .press-io,
+  .operator #main .seal-press-panel .metric-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+@media (min-width: 961px) and (max-height: 800px) {
+  .operator #main .seal-press-panel .press-io table { font-size: 11px; }
+  .operator #main .seal-press-panel .press-io caption {
+    font-size: 11px; line-height: 1.2; padding: 3px 4px;
+    overflow-wrap: anywhere;
+  }
+  .operator #main .seal-press-panel .press-io th,
+  .operator #main .seal-press-panel .press-io td { padding: 2px; line-height: 1.2; }
+  .operator #main .seal-press-panel .press-io thead th { font-size: 10px; }
+  .operator #main .seal-press-panel .press-io tbody tr { height: 20px; }
+  .operator #main .seal-press-panel .press-io .overview-io-state {
+    min-height: 14px; font-size: 11px; gap: 2px;
+  }
+  .operator #main .seal-press-panel .press-io .overview-io-state::before {
+    width: 9px; height: 9px;
+  }
+}
+@media (min-width: 961px) and (max-height: 650px) {
+  .operator > .operator-main { padding: 6px 10px; }
+  .operator #main { gap: 5px; }
+  .operator #main .overview-split { gap: 6px; }
+  .operator #main .process-panel { gap: 4px; padding: 6px; }
+  .operator #main .seal-press-panel > #pressMimic { height: 88px; min-height: 88px; }
+  .operator #main .seal-press-panel > .panel-heading,
+  .operator #main .seal-press-panel > #pressMimic { padding-inline-end: 124px; }
+  .operator #main .press-tower { width: 116px; inset: 6px 6px auto auto; padding: 3px; }
+  .operator #main .press-tower li { min-height: 19px; font-size: 10px; padding: 1px 3px; gap: 4px; }
+  .operator #main .tower-feedback { font-size: 10px; padding: 2px; }
+  .operator #main .seal-press-panel .metric-grid .card { padding: 4px; gap: 2px; }
+  .operator #main .seal-press-panel .metric-grid small { font-size: 10px; }
+  .operator #main .details .card { padding: 4px 5px; gap: 2px; }
+  .operator #main .details .number,
+  .operator #main .details .number#operatorName { font-size: 14px; }
+  .operator #main .overview-io-matrix ul { gap: 4px; }
+  .operator #main .overview-io-matrix li {
+    min-height: 46px; padding: 4px 5px; gap: 3px; font-size: 11px;
+  }
+  .operator #main .overview-io-matrix .overview-io-state {
+    min-width: 0; max-width: 100%; min-height: 19px; padding: 2px 4px;
+    font-size: 11px; gap: 3px;
+  }
+  .operator #main .overview-io-matrix .overview-io-state::before { width: 9px; height: 9px; }
+}
