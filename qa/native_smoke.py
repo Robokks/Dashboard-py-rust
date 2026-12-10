@@ -1,5 +1,6 @@
 """Exercise the actual PySide6 desktop shell against the compiled Rust simulator."""
 import json
+import multiprocessing
 import os
 import socket
 import tempfile
@@ -15,9 +16,7 @@ import uvicorn
 
 os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu")
 from PySide6.QtCore import QUrl
-from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from desktop.app import app
 from desktop.launch import DesktopWindow, TOOL_WINDOW_SIZES
 from desktop.log_recovery import write_manifest
 from desktop.logging_engine import CHANNELS, write_samples
@@ -25,12 +24,35 @@ from desktop.splash import StartupSplash
 from desktop.profile import load_profile
 
 
+def pump_gui(milliseconds):
+    # Do not monopolize the Python interpreter while Qt dispatches events.
+    deadline = time.monotonic() + milliseconds / 1000
+    while time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(.01)
+
+
+def serve_backend(listener, stop, ready):
+    # Independent process: real FastAPI, Rust IPC and PLC freshness policy.
+    from desktop.app import app
+    server = uvicorn.Server(uvicorn.Config(app, timeout_graceful_shutdown=5))
+    def monitor():
+        while not server.started and not stop.is_set():
+            time.sleep(.05)
+        if server.started:
+            ready.set()
+        stop.wait()
+        server.should_exit = True
+    threading.Thread(target=monitor, daemon=True).start()
+    server.run(sockets=[listener])
+
+
 def wait_until(predicate, message, timeout=25):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
             return
-        QTest.qWait(100)
+        pump_gui(100)
     raise RuntimeError(message)
 
 
@@ -41,12 +63,27 @@ def evaluate(view, script):
     return result[0]
 
 
+def qa_request(view, path, payload=None, method=None):
+    options = {"method": method or ("GET" if payload is None else "POST")}
+    if payload is not None:
+        options.update(headers={"Content-Type": "application/json"}, body=json.dumps(payload))
+    evaluate(view, """window.qaResponse = null;
+        fetch(%s, %s).then(async r => {
+            window.qaResponse = JSON.stringify({status:r.status, body:await r.json()});
+        }).catch(e => {window.qaResponse = JSON.stringify({error:String(e)});});
+        true""" % (json.dumps(path), json.dumps(options)))
+    wait_until(lambda: evaluate(view, "window.qaResponse !== null"), f"{path} response timed out")
+    response = json.loads(evaluate(view, "window.qaResponse"))
+    assert response.get("status") == 200, response
+    return response["body"]
+
+
 def screenshot(view, path):
     view.raise_()
     view.activateWindow()
     deadline = time.monotonic() + 4
     while time.monotonic() < deadline:
-        QTest.qWait(200)
+        pump_gui(200)
         pixmap = view.grab()
         image = pixmap.toImage()
         colors = {image.pixel(x, y) for x in range(0, image.width(), 30)
@@ -109,9 +146,8 @@ def assert_main_fit(fit, label):
 def check_overview_io_bindings(view, output):
     # Use the active simulator digital map rather than obsolete legacy I/O
     # diagnostic mappings, which are intentionally overridden by active tags.
-    runtime = app.state.runtime
     def digital(group, name, value):
-        runtime.sim_plc.set_digital({"group": group, "name": name, "value": value})
+        qa_request(view, "/api/sim/digital", {"group": group, "name": name, "value": value}, "PUT")
 
     def geometry_state(expected):
         return evaluate(view, """(() => {
@@ -120,7 +156,7 @@ def check_overview_io_bindings(view, output):
             return state === %s && hidden === (state !== 'on');
         })()""" % json.dumps(expected))
 
-    runtime.sim_plc.set_digital({"reset": True})
+    qa_request(view, "/api/sim/digital", {"reset": True}, "PUT")
     wait_until(lambda: geometry_state("unavailable"), "Unset mapped presence must not appear as an empty-confirmed fixture")
     digital("DO", "FIXTURE CYL.-1 UP", False)
     digital("DI", "FIXTURE CYL.-1 UP", True)
@@ -140,14 +176,13 @@ def check_overview_io_bindings(view, output):
     screenshot(view, output / "native-main-fixture-present.png")
 
     def connection(enabled):
-        evaluate(view, "fetch('/api/sim', {method:'POST',headers:{'Content-Type':'application/json'},"
-                       "body: JSON.stringify({action:'connect', enabled:%s})}); true" % json.dumps(enabled))
+        qa_request(view, "/api/sim", {"action": "connect", "enabled": enabled})
 
     connection(False)
     wait_until(lambda: geometry_state("stale"), "Stale presence must hide the workpiece and mark feedback stale")
     connection(True)
     wait_until(lambda: geometry_state("on"), "Workpiece should return after feedback reconnects")
-    runtime.sim_plc.set_digital({"reset": True})
+    qa_request(view, "/api/sim/digital", {"reset": True}, "PUT")
 
 
 def check_main_controls(view):
@@ -177,22 +212,8 @@ def check_main_controls(view):
             });
     })()""")
 
-    def request(path, payload=None):
-        options = {"method": "GET"} if payload is None else {
-            "method": "POST", "headers": {"Content-Type": "application/json"},
-            "body": json.dumps(payload)}
-        evaluate(view, """window.qaResponse = null;
-            fetch(%s, %s).then(async r => {
-                window.qaResponse = JSON.stringify({status:r.status, body:await r.json()});
-            }).catch(e => {window.qaResponse = JSON.stringify({error:String(e)});});
-            true""" % (json.dumps(path), json.dumps(options)))
-        wait_until(lambda: evaluate(view, "window.qaResponse !== null"), f"{path} response timed out")
-        response = json.loads(evaluate(view, "window.qaResponse"))
-        assert response.get("status") == 200, response
-        return response["body"]
-
     def simulate(action, **fields):
-        return request("/api/sim", {"action": action, **fields})
+        return qa_request(view, "/api/sim", {"action": action, **fields})
 
     simulate("interlock", id=7)
     wait_until(lambda: evaluate(view, """document.getElementById('interlock').dataset.state === 'active'
@@ -211,7 +232,7 @@ def check_main_controls(view):
         wait_until(lambda: evaluate(view, "document.getElementById('faultResetStatus').textContent.includes('pulse sent')"),
                    "Fault Reset pulse was not confirmed")
         # Check authoritative PLC feedback independently of transient rendering.
-        state = request("/api/state")
+        state = qa_request(view, "/api/state")
         assert state["telegram"]["faults"][0] == 205, "Reset request must not clear the active fault"
         assert state["telegram"]["bench_status"] == 2, "Reset request must not change the faulted machine state"
         wait_until(lambda: evaluate(view, """document.getElementById('health').classList.contains('online') &&
@@ -306,7 +327,7 @@ def check_settings(view, output):
     screenshot(child, output / "native-settings.png")
     evaluate(child, "document.querySelector('#configFields input[type=number]').value = '125';document.getElementById('saveSettings').click();true")
     wait_until(lambda: evaluate(child, "document.getElementById('error').dataset.state === 'ok'"), "Logging settings did not save")
-    assert app.state.runtime.settings.value["regular"]["interval_ms"] == 125
+    assert qa_request(child, "/api/settings")["regular"]["interval_ms"] == 125
     close_tool(view, child)
     for tool, selector in (("barcode", "#barcodeFields"), ("profiles", "#mappingFields")):
         child = open_tool(view, tool)
@@ -344,7 +365,7 @@ def seed_recording(root):
     return ident
 
 
-def check_tdms(view, output):
+def check_tdms(view, output, data_root):
     child = open_tool(view, "logs")
     wait_until(lambda: evaluate(child, "document.getElementById('logStatus')?.textContent === 'No recordings found.'"),
                "The TDMS viewer did not load")
@@ -357,7 +378,7 @@ def check_tdms(view, output):
                               document.getElementById('graphEmpty').getBoundingClientRect().height > 0""")
     assert fits_viewport(child, "logExcel", "logText", "closeTool")
     screenshot(child, output / "native-tdms-empty.png")
-    ident = seed_recording(app.state.runtime.layout.folder('logs'))
+    ident = seed_recording(data_root)
     evaluate(child, "document.getElementById('refreshLogs').click();true")
     wait_until(lambda: evaluate(child, f"document.getElementById('logList').value === '{ident}' && "
                                      "!document.getElementById('showLog').disabled"),
@@ -411,28 +432,30 @@ def main():
         "DASHBOARD_AUTO_COMMANDS": "0",
         "DASHBOARD_DB_BACKEND": "sqlite",
         "DASHBOARD_PROFILE": "seal-press-demo",
+        "DASHBOARD_DATA_LAYOUT": "legacy",
+        "DASHBOARD_IPC": "grpc",
     }), socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen(128)
         port = listener.getsockname()[1]
-        server = uvicorn.Server(uvicorn.Config(app, timeout_graceful_shutdown=5))
-        worker = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        data_root = Path(temp) / "seal-press-demo"
+        ctx = multiprocessing.get_context("spawn")
+        stop, ready = ctx.Event(), ctx.Event()
+        worker = ctx.Process(target=serve_backend, args=(listener, stop, ready))
         worker.start()
+        listener.close()
         view = None
         try:
-            deadline = time.monotonic() + 30
-            while not server.started and worker.is_alive() and time.monotonic() < deadline:
-                time.sleep(.05)
-            if not server.started:
-                raise RuntimeError("Backend unavailable")
+            if not ready.wait(45) or not worker.is_alive():
+                raise RuntimeError("Independent backend unavailable")
             qt = QApplication([])
             splash = StartupSplash(load_profile(Path.cwd())["title"])
             splash.begin()
             splash.stage("Initializing simulator and local services…")
             # Capture real native animation frames and verify the rail changes.
-            QTest.qWait(150)
+            pump_gui(150)
             first = splash.progress.grab().toImage()
-            QTest.qWait(240)
+            pump_gui(240)
             second = splash.progress.grab().toImage()
             assert first != second, "Startup loading rail did not animate"
             screenshot(splash, output / "native-splash.png")
@@ -470,7 +493,8 @@ def main():
                            document.getElementById('health')?.textContent.includes('PLC Online') &&
                            document.getElementById('status')?.textContent === 'MACHINE IDLE'"""),
                            "Native main window did not receive healthy idle telemetry", timeout=90)
-                assert app.state.runtime.read_healthy(), "Backend PLC telemetry must also be fresh"
+                wait_until(lambda: qa_request(view, "/api/state")["read_healthy"],
+                           "Backend PLC telemetry must also be fresh", timeout=30)
             except Exception:
                 try:
                     ui = json.loads(evaluate(view, """JSON.stringify({
@@ -483,13 +507,14 @@ def main():
                             path:new URL(r.name).pathname, duration:Math.round(r.duration)
                         }))
                     })"""))
-                    rt = app.state.runtime
-                    details = {"ui":ui, "backend":{"healthy":rt.read_healthy(),
-                        "plc_online":rt.plc_online(), "error":rt.error,
-                        "bench_status":rt.telegram.get("bench_status"),
-                        "connected":rt.telegram.get("connected"),
-                        "revision":rt.telegram.get("revision"),
-                        "poll_overruns":rt.poll_overruns, "poll_interval_ms":rt.poll_interval}}
+                    state = qa_request(view, "/api/state")
+                    telegram = state["telegram"]
+                    details = {"ui":ui, "backend":{"healthy":state["read_healthy"],
+                        "plc_online":state["plc_online"], "error":state["error"],
+                        "bench_status":telegram.get("bench_status"),
+                        "connected":telegram.get("connected"),
+                        "revision":telegram.get("revision"),
+                        "poll_overruns":state["poll_overruns"], "poll_interval_ms":state["poll_interval_ms"]}}
                     print("NATIVE STARTUP DIAGNOSTICS:", json.dumps(details), flush=True)
                     (output / "native-startup-diagnostics.json").write_text(json.dumps(details, indent=2), encoding="utf8")
                 except Exception as diagnostic_error:
@@ -504,12 +529,12 @@ def main():
             # The current seal-press profile maps both load words. Check that
             # the readout matches the authoritative mapped telegram, not an
             # old expectation that all load channels are unmapped.
-            runtime = app.state.runtime
             load_keys = ("lh_servo_press_load", "rh_servo_press_load")
-            mapped = {field.name for field in runtime.sim_plc.plan.telegram.fields}
-            assert set(load_keys) <= mapped, "Default press load tags must be mapped"
+            state = qa_request(view, "/api/state")
+            assert set(load_keys) <= state["telegram"]["mapped_tags"].keys(), "Default press load tags must be mapped"
             def load_readouts_match():
-                expected = {key: runtime.telegram.get(key) for key in load_keys}
+                telegram = qa_request(view, "/api/state")["telegram"]
+                expected = {key: telegram.get(key) for key in load_keys}
                 if any(value is None for value in expected.values()):
                     return False
                 return evaluate(view, """Object.entries(%s).every(([key,value]) => {
@@ -552,13 +577,13 @@ def main():
             assert evaluate(child, "document.getElementById('edit-path').value") == str(image_file)
             evaluate(child, "document.getElementById('cancelEdit').click();true")
             # Save via the actual native window, confirm disk persistence and reopen.
-            original = json.loads(json.dumps(app.state.runtime.settings.value["popups"]))
+            original = qa_request(child, "/api/popup-config")["popups"]
             evaluate(child, "document.getElementById('duplicatePopup').click();true")
             evaluate(child, "document.getElementById('edit-title').value='Native save verification';document.getElementById('applyDefinition').click();true")
             evaluate(child, "document.getElementById('savePopups').click();true")
             wait_until(lambda: evaluate(child, "document.getElementById('importStatus').dataset.state === 'ok' || document.getElementById('saveErrorDialog').open"), "Native popup save did not return")
             assert evaluate(child, "!document.getElementById('saveErrorDialog').open"), evaluate(child, "document.getElementById('saveErrorMessage').textContent")
-            disk = json.loads(app.state.runtime.settings.path.read_text(encoding="utf8"))
+            disk = json.loads((data_root / "settings.json").read_text(encoding="utf8"))
             assert len(disk["popups"]) == len(original)+1
             assert disk["popups"][-1]["title"] == "Native save verification"
             close_tool(view, child)
@@ -568,7 +593,7 @@ def main():
             assert evaluate(child, "document.getElementById('definitionTitle').textContent") == "Native save verification"
             evaluate(child, "document.getElementById('deletePopup').click();document.getElementById('confirmAction').click();document.getElementById('savePopups').click();true")
             wait_until(lambda: evaluate(child, "document.getElementById('importStatus').dataset.state === 'ok'"), "Native popup cleanup save failed")
-            assert app.state.runtime.settings.value["popups"] == original
+            assert qa_request(child, "/api/popup-config")["popups"] == original
             close_tool(view, child)
             for width, height in ((1920, 1080), (1280, 720), (1024, 600)):
                 view.setFixedSize(width, height)
@@ -646,7 +671,7 @@ def main():
             qualify("main-controls", lambda: check_main_controls(view))
             qualify("settings", lambda: check_settings(view, output))
             qualify("download", download_check)
-            qualify("tdms", lambda: check_tdms(view, output))
+            qualify("tdms", lambda: check_tdms(view, output, data_root))
             (output / "native-sections.json").write_text(json.dumps(failures, indent=2), encoding="utf8")
             assert not failures, "Native QA failed sections: " + ", ".join(x["section"] for x in failures)
             evaluate(view, "document.getElementById('logout').click();true")
@@ -666,10 +691,14 @@ def main():
         finally:
             if view is not None:
                 view.close()
-            server.should_exit = True
+            stop.set()
             worker.join(timeout=45)
             if worker.is_alive():
+                worker.terminate()
+                worker.join(timeout=10)
                 raise RuntimeError("Simulator shutdown did not finish")
+            if worker.exitcode != 0:
+                raise RuntimeError(f"Independent backend exited with code {worker.exitcode}")
 
 
 if __name__ == "__main__":
