@@ -353,8 +353,20 @@ def main():
                         assert child.locator(".resource-meter").count() == 3
                         assert child.locator("#timingChart").is_visible()
                         child.locator('[data-view="communication"]').click()
+                        assert child.locator("#groupQuality").is_visible()
+                        assert child.locator("#comm").is_visible()
+                        child.locator('[data-view="telegramData"]').click()
+                        child.locator("#filter").wait_for(state="visible")
+                        child.wait_for_function("document.getElementById('telegram').textContent.toLowerCase().includes('heartbeat')")
                         child.locator("#filter").fill("heartbeat")
-                        assert child.locator("#telegram").inner_text().lower().find("heartbeat") >= 0
+                        child.wait_for_function("document.getElementById('telegram').textContent.toLowerCase().includes('heartbeat')")
+                        assert child.locator("#telegram tr").count() >= 1
+                        child.locator("#telegramFormat").select_option("raw")
+                        child.locator("#filter").fill("D1600")
+                        child.wait_for_function("document.getElementById('telegram').textContent.includes('D1600')")
+                        child.screenshot(path=str(output / "diagnostics-telegram.png"))
+                        child.locator("#telegramFormat").select_option("decoded")
+                        child.locator("#filter").fill("")
                         child.locator('[data-view="trace"]').click()
                         assert child.locator("#events").is_visible()
                         child.locator('[data-view="overview"]').click()
