@@ -138,7 +138,7 @@ class Runtime:
             lambda:open_storage(folder("database")/"sim.sqlite",self.backend,read_only=True,rollover_mb=self.db_config["rollover_mb"]),
             lambda:bool(self.telegram.get("sequence_on") is False and self.read_healthy() and not self.test
                         and self.logger.status()["state"]=="idle" and self.logger.queue.unfinished_tasks==0),
-            synthetic=not self.real)
+            synthetic=not self.real,archive_ready=self.regular_archive_ready)
         binary="dashboard-core.exe" if os.name=="nt" else "dashboard-core"
         default=ROOT/("bin" if getattr(sys,"frozen",False) else "core/target/release")/binary
         self.binary=os.getenv("DASHBOARD_CORE",str(default))
@@ -148,6 +148,15 @@ class Runtime:
         self.task=asyncio.create_task(self.poll());self.resource_task=asyncio.create_task(self.monitor())
         if pending:database_connection.activate(config_root,pending)
         self.command_task=asyncio.create_task(self.process_commands())
+    def regular_archive_ready(self):
+        # Use canonical status after real PLC decoding (raw SML idle code 2).
+        # Archive is maintenance work, never a machine-control operation.
+        return automatic_outputs.machine_idle_for_archive(
+            self.telegram, healthy=self.read_healthy(),
+            fault_feedback=self.fault_feedback_good(),
+            busy=bool(self.test or self.pending_ack),
+            logger_idle=self.logger.status()["state"]=="idle" and self.logger.queue.unfinished_tasks==0)
+
     def group_quality(self):
         if not self.real:return None
         return self.sim_plc.acquisition.snapshot(self.transport.client.connected,max(0.5,3*self.profile["poll_ms"]/1000))

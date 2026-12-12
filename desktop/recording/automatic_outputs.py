@@ -75,6 +75,17 @@ def daily_csv(rows):
         writer.writerow([report_exports.safe(row["id"]),*(report_exports.safe(report_exports.value_for(k,row.get(k))) for k in report_exports.KEYS)])
     return out.getvalue().encode("utf-8-sig")
 
+def machine_idle_for_archive(telegram, *, healthy, fault_feedback, busy, logger_idle):
+    """Require positive, fresh IDLE feedback; missing values are not idle."""
+    status=telegram.get("bench_status")
+    command=telegram.get("pc_command")
+    faults=telegram.get("faults")
+    return bool(healthy and fault_feedback and not busy and logger_idle
+        and telegram.get("connected") is True and telegram.get("sequence_on") is False
+        and type(status) is int and status==0
+        and type(command) is int and command==0
+        and isinstance(faults,list) and all(type(fid) is int and fid in (-1,0) for fid in faults))
+
 def archive_regular(root,days,today=None,stop=lambda:False):
     """Move finalized recording directories on the same volume; never delete data.
     The viewer's existing four-level manifest format remains valid."""
@@ -99,6 +110,9 @@ def archive_regular(root,days,today=None,stop=lambda:False):
                 target=root/ARCHIVE/str(day.year)/day.isoformat()/folder.name
                 target.parent.mkdir(parents=True,exist_ok=True)
                 if target.exists():raise FileExistsError("Archive already contains recording "+folder.name)
+                # Recheck immediately before each atomic same-volume move.
+                # If the machine starts, leave remaining recordings untouched.
+                if stop():return moved,errors
                 folder.rename(target)
                 moved+=1
             except (OSError,ValueError,TypeError) as exc:
@@ -107,10 +121,11 @@ def archive_regular(root,days,today=None,stop=lambda:False):
 
 class AutomaticOutputs:
     """Worker owns its read-only repository. Pending jobs survive restart."""
-    def __init__(self,settings_folder,project,log_root,report_root,repository,ready,*,synthetic=False,interval=5):
+    def __init__(self,settings_folder,project,log_root,report_root,repository,ready,*,synthetic=False,interval=5,archive_ready=None):
         self.settings_folder=Path(settings_folder);self.project=Path(project)
         self.log_root=Path(log_root);self.report_root=Path(report_root)
         self.repository=repository;self.ready=ready;self.synthetic=synthetic
+        self.archive_ready=archive_ready or ready
         self.jobs=self.settings_folder/"automatic-output-jobs";self.jobs.mkdir(exist_ok=True)
         self.stop=Event();self.wake=Event();self.lock=Lock()
         self.health={"state":"idle","error":None,"pending":0,"last_pdf":None,"last_csv":None,"archived":0}
@@ -198,10 +213,17 @@ class AutomaticOutputs:
                     except Exception as exc:errors.append(type(exc).__name__+": "+str(exc))
             finally:repo.close()
             self.metric(error=errors[-1] if errors else None,pending=sum(1 for _ in self.jobs.glob("*.json")))
-        if config["archive_enabled"] and monotonic()>=self.archive_due and self.ready() and not self.stop.is_set():
+        if config["archive_enabled"] and monotonic()>=self.archive_due and self.ready() and self.archive_ready() and not self.stop.is_set():
             self.metric(state="archiving")
-            moved,errors=archive_regular(self.log_root,config["retention_days"],stop=lambda:self.stop.is_set() or not self.ready())
-            self.archive_due=monotonic()+3600
+            paused=False
+            def should_pause():
+                nonlocal paused
+                paused=self.stop.is_set() or not self.ready() or not self.archive_ready()
+                return paused
+            moved,errors=archive_regular(self.log_root,config["retention_days"],stop=should_pause)
+            # A scan interrupted by production resumes at the next idle cycle,
+            # rather than waiting for another full hour.
+            self.archive_due=0 if paused else monotonic()+3600
             with self.lock:self.health["archived"]+=moved
             if errors:self.metric(error=errors[-1])
         self.metric(state="idle")

@@ -84,3 +84,60 @@ def test_archive_preserves_files_and_viewer(tmp_path):
     assert next(r for r in manifests(tmp_path) if r["id"]==ready.name)["archived"]
     assert tdms_view(tmp_path,ready.name,[],0,1)
     assert archive_regular(tmp_path,365,today)==(0,[])
+
+
+@pytest.mark.parametrize("change,expected",[
+    ({},True),({"bench_status":1},False),({"bench_status":2},False),
+    ({"bench_status":3},False),({"bench_status":None},False),
+    ({"bench_status":False},False),({"sequence_on":True},False),
+    ({"sequence_on":None},False),({"connected":False},False),
+    ({"pc_command":6},False),({"pc_command":None},False),
+    ({"faults":[205]},False),({"faults":None},False)])
+def test_archive_requires_confirmed_idle(change,expected):
+    from desktop.recording.automatic_outputs import machine_idle_for_archive
+    state={"bench_status":0,"sequence_on":False,"connected":True,"pc_command":0,"faults":[-1,0]}
+    state.update(change)
+    assert machine_idle_for_archive(state,healthy=True,fault_feedback=True,busy=False,logger_idle=True) is expected
+
+@pytest.mark.parametrize("override",[
+    {"healthy":False},{"fault_feedback":False},{"busy":True},{"logger_idle":False}])
+def test_archive_rejects_unhealthy_or_busy(override):
+    from desktop.recording.automatic_outputs import machine_idle_for_archive
+    kwargs={"healthy":True,"fault_feedback":True,"busy":False,"logger_idle":True}
+    kwargs.update(override)
+    assert not machine_idle_for_archive(
+        {"bench_status":0,"sequence_on":False,"connected":True,"pc_command":0,"faults":[-1]},**kwargs)
+
+def test_archive_pauses_and_resumes_on_machine_status(tmp_path):
+    cfg=tmp_path/"cfg";cfg.mkdir()
+    logs=tmp_path/"logs";logs.mkdir()
+    old=date.today()-timedelta(days=400)
+    for ident in ("a"*32,"b"*32):
+        folder=logs/"regular"/str(old.year)/old.isoformat()/ident
+        folder.mkdir(parents=True)
+        (folder/"record.tdms").write_bytes(b"record")
+        (folder/"manifest.json").write_text(json.dumps({"id":ident,"kind":"regular","files":["record.tdms"]}))
+    save_config(cfg,{**DEFAULT,"archive_enabled":True})
+    idle=[False]
+    worker=AutomaticOutputs(cfg,tmp_path,logs,tmp_path,lambda:None,lambda:True,
+                            archive_ready=lambda:idle[0],interval=.05)
+    try:
+        time.sleep(.2)
+        assert len(list(logs.glob("regular/*/*/*/manifest.json")))==2
+        idle[0]=True;worker.refresh()
+        wait(lambda:len(list(logs.glob("Regular_Archive/*/*/*/manifest.json")))==2)
+        assert not list(logs.glob("regular/*/*/*/manifest.json"))
+    finally:worker.close()
+
+def test_archive_rechecks_before_move(tmp_path):
+    day=date.today()-timedelta(days=400)
+    folder=tmp_path/"regular"/str(day.year)/day.isoformat()/("a"*32)
+    folder.mkdir(parents=True)
+    (folder/"record.tdms").write_bytes(b"record")
+    (folder/"manifest.json").write_text(json.dumps({"id":folder.name,"kind":"regular","files":["record.tdms"]}))
+    calls=[]
+    def stop():
+        calls.append(1)
+        return len(calls)>=3
+    assert archive_regular(tmp_path,365,stop=stop)==(0,[])
+    assert folder.exists()
