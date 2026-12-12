@@ -119,7 +119,7 @@ def main():
                         }""")
                         expected_tools = ["settings", "shifts", "barcode", "profiles", "profile",
                                           "popups", "download", "fault", "tags", "diag", "io",
-                                          "reports", "logs", "users", "sim"]
+                                          "reports", "logs", "users", "sim", "sequence_ids", "backup"]
                         assert result["count"] == len(expected_tools), result
                         assert result["tools"] == expected_tools, result
                         assert result["sameRow"] and result["fits"], result
@@ -143,9 +143,22 @@ def main():
                         assert child.locator("[role=tab]").evaluate_all("tabs => tabs.map(t => t.id)") == expected_tabs
                         return child
 
-                    for name in ("download", "settings", "barcode", "profiles", "popups", "tags", "diag", "io", "reports", "logs", "users", "fault"):
+                    for name in ("download", "settings", "barcode", "profiles", "popups", "tags", "diag", "io", "reports", "logs", "users", "fault", "sequence_ids", "backup"):
                         child = open_tool(name)
                         child.wait_for_timeout(350)
+                        if name == "sequence_ids":
+                            from desktop.configuration.sequence_ids import export_xlsx
+                            child.wait_for_function("document.getElementById('seqCount').textContent.includes('IDs')")
+                            child.locator("#idFile").set_input_files({"name":"IDs.xlsx","mimeType":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","buffer":export_xlsx({"steps":{"2":"QA sequence"},"interlocks":{"101":"QA interlock"}})})
+                            child.wait_for_function("document.getElementById('saveIds').disabled === false")
+                            assert "QA sequence" in child.locator("#seqRows").inner_text()
+                            assert "QA interlock" in child.locator("#ilRows").inner_text()
+                            child.locator("#discardIds").click()
+                            assert "QA sequence" not in child.locator("#seqRows").inner_text()
+                            child.screenshot(path=str(output / "sequence-ids.png"))
+                        if name == "backup":
+                            assert child.locator("#openDeployment").is_visible()
+                            child.screenshot(path=str(output / "backup-manager-entry.png"))
                         if name == "settings":
                             child.locator("#configFields .settings-card").first.wait_for()
                             assert child.locator("#configFields .settings-card").count() == 2

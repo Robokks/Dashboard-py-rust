@@ -21,9 +21,15 @@ def test_window_permissions_and_navigation(tmp_path, monkeypatch):
         assert selector and re.findall(r'<option value="([^"]+)"', selector[1]) == ['main', 'trend', 'digital']
         assert 'id="loginForm"' not in body
         assert 'id="reports"' not in body
-        for tool in ("download","settings","barcode","profiles","popups","tags","diag","reports","logs","users","sim","fault"):
+        for tool in ("download","settings","barcode","profiles","popups","tags","diag","reports","logs","users","sim","fault","sequence_ids","backup"):
             assert client.get("/tools/"+tool).status_code==200
         assert client.get("/tools/unknown").status_code==404
+        from desktop.configuration.sequence_ids import export_xlsx
+        catalog={"steps":{"2":"Waiting for part"},"interlocks":{"101":"Guard open"}}
+        assert client.post("/api/sequence-ids/preview",content=export_xlsx(catalog)).json()==catalog
+        assert client.put("/api/sequence-ids",json=catalog).json()["restart_required"]
+        assert client.get("/api/sequence-ids").json()["catalog"]==catalog
+        assert client.get("/api/sequence-ids/export").status_code==200
         before=client.get("/api/settings").json()
         changed={k:v for k,v in before["barcode"].items() if k!="mapping"}
         changed["baud"]=19200
@@ -48,8 +54,9 @@ def test_window_permissions_and_navigation(tmp_path, monkeypatch):
         assert client.post("/api/login",json={"name":"viewer","password":"viewer-password-123"}).status_code==200
         assert client.get("/tools/fault").status_code==401
         assert client.post("/api/operator-selection",json={"id":"QA01"}).status_code==200
-        for tool in ("download","settings","barcode","profiles","popups","tags","reports","logs","users","sim"):
+        for tool in ("download","settings","barcode","profiles","popups","tags","reports","logs","users","sim","sequence_ids","backup"):
             assert client.get("/tools/"+tool).status_code==403
+        assert client.get("/api/sequence-ids").status_code==403
         assert client.get("/tools/diag").status_code==403
         assert client.get("/tools/fault").status_code==200
         assert client.get("/api/io").status_code==200  # main overview still consumes telemetry

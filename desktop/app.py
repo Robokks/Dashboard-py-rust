@@ -765,6 +765,12 @@ def database_window(request:Request):
     if not user or user["role"]!="Admin" or "configure" not in user["permissions"]:raise HTTPException(403,"Administrator required")
     return FileResponse(ROOT/"frontend/tools/database.html",headers={"Cache-Control":"no-store"})
 
+@app.get("/desktop/deployment-manager")
+def deployment_manager_browser(request:Request):
+    user=dashboard_identity(request)
+    if not user or "backup" not in user["permissions"]:raise HTTPException(403,"Backup permission required")
+    return RedirectResponse("/tools/backup",status_code=303)
+
 @app.get("/tools/{tool}")
 def tool_window(tool:str,request:Request):
     permission=TOOL_PERMISSIONS.get(tool)
@@ -1274,6 +1280,46 @@ async def export_profile_catalog(kind:str,user=Depends(require_profile_editor)):
         else:raise ValueError("Unknown profile export format")
     except ValueError as exc:raise HTTPException(400,str(exc))
     return Response(content,media_type=mime,headers={"Content-Disposition":"attachment; filename=Profiles."+kind})
+
+# Sequence and interlock IDs are descriptions only; PLC addresses and logic are unchanged.
+from .configuration import sequence_ids
+
+def id_catalog(runtime):
+    return sequence_ids.read(runtime.layout.folder("settings") / "sequence-ids.json",
+        {"steps": runtime.profile.get("steps", {}), "interlocks": runtime.profile.get("interlocks", {})})
+
+@app.get("/api/sequence-ids")
+async def read_sequence_ids(user=Depends(require("configure"))):
+    r=app.state.runtime
+    value=id_catalog(r)
+    return {"catalog":value,"restart_required":value!={"steps":r.profile.get("steps",{}),"interlocks":r.profile.get("interlocks",{})}}
+
+@app.get("/api/sequence-ids/export")
+async def export_sequence_ids(template:bool=False,user=Depends(require("configure"))):
+    value={"steps":{},"interlocks":{}} if template else id_catalog(app.state.runtime)
+    return Response(sequence_ids.export_xlsx(value),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition":"attachment; filename=Sequence_Interlock_IDs.xlsx"})
+
+@app.post("/api/sequence-ids/preview")
+async def preview_sequence_ids(request:Request,user=Depends(require("configure"))):
+    data=bytearray()
+    async for chunk in request.stream():
+        if len(data)+len(chunk)>sequence_ids.LIMIT:raise HTTPException(413,"Workbook exceeds 4 MB")
+        data.extend(chunk)
+    try:return await asyncio.to_thread(sequence_ids.import_xlsx,bytes(data))
+    except Exception as exc:raise HTTPException(400,str(exc) if isinstance(exc,ValueError) else "Invalid Excel workbook") from exc
+
+@app.put("/api/sequence-ids")
+async def save_sequence_ids(a:dict,user=Depends(require("configure"))):
+    r=app.state.runtime
+    async with r.lock:
+        if r.telegram.get("sequence_on") or r.logger.status()["state"]!="idle" or (r.real and not r.read_healthy()):
+            raise HTTPException(409,"Save only with the machine and recording idle, and valid PLC feedback")
+        try:value=sequence_ids.save(r.layout.folder("settings")/"sequence-ids.json",a)
+        except ValueError as exc:raise HTTPException(400,str(exc)) from exc
+        r.audit.add(user["name"],"sequence/interlock descriptions saved",{"steps":len(value["steps"]),"interlocks":len(value["interlocks"])})
+        return {"catalog":value,"restart_required":value!={"steps":r.profile.get("steps",{}),"interlocks":r.profile.get("interlocks",{})}}
 
 @app.get("/api/download-sources")
 async def get_download_sources(user=Depends(require("configure"))):

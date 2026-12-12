@@ -4,13 +4,22 @@ import os
 import re
 from pathlib import Path
 
+def profile_source(root: Path, name: str) -> Path:
+    directory = os.getenv("DASHBOARD_PROFILE_DIR")
+    if directory:
+        return Path(directory) / (name + ".json")
+    project = Path(os.getenv("DASHBOARD_DATA", str(Path.home()/".dashboard-sim"))) / name
+    config = project / "configuration" if (project / ".data-layout-v1").exists() else project
+    restored = config / "profile-definition.json"
+    return restored if restored.is_file() else root / "config" / "profiles" / (name + ".json")
+
+
 def load_profile(root: Path, name: str | None = None) -> dict:
     """Validate the profile before any engine or data store starts."""
     name = name or os.getenv("DASHBOARD_PROFILE", "seal-press-demo")
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", name):
         raise ValueError("Invalid project profile name")
-    directory = Path(os.getenv("DASHBOARD_PROFILE_DIR", str(root / "config" / "profiles")))
-    profile = json.loads((directory / (name + ".json")).read_text(encoding="utf-8"))
+    profile = json.loads(profile_source(root, name).read_text(encoding="utf-8"))
     if profile.get("schema_version") != 1 or profile.get("id") != name:
         raise ValueError("Unsupported profile identity/version")
     for field in ("title", "client", "company"):
@@ -63,4 +72,9 @@ def load_profile(root: Path, name: str | None = None) -> dict:
     for key in ("poll_ms","screen_ms"):
         if type(profile[key]) is not int or not 20 <= profile[key] <= 10000:
             raise ValueError("Invalid engine period")
+    from .sequence_ids import read
+    project = Path(os.getenv("DASHBOARD_DATA", str(Path.home()/".dashboard-sim"))) / name
+    config = project / "configuration" if (project / ".data-layout-v1").exists() else project
+    profile.update(read(config / "sequence-ids.json", {
+        "steps": profile.get("steps", {}), "interlocks": profile.get("interlocks", {})}))
     return profile

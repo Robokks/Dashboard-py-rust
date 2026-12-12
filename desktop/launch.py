@@ -29,6 +29,8 @@ def dashboard_icon():
 
 TOOL_WINDOW_SIZES = {
     "/tools/fault": (1440, 900),
+    "/tools/backup": (860, 580),
+    "/tools/sequence_ids": (1100, 700),
     "/tools/download": (920, 560),
     "/tools/settings": (960, 480),
     "/tools/shifts": (760, 540),
@@ -67,6 +69,10 @@ class LocalPage(QWebEnginePage):
             if self.owner is self.owner.root:
                 kind=url.path().rsplit("/",1)[-1]
                 QTimer.singleShot(0,lambda:self.owner.open_external_application(kind))
+            return False
+        if local and is_main_frame and url.path() == "/desktop/deployment-manager":
+            if self.url().path()=="/tools/backup":
+                QTimer.singleShot(0,self.owner.open_deployment_manager)
             return False
         if local and is_main_frame and url.path() == "/desktop/exit":
             QTimer.singleShot(0, self.owner.close)
@@ -120,6 +126,15 @@ class DesktopWindow(FixedScaleWindow):
             profile.downloadRequested.connect(self.save_download)
             from desktop.operator.popup_video import PopupVideoBridge
             self.popup_video = PopupVideoBridge(self, app, ROOT / "frontend")
+
+    def open_deployment_manager(self):
+        if getattr(sys,"frozen",False):
+            program,args=sys.executable,["--deployment-manager"]
+        else:
+            program,args=sys.executable,["-m","desktop.launch","--deployment-manager"]
+        started,_=QProcess.startDetached(program,args,str(ROOT))
+        if not started:
+            QMessageBox.warning(self,"Backup & restore","Could not open the offline deployment manager.")
 
     def open_external_application(self,kind):
         names={"report_viewer":"ReportViewer","data_viewer":"DataViewer","user_manager":"UserManager"}
@@ -314,6 +329,9 @@ class DesktopWindow(FixedScaleWindow):
 
 
 def main():
+    if len(sys.argv)==2 and sys.argv[1]=="--deployment-manager":
+        from desktop.deployment_ui import run
+        return run(ROOT)
     if len(sys.argv)==3 and sys.argv[1]=="--self-test":
         from desktop.packaged_check import run
         return run(sys.argv[2])

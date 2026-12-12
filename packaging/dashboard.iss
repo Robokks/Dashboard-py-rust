@@ -30,6 +30,7 @@ Type: files; Name: "{userdesktop}\Dashboard Simulator.lnk"
 
 [Icons]
 Name: "{group}\Dashboard"; Filename: "{app}\Dashboard.exe"
+Name: "{group}\Backup and Restore"; Filename: "{app}\Dashboard.exe"; Parameters: "--deployment-manager"
 Name: "{userdesktop}\Dashboard"; Filename: "{app}\Dashboard.exe"
 Name: "{group}\Report Viewer"; Filename: "{app}\ReportViewer\ReportViewer.exe"
 Name: "{group}\Data Viewer"; Filename: "{app}\DataViewer\DataViewer.exe"
