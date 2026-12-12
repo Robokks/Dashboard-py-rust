@@ -32,6 +32,8 @@ class Manager(QDialog):
     def __init__(self,root):
         super().__init__()
         self.root=Path(root);self.job=None;self.verified=None
+        self._on_job_success=None
+        self._close_requested=False
         self.setWindowTitle("Dashboard | Backup & Restore Manager")
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True)
         self.resize(780,630)
@@ -88,11 +90,14 @@ class Manager(QDialog):
         button.clicked.connect(browse);form.addRow(label,row);return edit
     def invalidate(self):
         self.verified=None;self.restore.setEnabled(False)
-    def start(self,label,action,done):
+    def start(self,label,action,on_success):
         if self.job:return
+        self._close_requested=False
         self.tabs.setEnabled(False);self.log.clear();self.status.setText(label);self.progress.setRange(0,0)
-        self.cancel.setEnabled(True);self.close_button.setEnabled(False);self.return_dashboard.setEnabled(False)
-        job=Job(action,self);self.job=job;self.done=done
+        self.cancel.setEnabled(True);self.close_button.setEnabled(True);self.return_dashboard.setEnabled(False)
+        # QDialog.done(int) is a Qt virtual method. Never assign a job callback
+        # to self.done: reject(), Escape, and the title-bar X call that method.
+        job=Job(action,self);self.job=job;self._on_job_success=on_success
         job.message.connect(self.show_progress,Qt.ConnectionType.QueuedConnection)
         job.outcome.connect(self.job_outcome)
         job.finished.connect(self.job_finished)
@@ -111,7 +116,15 @@ class Manager(QDialog):
         ok,value=result
         self.status.setText("Completed" if ok else ("Cancelled — partial output removed" if str(value).startswith("Cancelled by user") else "Failed — no completed archive or project was published"))
         self.progress.setRange(0,1);self.progress.setValue(int(ok))
-        if ok:self.done(value)
+        callback=self._on_job_success
+        self._on_job_success=None
+        if ok:
+            try:
+                if callback is not None:callback(value)
+            except Exception as exc:
+                # The completed operation remains valid even if its summary
+                # cannot be rendered. Never strand the close controls.
+                self.log.appendPlainText("Operation completed; summary display failed: "+str(exc))
         else:
             # A modal message used to block Close and job_finished. Keep errors
             # in the visible log, leaving the manager available for retry/exit.
@@ -123,7 +136,11 @@ class Manager(QDialog):
     @Slot()
     def job_finished(self):
         job=self.job;self.job=None;self.tabs.setEnabled(True);self.cancel.setEnabled(False);self.close_button.setEnabled(True);self.return_dashboard.setEnabled(True)
+        self._on_job_success=None
         if job:job.deleteLater()
+        if self._close_requested:
+            self._close_requested=False
+            self.close()
     def activate_dashboard(self):
         if self.job:return
         # Activation only: never remotely stop a test or disconnect a PLC.
@@ -159,13 +176,18 @@ class Manager(QDialog):
         def done(result):
             folder,m=result;self.log.appendPlainText("RESTORE VERIFIED\n"+self.describe(m)+"\nRestored: "+str(folder)+"\nSet DASHBOARD_DATA to the selected data root before launching. Review commissioning/plc-connection.original.json. Remote DB restore and credentials are manual.")
         self.start("Restoring…",lambda progress:restore_backup(path,target,progress),done)
+    def _cancel_and_close(self):
+        self._close_requested=True
+        self.cancel_job()
+        self.status.setText("Closing — waiting for safe backup cleanup…")
+        self.close_button.setEnabled(False)
     def reject(self):
         if self.job:
-            self.status.setText("Backup operation active — use Cancel operation first.");return
+            self._cancel_and_close();return
         super().reject()
     def closeEvent(self,event):
         if self.job:
-            self.status.setText("Backup operation active — use Cancel operation first.");event.ignore();return
+            self._cancel_and_close();event.ignore();return
         super().closeEvent(event)
 
 def run(root):
