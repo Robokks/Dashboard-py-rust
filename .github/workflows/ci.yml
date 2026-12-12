@@ -91,7 +91,19 @@ jobs:
       - name: Dependency security audit
         id: dependency_audit
         if: ${{ !cancelled() && steps.qa_deps.outcome == 'success' }}
-        run: python -m pip_audit -r desktop/requirements.txt -f json -o qa-results/dependency-audit.json
+        shell: pwsh
+        run: |
+          python -m pip_audit -r desktop/requirements.txt -f json -o qa-results/dependency-audit.json
+          $auditExit = $LASTEXITCODE
+          if (Test-Path qa-results/dependency-audit.json) {
+            $audit = Get-Content qa-results/dependency-audit.json -Raw | ConvertFrom-Json
+            foreach ($dep in $audit.dependencies) {
+              foreach ($vuln in $dep.vulns) {
+                Write-Host "$($dep.name) $($dep.version): $($vuln.id) | fixes: $($vuln.fix_versions -join ', ')"
+              }
+            }
+          }
+          exit $auditExit
       - name: Static security audit
         id: static_audit
         if: ${{ !cancelled() && steps.qa_deps.outcome == 'success' }}
