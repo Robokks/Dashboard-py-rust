@@ -45,6 +45,7 @@ from .operator.fault_catalog import FaultCatalog, import_catalog
 from .recording.fault_history import date_bounds, history_row, capture_context, summarize_faults, observation_time
 from .operator.popup_workbook import MAX_BYTES as POPUP_MAX_BYTES, import_popups, template_csv, export_popups
 from .security.project_lock import ProjectLock
+from .security.demo_license import demo_mode, require_valid as require_demo_license
 from datetime import datetime
 from time import monotonic
 ROOT=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parents[1]))
@@ -93,6 +94,8 @@ class Runtime:
         self.recipe=None;self.sim_writes={}
         self.mapping_file=MappingDraft(folder("plc")/'sim-active-map.json',self.profile)
         connection=load_connection(folder("plc")/"plc-connection.json")
+        if demo_mode(ROOT) and (connection["engine"]!="internal" or os.getenv("DASHBOARD_VIRTUAL_PLC")=="1"):
+            raise RuntimeError("Demo edition supports the internal simulator only")
         self.running_connection=connection
         self.fault_scope=connection["engine"]+":"+str(connection["slmp"]["ip"])+":"+str(connection["slmp"]["port"])
         self.fault_observed=None;self.fault_gap=True
@@ -123,6 +126,7 @@ class Runtime:
         pending=database_connection.load(config_root,pending=True)
         self.db_config=pending or database_connection.load(config_root)
         self.backend=self.db_config["backend"]
+        if demo_mode(ROOT) and self.backend!="sqlite":raise RuntimeError("Demo edition requires local SQLite")
         self.store=await self.db(partial(open_storage,rollover_mb=self.db_config["rollover_mb"]),folder("database")/"sim.sqlite",self.backend)
         if self.backend=="sqlite":
             interrupted=await self.db(self.store.interrupt_open)
@@ -701,6 +705,7 @@ class Runtime:
         if errors:raise RuntimeError("One or more engines failed to close") from errors[0]
 @asynccontextmanager
 async def lifespan(app):
+    await asyncio.to_thread(require_demo_license,ROOT)
     app.state.runtime=Runtime()
     try:
         await app.state.runtime.start()
@@ -1003,6 +1008,7 @@ async def database_config(user=Depends(require_database_admin)):
 async def database_test(a:dict,user=Depends(require_database_admin)):
     try:
         candidate=database_connection.validate(a)
+        if demo_mode(ROOT) and candidate["backend"]!="sqlite":raise HTTPException(403,"Demo edition requires local SQLite")
         await asyncio.to_thread(database_connection.probe,candidate,sqlite_path=app.state.runtime.layout.folder("database")/"sim.sqlite")
         if candidate["backend"]!="sqlite":
             await asyncio.to_thread(database_connection.probe,candidate,read_only=True)
@@ -1015,6 +1021,7 @@ async def database_save(a:dict,user=Depends(require_database_admin)):
     # Network probes must not hold the PLC runtime lock.
     try:
         candidate=database_connection.validate(a)
+        if demo_mode(ROOT) and candidate["backend"]!="sqlite":raise HTTPException(403,"Demo edition requires local SQLite")
         await asyncio.to_thread(database_connection.probe,candidate,sqlite_path=r.layout.folder("database")/"sim.sqlite")
         if candidate["backend"]!="sqlite":
             await asyncio.to_thread(database_connection.probe,candidate,read_only=True)
@@ -1071,6 +1078,22 @@ async def save_shift_config(a:dict,user=Depends(require_shift_access)):
         except OSError:raise HTTPException(503,"Unable to save shift configuration") from None
         r.audit.add(user["name"],"shift schedule changed",rows)
         return {"shifts":rows,"current":r.shifts.current(),"timezone":"Asia/Kolkata"}
+
+from .configuration import features
+
+@app.get("/api/features")
+async def read_features(user=Depends(require("view"))):
+    return features.read(app.state.runtime.layout.folder("settings"))
+
+@app.put("/api/features")
+async def write_features(a:dict,user=Depends(require("configure"))):
+    if user["role"]!="Admin":raise HTTPException(403,"Administrator required")
+    r=app.state.runtime
+    async with r.lock:
+        try:value=features.save(r.layout.folder("settings"),a)
+        except ValueError as exc:raise HTTPException(400,str(exc)) from exc
+        r.audit.add(user["name"],"optional features updated",value)
+        return value
 
 @app.get("/api/settings")
 async def get_settings(user=Depends(require("configure"))):return app.state.runtime.settings.value
@@ -1359,6 +1382,7 @@ async def save_plc_connection_draft(a:dict,user=Depends(require("configure"))):
     r=app.state.runtime
     try:
         checked=validate_connection(a)
+        if demo_mode(ROOT) and checked["engine"]!="internal":raise HTTPException(403,"Demo edition supports the internal simulator only")
         if checked["engine"]=="real_slmp" and user["role"]!="Admin":
             raise HTTPException(403,"Administrator approval required for real PLC settings")
         async with r.lock:
@@ -1377,6 +1401,7 @@ async def update_plc_connection(a:dict,user=Depends(require("configure"))):
         try:
             a=dict(a);a.pop("confirm_real_map",None)
             checked=validate_connection(a)
+            if demo_mode(ROOT) and checked["engine"]!="internal":raise HTTPException(403,"Demo edition supports the internal simulator only")
             if checked["engine"]=="real_slmp":
                 if user["role"]!="Admin":raise HTTPException(403,"Administrator approval required for real PLC mode")
                 # Network configuration is independent of the hardware tag map.
@@ -1572,6 +1597,8 @@ async def report_query(a:dict,user=Depends(require("reports"))):
 
 @app.post("/api/reports/nlp")
 async def report_nlp(a:dict,user=Depends(require("reports"))):
+    if not features.read(app.state.runtime.layout.folder("settings"))["nlp_enabled"]:
+        raise HTTPException(403,"Report NLP is disabled by the administrator")
     try:return press_reports.interpret(a.get("query"),a.get("previous"))
     except (ValueError,TypeError,AttributeError) as e:raise HTTPException(400,"Invalid report request: "+str(e)) from e
 

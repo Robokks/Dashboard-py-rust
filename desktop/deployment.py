@@ -57,9 +57,13 @@ def regular_file(path):
     return path
 
 
-def walk_files(root):
-    for directory, dirs, files in os.walk(root,followlinks=False):
+def walk_files(root, skip_top=(), progress=lambda message:None):
+    def fail(error):raise error
+    for directory, dirs, files in os.walk(root,followlinks=False,onerror=fail):
         base=Path(directory)
+        if base==root:dirs[:]=[name for name in dirs if name not in skip_top]
+        dirs[:]=[name for name in dirs if name!="__pycache__" and not name.startswith(".deployment-")]
+        progress("Scanning: "+str(base))
         for name in dirs:
             p=base/name
             if p.is_symlink() or getattr(p.stat(),"st_file_attributes",0)&getattr(stat,"FILE_ATTRIBUTE_REPARSE_POINT",1024):
@@ -71,7 +75,7 @@ def walk_files(root):
 
 def omitted(path):
     name=path.name.lower()
-    return (name=="initial-admin-password.txt" or name.endswith((".lock",".tmp","-wal","-shm","-journal"))
+    return (name in ("initial-admin-password.txt","demo-license-public.pem") or name.endswith((".dpapi",".lock",".tmp","-wal","-shm","-journal"))
             or ".pending" in path.parts or "__pycache__" in path.parts)
 
 
@@ -84,14 +88,25 @@ def popup_paths(settings):
         # The content.path above is the authoritative source.
 
 
-def sqlite_snapshot(source, target):
-    with closing(sqlite3.connect(source.resolve().as_uri()+"?mode=ro",uri=True)) as src, closing(sqlite3.connect(target)) as dst:
-        src.backup(dst)
+def sqlite_snapshot(source, target, progress=lambda message:None):
+    from time import monotonic
+    busy_since=None
+    def update(status,remaining,total):
+        nonlocal busy_since
+        if status in (sqlite3.SQLITE_BUSY,sqlite3.SQLITE_LOCKED):
+            if busy_since is None:busy_since=monotonic()
+            if monotonic()-busy_since>10:raise RuntimeError("SQLite is busy; close all applications")
+        else:busy_since=None
+        progress(f"Database snapshot: {source.name} · {total-remaining}/{total} pages")
+    with closing(sqlite3.connect(source.resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as src, closing(sqlite3.connect(target,timeout=5)) as dst:
+        src.backup(dst,pages=256,progress=update,sleep=.05)
+        db_progress=lambda:(progress("Checking SQLite integrity: "+source.name),0)[1]
+        dst.set_progress_handler(db_progress,100000)
         if dst.execute("PRAGMA integrity_check").fetchone()[0]!="ok":
             raise ValueError("SQLite integrity failure: "+source.name)
 
 
-def verify_sqlite_catalog(folder):
+def verify_sqlite_catalog(folder, progress=lambda message:None):
     master=folder/"sim.sqlite"
     with closing(sqlite3.connect(master.resolve().as_uri()+"?mode=ro",uri=True)) as db:
         tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -107,8 +122,10 @@ def verify_sqlite_catalog(folder):
                 raise ValueError("Invalid performance database reference")
             shard=folder/(name+".sqlite")
             regular_file(shard)
+            progress("Checking performance references: "+name)
             with closing(sqlite3.connect(shard.resolve().as_uri()+"?mode=ro",uri=True)) as rows:
-                for request,test,captured in db.execute("SELECT request,test_id,captured FROM gp_reference WHERE database_name=?",(name,)):
+                for index,(request,test,captured) in enumerate(db.execute("SELECT request,test_id,captured FROM gp_reference WHERE database_name=?",(name,)),1):
+                    if index%256==0:progress(f"Checking {name}: {index} records")
                     if rows.execute("SELECT test_id,captured FROM report WHERE request=?",(request,)).fetchone()!=(test,captured):
                         raise ValueError("Missing or mismatched performance record: "+name)
 
@@ -140,7 +157,11 @@ def create_backup(project, destination, mode, app_root, *, extra_folder=None, se
         # Preserve the source layout and all engineering files; exclude prior backup
         # archives, process locks, SQLite sidecars (captured by SQLite backup API).
         log_names={settings[k]["folder"] for k in ("regular","critical")}
-        for path in walk_files(project):
+        skip={"backups","engineering_exports"}
+        if mode=="configuration":skip.update({"logs","reports","audit","database"} if layout.organized else log_names|{"reports"})
+        if mode=="database":skip.update({"logs","reports","audit","configuration","security","inputs","media","diagnostics","commissioning","native_database_backup"}|log_names)
+        scan_root=layout.folder("database") if mode=="database" else project
+        for path in walk_files(scan_root,skip_top=skip,progress=progress):
             rel=path.relative_to(project)
             if rel.parts[0] in ("backups","engineering_exports") or omitted(rel) or rel.name=="profile-definition.json":continue
             is_db=(path.parent==layout.folder("database") and (path.name=="sim.sqlite" or (path.name.startswith("general_performance_") and path.suffix==".sqlite")))
@@ -206,13 +227,13 @@ def create_backup(project, destination, mode, app_root, *, extra_folder=None, se
             folder=Path(folder).resolve()
             if not folder.is_dir() or folder.is_relative_to(project) or project.is_relative_to(folder) or destination.is_relative_to(folder):
                 raise ValueError("Select a separate input folder outside the project and backup destination")
-            files=[p for p in walk_files(folder) if not omitted(p.relative_to(folder))]
+            files=[p for p in walk_files(folder,progress=progress) if not omitted(p.relative_to(folder))]
             if not files:raise ValueError("Selected input folder is empty")
             for path in files:add(prefix+"/"+path.relative_to(folder).as_posix(),path)
         if mode!="configuration" and db["backend"]=="sqlite":
             master="project/"+(layout.folder("database").relative_to(project)/"sim.sqlite").as_posix()
             if master not in entries:raise ValueError("Master SQLite database not found")
-            verify_sqlite_catalog(layout.folder("database"))
+            verify_sqlite_catalog(layout.folder("database"),progress)
         if not entries or len(entries)+len(generated)>MAX_ENTRIES:raise ValueError("Invalid number of backup files")
         records={}
         with tempfile.TemporaryDirectory(dir=destination.parent,prefix=".deployment-db-") as td, ZipFile(pending,"x",compression=ZIP_DEFLATED,compresslevel=3,allowZip64=True) as archive:
@@ -222,11 +243,12 @@ def create_backup(project, destination, mode, app_root, *, extra_folder=None, se
                 before=source.stat()
                 if name.startswith("project/") and source.suffix.lower()==".sqlite":
                     path=Path(td)/"snapshot.sqlite"
-                    sqlite_snapshot(source,path)
+                    sqlite_snapshot(source,path,progress)
                 h=hashlib.sha256();size=0
                 with path.open("rb") as stream, archive.open(name,"w",force_zip64=True) as out:
                     for block in iter(lambda:stream.read(CHUNK),b""):
                         h.update(block);out.write(block);size+=len(block)
+                        progress(f"Backing up {index}/{len(entries)}: {name} · {size/1048576:,.1f} MB")
                 after=source.stat()
                 if path!=source:path.unlink()
                 if (before.st_size,before.st_mtime_ns)!=(after.st_size,after.st_mtime_ns):
@@ -244,6 +266,7 @@ def create_backup(project, destination, mode, app_root, *, extra_folder=None, se
         progress("Verifying archive checksums…")
         verify_backup(pending,progress=progress)
         if destination.exists():raise FileExistsError("Backup already exists")
+        progress("Publishing verified archive")
         pending.rename(destination)
         return manifest
     finally:
@@ -292,6 +315,7 @@ def verify_backup(path, progress=lambda message:None):
             with archive.open(name) as src:
                 for block in iter(lambda:src.read(CHUNK),b""):
                     h.update(block);size+=len(block)
+                    progress(f"Verifying {index}/{len(m['files'])}: {name} · {size/1048576:,.1f} MB")
             if size!=item["size"] or h.hexdigest()!=item["sha256"]:
                 raise ValueError("Checksum mismatch: "+name)
         return m
@@ -328,12 +352,13 @@ def restore_backup(path, data_root, progress=lambda message:None):
                 with archive.open(member) as source,out.open("xb") as dst:
                     for block in iter(lambda:source.read(CHUNK),b""):
                         dst.write(block);h.update(block);size+=len(block)
+                        progress(f"Restoring {index}/{len(m['files'])}: {member} · {size/1048576:,.1f} MB")
                 if size!=item["size"] or h.hexdigest()!=item["sha256"]:raise ValueError("Restore checksum mismatch: "+member)
                 if member.startswith("project/") and out.suffix.lower()==".sqlite":
                     with closing(sqlite3.connect(out.resolve().as_uri()+"?mode=ro",uri=True)) as db:
                         if db.execute("PRAGMA integrity_check").fetchone()[0]!="ok":raise ValueError("Restored SQLite integrity failure: "+member)
         if m["backend"]=="sqlite" and m["mode"]!="configuration":
-            verify_sqlite_catalog(stage/"database" if m["organized"] else stage)
+            verify_sqlite_catalog(stage/"database" if m["organized"] else stage,progress)
         if m["organized"]:(stage/MARKER).write_text("1\n",encoding="utf8")
         if m["mode"]!="database":
             layout=DataLayout(stage,m["organized"])
@@ -373,6 +398,7 @@ def restore_backup(path, data_root, progress=lambda message:None):
                 original.write_text(json.dumps(connection,indent=2),encoding="utf8")
             save_connection(connection_path,{**connection,"engine":"internal"})
         if target.exists():raise FileExistsError("Destination appeared during restore")
+        progress("Publishing verified restored project")
         stage.rename(target)
         return target,m
     finally:

@@ -10,10 +10,12 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from desktop.configuration.profile import load_profile
+from desktop.configuration import features
 from desktop.configuration.data_layout import DataLayout, MARKER
 from desktop.security.auth import Accounts
 from desktop.security.audit import Audit
 from desktop.security.project_lock import ProjectLock
+from desktop.security.demo_license import require_valid as require_demo_license, demo_mode
 from desktop.storage import open_storage
 from desktop.storage.connection import load as load_database
 from desktop.recording import viewers, press_reports, report_exports, report_paths
@@ -30,6 +32,7 @@ def create_app(kind, native_session=None):
     cookie="dynaspede_"+kind
     @asynccontextmanager
     async def lifespan(app):
+        require_demo_license(ROOT)
         profile=load_profile(ROOT)
         root=Path(os.getenv("DASHBOARD_DATA",str(Path.home()/".dashboard-sim")))/profile["id"]
         if not root.is_dir():raise RuntimeError("Initialize the project with Dashboard first")
@@ -37,6 +40,7 @@ def create_app(kind, native_session=None):
         if marker.exists() and marker.read_text(encoding="utf8").strip()!="1":
             raise RuntimeError("Unknown project data layout")
         layout=DataLayout(root,marker.exists())
+        if demo_mode(ROOT) and load_database(layout.folder("settings"))["backend"]!="sqlite":raise RuntimeError("Demo edition requires local SQLite")
         if not (layout.folder("security")/"accounts.json").is_file():
             raise RuntimeError("Initialize the project with Dashboard first")
         app.state.layout=layout
@@ -158,6 +162,9 @@ def create_app(kind, native_session=None):
         def delete(body:dict,user=Depends(require)):return change("delete",body,user)
 
     if kind=="report_viewer":
+        @app.get("/api/features")
+        def read_features(user=Depends(require)):
+            return features.read(app.state.layout.folder("settings"))
         def read(method,*args):
             # Reopen on each request so backend changes are picked up without
             # keeping a stale connection. SQLite handles are thread-local.
@@ -187,6 +194,8 @@ def create_app(kind, native_session=None):
             except ValueError as e:raise HTTPException(400,str(e)) from e
         @app.post("/api/reports/nlp")
         def report_nlp(a:dict,user=Depends(require)):
+            if not features.read(app.state.layout.folder("settings"))["nlp_enabled"]:
+                raise HTTPException(403,"Report NLP is disabled by the administrator")
             try:return press_reports.interpret(a.get("query"),a.get("previous"))
             except (ValueError,TypeError,AttributeError) as e:raise HTTPException(400,"Invalid report request: "+str(e)) from e
         @app.post("/api/reports/bulk/{fmt}")

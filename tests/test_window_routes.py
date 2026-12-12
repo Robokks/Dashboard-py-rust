@@ -30,6 +30,12 @@ def test_window_permissions_and_navigation(tmp_path, monkeypatch):
         assert client.put("/api/sequence-ids",json=catalog).json()["restart_required"]
         assert client.get("/api/sequence-ids").json()["catalog"]==catalog
         assert client.get("/api/sequence-ids/export").status_code==200
+        assert client.get("/api/features").json()=={"nlp_enabled":True}
+        assert client.put("/api/features",json={"nlp_enabled":False}).status_code==200
+        assert client.post("/api/reports/nlp",json={"query":"show today"}).status_code==403
+        assert client.put("/api/features",json={"nlp_enabled":True}).status_code==200
+        assert client.post("/api/reports/nlp",json={"query":"show today"}).status_code==200
+        assert client.put("/api/features",json={"nlp_enabled":"false"}).status_code==400
         before=client.get("/api/settings").json()
         changed={k:v for k,v in before["barcode"].items() if k!="mapping"}
         changed["baud"]=19200
@@ -56,6 +62,7 @@ def test_window_permissions_and_navigation(tmp_path, monkeypatch):
         assert client.post("/api/operator-selection",json={"id":"QA01"}).status_code==200
         for tool in ("download","settings","barcode","profiles","popups","tags","reports","logs","users","sim","sequence_ids","backup"):
             assert client.get("/tools/"+tool).status_code==403
+        assert client.put("/api/features",json={"nlp_enabled":False}).status_code==403
         assert client.get("/api/sequence-ids").status_code==403
         assert client.get("/tools/diag").status_code==403
         assert client.get("/tools/fault").status_code==200

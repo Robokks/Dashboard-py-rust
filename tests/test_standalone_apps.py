@@ -70,6 +70,19 @@ def test_report_query_nlp_and_bulk(project):
         assert c.post("/api/reports/query",json={"filters":{"sql":"select *"}}).status_code==400
 
 
+def test_nlp_optional_in_independent_report_viewer(project):
+    from desktop.configuration import features
+    root,_=project
+    with TestClient(create_app("report_viewer")) as c:
+        assert sign_in(c,"reader","test-reader-password").status_code==200
+        assert c.get("/api/features").json()=={"nlp_enabled":True}
+        features.save(root,{"nlp_enabled":False})
+        assert c.get("/api/features").json()=={"nlp_enabled":False}
+        assert c.post("/api/reports/nlp",json={"query":"Find serial 001"}).status_code==403
+        assert c.post("/api/reports/query",json={"filters":{"serial":"001"}}).status_code==200
+        features.save(root,{"nlp_enabled":True})
+        assert c.post("/api/reports/nlp",json={"query":"Find serial 001"}).status_code==200
+
 def test_report_http_injection_rejected_or_literal(project):
     root,uid=project
     with TestClient(create_app("report_viewer")) as c:

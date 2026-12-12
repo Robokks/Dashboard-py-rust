@@ -33,7 +33,7 @@ def run(destination):
     result={"ok":False}
     try:
         with tempfile.TemporaryDirectory(prefix="dashboard-package-qa-") as temp:
-            for name in ("DASHBOARD_CORE","DASHBOARD_DATABASE_URL","DASHBOARD_PROFILE_DIR"):
+            for name in ("DASHBOARD_CORE","DASHBOARD_DATABASE_URL","DASHBOARD_PROFILE_DIR","DASHBOARD_VIRTUAL_PLC"):
                 os.environ.pop(name,None)
             os.environ.update(DASHBOARD_DATA=temp,DASHBOARD_PROFILE="seal-press-demo",
                 DASHBOARD_DB_BACKEND="sqlite",DASHBOARD_IPC="grpc",DASHBOARD_AUTO_COMMANDS="0",

@@ -10,3 +10,7 @@ build/
 .graphy/
 qa-graphy/
 qa-results/
+
+config/demo-license-public.pem
+*.private.pem
+*.dpapi

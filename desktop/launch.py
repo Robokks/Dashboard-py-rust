@@ -128,6 +128,11 @@ class DesktopWindow(FixedScaleWindow):
             self.popup_video = PopupVideoBridge(self, app, ROOT / "frontend")
 
     def open_deployment_manager(self):
+        # Detached process owns activation; keep Dashboard non-blocking.
+        # Repeated clicks while the first process starts are coalesced.
+        if getattr(self.root,"_deployment_launch_pending",False):return
+        self.root._deployment_launch_pending=True
+        QTimer.singleShot(1500,lambda:setattr(self.root,"_deployment_launch_pending",False))
         if getattr(sys,"frozen",False):
             program,args=sys.executable,["--deployment-manager"]
         else:
@@ -329,6 +334,8 @@ class DesktopWindow(FixedScaleWindow):
 
 
 def main():
+    from desktop.security.demo_license import demo_mode
+    if demo_mode(ROOT):os.environ.setdefault("DASHBOARD_DATA",str(Path.home()/".dashboard-demo"))
     if len(sys.argv)==2 and sys.argv[1]=="--deployment-manager":
         from desktop.deployment_ui import run
         return run(ROOT)
@@ -341,7 +348,13 @@ def main():
         stream=(log_root/"desktop-startup.log").open("a",encoding="utf8",buffering=1)
         sys.stdout=sys.stderr=stream
     qt = QApplication(sys.argv)
-    qt.setApplicationName("Dashboard")
+    from desktop.security.license_ui import prepare as prepare_license, monitor as monitor_license
+    try:
+        licence=prepare_license(ROOT,force="--demo-license" in sys.argv)
+        if "--demo-license" in sys.argv:return 0
+    except Exception as exc:
+        QMessageBox.critical(None,"Demo licence",str(exc));return 1
+    qt.setApplicationName("Dashboard"+(" Demo" if licence else ""))
     qt.setApplicationDisplayName("Dashboard")
     qt.setWindowIcon(dashboard_icon())
     qt.setOrganizationName("Dynaspede")
@@ -415,7 +428,9 @@ def main():
             qt.processEvents()
             time.sleep(.016)
         view.showMaximized()
+        if licence:view.setWindowTitle("Dashboard — DEMO")
         splash.close()
+        licence_timer=monitor_license(qt,licence,view)
         qt.exec()
     except Exception as exc:
         if splash:

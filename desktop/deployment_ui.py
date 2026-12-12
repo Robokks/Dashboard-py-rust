@@ -2,8 +2,10 @@
 import sys
 import os
 from datetime import datetime
+from time import monotonic
 from pathlib import Path
-from PySide6.QtCore import QThread, Signal, Slot
+from PySide6.QtCore import QThread, Signal, Slot, Qt, QTimer
+from .security.native_instance import InstanceGate, foreground
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QVBoxLayout,
     QHBoxLayout, QFormLayout, QLabel, QLineEdit, QPushButton, QComboBox,
     QTabWidget, QWidget, QPlainTextEdit, QMessageBox, QProgressBar)
@@ -15,7 +17,14 @@ class Job(QThread):
     def __init__(self,action,parent):
         super().__init__(parent);self.action=action
     def run(self):
-        try:self.outcome.emit((True,self.action(self.message.emit)))
+        last=0.0
+        def progress(message):
+            nonlocal last
+            if self.isInterruptionRequested():raise InterruptedError("Cancelled by user; incomplete output discarded")
+            now=monotonic()
+            if now-last>=.25:
+                self.message.emit(message);last=now
+        try:self.outcome.emit((True,self.action(progress)))
         except Exception as exc:self.outcome.emit((False,str(exc)))
 
 class Manager(QDialog):
@@ -23,6 +32,7 @@ class Manager(QDialog):
         super().__init__()
         self.root=Path(root);self.job=None;self.verified=None
         self.setWindowTitle("Dashboard | Backup & Restore Manager")
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True)
         self.resize(780,630)
         self.setStyleSheet("QDialog {background:#edf2f6;color:#20364b} QLabel {color:#20364b} QLineEdit,QComboBox,QPlainTextEdit {background:white;color:#20364b;border:1px solid #aebfce;border-radius:4px;padding:6px} QPushButton {padding:7px 14px;border:1px solid #9cb0c2;border-radius:4px;background:white;color:#20364b} QPushButton:disabled {color:#9aa6b0} QPushButton#primary {background:#155b94;color:white;font-weight:600} QTabBar::tab {padding:10px 24px}")
         outer=QVBoxLayout(self)
@@ -59,13 +69,19 @@ class Manager(QDialog):
         self.status=QLabel("Ready");outer.addWidget(self.status)
         self.progress=QProgressBar();self.progress.setRange(0,1);self.progress.setValue(0);outer.addWidget(self.progress)
         self.log=QPlainTextEdit();self.log.setReadOnly(True);self.log.document().setMaximumBlockCount(400);outer.addWidget(self.log,1)
-        close=QPushButton("Close");close.clicked.connect(self.close);outer.addWidget(close)
+        footer=QHBoxLayout()
+        self.cancel=QPushButton("Cancel operation");self.cancel.setEnabled(False)
+        self.cancel.clicked.connect(self.cancel_job);footer.addWidget(self.cancel)
+        self.close_button=QPushButton("Close");self.close_button.clicked.connect(self.close);footer.addWidget(self.close_button)
+        outer.addLayout(footer)
     def path_row(self,form,label,default,kind):
         row=QHBoxLayout();edit=QLineEdit(default);row.addWidget(edit,1);button=QPushButton("Browse…");row.addWidget(button)
         def browse():
-            if kind=="folder":value=QFileDialog.getExistingDirectory(self,label,edit.text() or str(Path.home()))
-            elif kind=="save":value,_=QFileDialog.getSaveFileName(self,label,edit.text(),"ZIP archive (*.zip)")
-            else:value,_=QFileDialog.getOpenFileName(self,label,edit.text(),"ZIP archive (*.zip)")
+            # Qt dialog avoids blocked Windows Explorer shell extensions.
+            opts=QFileDialog.Option.DontUseNativeDialog
+            if kind=="folder":value=QFileDialog.getExistingDirectory(self,label,edit.text() or str(Path.home()),opts|QFileDialog.Option.ShowDirsOnly)
+            elif kind=="save":value,_=QFileDialog.getSaveFileName(self,label,edit.text(),"ZIP archive (*.zip)",options=opts)
+            else:value,_=QFileDialog.getOpenFileName(self,label,edit.text(),"ZIP archive (*.zip)",options=opts)
             if value:edit.setText(value)
         button.clicked.connect(browse);form.addRow(label,row);return edit
     def invalidate(self):
@@ -73,23 +89,34 @@ class Manager(QDialog):
     def start(self,label,action,done):
         if self.job:return
         self.tabs.setEnabled(False);self.log.clear();self.status.setText(label);self.progress.setRange(0,0)
+        self.cancel.setEnabled(True);self.close_button.setEnabled(False)
         job=Job(action,self);self.job=job;self.done=done
-        job.message.connect(self.log.appendPlainText)
+        job.message.connect(self.show_progress,Qt.ConnectionType.QueuedConnection)
         job.outcome.connect(self.job_outcome)
         job.finished.connect(self.job_finished)
         job.start()
+    @Slot(str)
+    def show_progress(self,message):
+        self.status.setText(message if len(message)<=110 else message[:55]+"…"+message[-52:])
+        self.status.setToolTip(message);self.log.appendPlainText(message)
+    @Slot()
+    def cancel_job(self):
+        if self.job:
+            self.job.requestInterruption();self.cancel.setEnabled(False)
+            self.status.setText("Cancelling safely…")
     @Slot(object)
     def job_outcome(self,result):
         ok,value=result
-        self.status.setText("Completed" if ok else "Failed — no completed archive or project was published")
+        self.status.setText("Completed" if ok else ("Cancelled — partial output removed" if str(value).startswith("Cancelled by user") else "Failed — no completed archive or project was published"))
         self.progress.setRange(0,1);self.progress.setValue(int(ok))
         if ok:self.done(value)
         else:
             self.log.appendPlainText(str(value))
-            QMessageBox.warning(self,"Deployment operation failed",str(value))
+            if not str(value).startswith("Cancelled by user"):
+                QMessageBox.warning(self,"Deployment operation failed",str(value))
     @Slot()
     def job_finished(self):
-        job=self.job;self.job=None;self.tabs.setEnabled(True)
+        job=self.job;self.job=None;self.tabs.setEnabled(True);self.cancel.setEnabled(False);self.close_button.setEnabled(True)
         if job:job.deleteLater()
     def describe(self,m):
         size=sum(x["size"] for x in m["files"].values())
@@ -126,6 +153,31 @@ class Manager(QDialog):
 def run(root):
     qt=QApplication.instance() or QApplication([sys.argv[0]])
     qt.setApplicationName("Dashboard Backup & Restore")
-    window=Manager(root)
-    window.show()
-    return qt.exec()
+    # One manager per Windows user, regardless of selected project.
+    window=None
+    def handle(message):
+        if message.get("op")=="activate":
+            QTimer.singleShot(0,lambda:foreground(window))
+            return {"ok":True}
+        return {"ok":False}
+    gate=InstanceGate("deployment-manager","backup-restore",handle)
+    mutex=None;kernel=None
+    try:
+        if not gate.enter():return 0
+        if os.name=="nt":
+            import ctypes
+            kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+            kernel.CreateMutexW.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_wchar_p]
+            kernel.CreateMutexW.restype=ctypes.c_void_p
+            kernel.CloseHandle.argtypes=[ctypes.c_void_p]
+            mutex=kernel.CreateMutexW(None,0,"Local\\Dynaspede_backup_restore")
+            if not mutex or ctypes.get_last_error()==183:raise RuntimeError("Backup manager already running")
+        window=Manager(root)
+        window.show()
+        QTimer.singleShot(0,lambda:foreground(window))
+        return qt.exec()
+    except Exception as exc:
+        QMessageBox.critical(None,"Backup & Restore",str(exc));return 1
+    finally:
+        if mutex and kernel:kernel.CloseHandle(mutex)
+        gate.close()

@@ -114,3 +114,23 @@ def test_remote_requires_native_backup(tmp_path,monkeypatch):
     native=tmp_path/"native";native.mkdir();(native/"master.sql").write_text("-- DBA backup");(native/"performance.sql").write_text("-- DBA backup")
     m=create_backup(project,tmp_path/"remote.zip","database",ROOT,server_backup=native)
     assert m["backend"]=="mysql" and len(m["files"])==2
+
+def test_cancelled_backup_never_publishes(tmp_path,monkeypatch):
+    monkeypatch.setenv("DASHBOARD_DB_BACKEND","sqlite")
+    project,_=fixture_project(tmp_path,True)
+    path=tmp_path/"cancel.zip"
+    def cancel(message):
+        if message.startswith("Backing up"):raise InterruptedError("cancel")
+    with pytest.raises(InterruptedError):
+        create_backup(project,path,"complete",ROOT,progress=cancel)
+    assert not path.exists()
+    assert not list(tmp_path.glob("*.pending"))
+
+def test_configuration_does_not_scan_prior_archives(tmp_path,monkeypatch):
+    monkeypatch.setenv("DASHBOARD_DB_BACKEND","sqlite")
+    project,layout=fixture_project(tmp_path,True)
+    old=layout.folder("backups")/"old";old.mkdir()
+    (old/"large.zip").write_bytes(b"old backup")
+    seen=[]
+    create_backup(project,tmp_path/"new.zip","configuration",ROOT,progress=seen.append)
+    assert not any("Scanning:" in line and "backups" in line for line in seen)

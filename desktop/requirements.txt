@@ -18,3 +18,4 @@ psutil>=5.9,<8
 wsproto>=1.2,<2
 grpcio>=1.66,<2
 protobuf>=5.28,<8
+cryptography>=44,<50

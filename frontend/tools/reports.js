@@ -216,5 +216,12 @@ $('demoToggle').onclick=()=>{if(busy)return;summaryReturn=null;rows=[];selected=
 $('reportExcel').onclick=()=>exportFile('xlsx').catch(warn);$('reportPdf').onclick=()=>exportFile('pdf').catch(warn);$('reportPrint').onclick=printReport;
 $('nlpForm').onsubmit=async e=>{e.preventDefault();closeSuggestions();if(busy||filterPending)return;assistantBusy=true;busy=true;controls();$('error').textContent='';$('nlpStatus').textContent='Interpreting request…';try{const d=await api('/api/reports/nlp','POST',{query:$('nlpQuery').value,previous:{filters:activeFilters,mode}});const oldMode=mode;$('nlpStatus').textContent='Recognized: '+d.mode+' · '+(Object.entries(d.filters).map(([k,v])=>filterLabel(k,v)).join(' · ')||'All tests');if(!d.reuse||oldMode!==d.mode||!rows.length||mode!=='reports'&&!summaryData){if(!await search(d.filters,d.mode)){$('nlpStatus').textContent='Request failed — previous results retained';return}setFilters(d.filters)}else{setFilters(d.filters);showPresentation()}for(const action of d.actions){if(action==='print'){if(mode==='reports'&&rows.length>1&&!d.reuse){await exportFile('pdf','all');$('nlpStatus').textContent+=' · Multiple reports: open PDF for printing'}else printReport()}else await exportFile(action,d.reuse?'selected':'all')} $('nlpStatus').textContent+=' · '+rows.length+' matches'}catch(err){warn(err);$('nlpStatus').textContent='Unable to complete request: '+err.message}finally{assistantBusy=false;busy=false;controls()}};
 await applicationSession();
+async function refreshNlpPolicy(){
+    let enabled=false;
+    try{enabled=(await api('/api/features')).nlp_enabled===true}catch{}
+    $('askAI').hidden=!enabled;$('assistantHelp').hidden=!enabled;
+    if(!enabled){$('assistantPanel').hidden=true;showAssistantHelp(false);$('askAI').setAttribute('aria-expanded','false')}
+}
+await refreshNlpPolicy();setInterval(refreshNlpPolicy,3000);
 document.title='Report Viewer | SML Mahindra';
 try{const history=await api('/api/reports');if(history.length){const now=new Date();const local=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);const p=Object.fromEntries(local.map(x=>[x.type,x.value]));$('fromDate').value=p.year+'-'+p.month+'-01';$('toDate').value=p.year+'-'+p.month+'-'+p.day}await search()}catch(e){warn(e)}

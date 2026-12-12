@@ -88,6 +88,8 @@ def activate_existing(window,delegation):
         window.open_session(delegation)
 
 def main(kind=None):
+    from desktop.security.demo_license import demo_mode
+    if demo_mode(ROOT):os.environ.setdefault("DASHBOARD_DATA",str(Path.home()/".dashboard-demo"))
     if kind is None:
         parser=argparse.ArgumentParser()
         parser.add_argument("application",choices=APPS)
@@ -99,6 +101,10 @@ def main(kind=None):
         stream=(folder/(kind+"-startup.log")).open("a",encoding="utf8",buffering=1)
         sys.stdout=sys.stderr=stream
     qt=QApplication([sys.argv[0]])
+    from desktop.security.license_ui import prepare as prepare_license, monitor as monitor_license
+    try:licence=prepare_license(ROOT)
+    except Exception as exc:
+        QMessageBox.critical(None,"Demo licence",str(exc));return 1
     qt.setApplicationName(title)
     qt.setOrganizationName("Dynaspede")
     qt.setWindowIcon(QIcon(str(ROOT/"frontend/dashboard-icon.svg")))
@@ -137,6 +143,7 @@ def main(kind=None):
         window=Window(port,title)
         window.open_session(delegation)
         window.showMaximized()
+        licence_timer=monitor_license(qt,licence,window)
         return qt.exec()
     except Exception as exc:
         QMessageBox.critical(None,title,str(exc))

@@ -188,3 +188,10 @@ try {
 } finally { setBusy(false); }
 
 if($('databaseConfig')){try{const user=await api('/api/me');$('databaseConfig').hidden=user.role!=='Admin';$('databaseConfig').onclick=()=>window.open('/tools/database','database-config','popup,width=780,height=560')}catch{}}
+
+if($('optionalFeatures')){
+ try{const user=await api('/api/me');$('optionalFeatures').hidden=user.role!=='Admin'}catch{}
+ $('optionalFeatures').onclick=async()=>{try{const value=await api('/api/features');$('nlpEnabled').checked=value.nlp_enabled;$('featureStatus').textContent='';$('featureDialog').showModal()}catch(e){setStatus(e.message,'error')}};
+ $('featureCancel').onclick=()=>$('featureDialog').close();
+ $('featureSave').onclick=async()=>{const btn=$('featureSave');btn.disabled=true;try{await api('/api/features','PUT',{nlp_enabled:$('nlpEnabled').checked});$('featureStatus').textContent='Saved. Report Viewer updates automatically.'}catch(e){$('featureStatus').textContent=e.message}finally{btn.disabled=false}};
+}
