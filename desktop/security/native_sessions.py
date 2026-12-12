@@ -8,7 +8,7 @@ import secrets
 import time
 
 VIEWERS={"report_viewer":("reports","reports"),"data_viewer":("logs","logs")}
-TOOLS={**VIEWERS,"user_manager":("users","users")}
+TOOLS={**VIEWERS,"user_manager":("users","users"),"backup_restore":("backup","backup")}
 
 class DashboardDelegation:
     def __init__(self,accounts):

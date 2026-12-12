@@ -46,6 +46,9 @@ for(const button of document.querySelectorAll('[data-tool]')){
     button.addEventListener('click',()=>{
         const tool=button.dataset.tool;
         const external={reports:'report_viewer',logs:'data_viewer',users:'user_manager'};
+        if(window.dashboardNative===true&&tool==='backup'){
+            location.assign('/desktop/deployment-manager');return;
+        }
         if(window.dashboardNative===true&&external[tool]){
             location.assign('/desktop/open-application/'+external[tool]);return;
         }

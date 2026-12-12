@@ -136,7 +136,10 @@ def create_backup(project, destination, mode, app_root, *, extra_folder=None, se
     if destination.is_relative_to(project) or destination.exists() or destination.suffix.lower()!=".zip":
         raise ValueError("Choose a new ZIP file outside the project directory")
     if not destination.parent.is_dir():raise ValueError("Backup destination folder does not exist")
-    lock=ProjectLock(project);lock.acquire()
+    lock=ProjectLock(project)
+    try:lock.acquire()
+    except RuntimeError as exc:
+        raise RuntimeError("Project is in use. Finish the test safely, exit Dashboard and close all viewers, then retry backup. Do not delete the project lock.") from exc
     pending=destination.with_name("."+destination.name+"."+uuid4().hex+".pending")
     try:
         cfg=layout.folder("settings")

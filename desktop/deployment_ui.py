@@ -5,7 +5,7 @@ from datetime import datetime
 from time import monotonic
 from pathlib import Path
 from PySide6.QtCore import QThread, Signal, Slot, Qt, QTimer
-from .security.native_instance import InstanceGate, foreground
+from .security.native_instance import InstanceGate, foreground, request_local
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QVBoxLayout,
     QHBoxLayout, QFormLayout, QLabel, QLineEdit, QPushButton, QComboBox,
     QTabWidget, QWidget, QPlainTextEdit, QMessageBox, QProgressBar)
@@ -39,7 +39,7 @@ class Manager(QDialog):
         outer=QVBoxLayout(self)
         heading=QLabel("<h2>Production deployment backup</h2><p>Dynaspede · Offline project migration and recovery</p>")
         outer.addWidget(heading)
-        note=QLabel("Close Dashboard, Report Viewer, Data Viewer and User Manager before taking or restoring a backup. Disconnect production PLC communication before commissioning. Existing projects are never overwritten.")
+        note=QLabel("Complete backups require an offline project. Finish the test safely, exit Dashboard and close the viewers before creating a backup. Existing projects are never overwritten.")
         note.setWordWrap(True);outer.addWidget(note)
         self.tabs=QTabWidget();outer.addWidget(self.tabs)
         default=Path(os.getenv("DASHBOARD_DATA",str(Path.home()/".dashboard-sim")))
@@ -71,6 +71,7 @@ class Manager(QDialog):
         self.progress=QProgressBar();self.progress.setRange(0,1);self.progress.setValue(0);outer.addWidget(self.progress)
         self.log=QPlainTextEdit();self.log.setReadOnly(True);self.log.document().setMaximumBlockCount(400);outer.addWidget(self.log,1)
         footer=QHBoxLayout()
+        self.return_dashboard=QPushButton("Return to Dashboard");self.return_dashboard.clicked.connect(self.activate_dashboard);footer.addWidget(self.return_dashboard)
         self.cancel=QPushButton("Cancel operation");self.cancel.setEnabled(False)
         self.cancel.clicked.connect(self.cancel_job);footer.addWidget(self.cancel)
         self.close_button=QPushButton("Close");self.close_button.clicked.connect(self.close);footer.addWidget(self.close_button)
@@ -90,7 +91,7 @@ class Manager(QDialog):
     def start(self,label,action,done):
         if self.job:return
         self.tabs.setEnabled(False);self.log.clear();self.status.setText(label);self.progress.setRange(0,0)
-        self.cancel.setEnabled(True);self.close_button.setEnabled(False)
+        self.cancel.setEnabled(True);self.close_button.setEnabled(False);self.return_dashboard.setEnabled(False)
         job=Job(action,self);self.job=job;self.done=done
         job.message.connect(self.show_progress,Qt.ConnectionType.QueuedConnection)
         job.outcome.connect(self.job_outcome)
@@ -112,13 +113,29 @@ class Manager(QDialog):
         self.progress.setRange(0,1);self.progress.setValue(int(ok))
         if ok:self.done(value)
         else:
+            # A modal message used to block Close and job_finished. Keep errors
+            # in the visible log, leaving the manager available for retry/exit.
             self.log.appendPlainText(str(value))
-            if not str(value).startswith("Cancelled by user"):
-                QMessageBox.warning(self,"Deployment operation failed",str(value))
+            if str(value).startswith("Project is in use."):
+                self.status.setText("Project is open — exit Dashboard safely, then retry")
+            elif not str(value).startswith("Cancelled by user"):
+                self.status.setText("Failed — see details below")
     @Slot()
     def job_finished(self):
-        job=self.job;self.job=None;self.tabs.setEnabled(True);self.cancel.setEnabled(False);self.close_button.setEnabled(True)
+        job=self.job;self.job=None;self.tabs.setEnabled(True);self.cancel.setEnabled(False);self.close_button.setEnabled(True);self.return_dashboard.setEnabled(True)
         if job:job.deleteLater()
+    def activate_dashboard(self):
+        if self.job:return
+        # Activation only: never remotely stop a test or disconnect a PLC.
+        project=Path(self.source.text()).resolve()
+        identity=os.path.normcase(str(project))
+        self.showMinimized()
+        reply=request_local(identity,"dashboard",{"op":"activate"},500)
+        if not reply or not reply.get("ok"):
+            self.showNormal()
+            self.status.setText("Dashboard not found — close any open viewers, or retry backup.")
+        else:
+            self.status.setText("Exit Dashboard when safe, then restore this manager from the taskbar.")
     def describe(self,m):
         size=sum(x["size"] for x in m["files"].values())
         return f"Profile: {m['profile']}\nBackup type: {m['mode']}\nDatabase: {m['backend']}\nFiles: {len(m['files'])}\nUncompressed size: {size/1048576:,.1f} MB\nLinked files: {len(m['references'])}\nCreated (UTC): {m['created_utc']}"
@@ -144,11 +161,11 @@ class Manager(QDialog):
         self.start("Restoring…",lambda progress:restore_backup(path,target,progress),done)
     def reject(self):
         if self.job:
-            QMessageBox.information(self,"Operation active","Finish the current operation before closing.");return
+            self.status.setText("Backup operation active — use Cancel operation first.");return
         super().reject()
     def closeEvent(self,event):
         if self.job:
-            QMessageBox.information(self,"Operation active","Finish the current operation before closing.");event.ignore();return
+            self.status.setText("Backup operation active — use Cancel operation first.");event.ignore();return
         super().closeEvent(event)
 
 def run(root):

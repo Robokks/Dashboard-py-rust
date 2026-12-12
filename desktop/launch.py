@@ -71,7 +71,7 @@ class LocalPage(QWebEnginePage):
                 QTimer.singleShot(0,lambda:self.owner.open_external_application(kind))
             return False
         if local and is_main_frame and url.path() == "/desktop/deployment-manager":
-            if self.url().path()=="/tools/backup":
+            if (self.owner is self.owner.root and self.url().path()=="/") or self.url().path()=="/tools/backup":
                 QTimer.singleShot(0,self.owner.open_deployment_manager)
             return False
         if local and is_main_frame and url.path() == "/desktop/exit":
@@ -128,6 +128,10 @@ class DesktopWindow(FixedScaleWindow):
             self.popup_video = PopupVideoBridge(self, app, ROOT / "frontend")
 
     def open_deployment_manager(self):
+        runtime=getattr(app.state,"runtime",None)
+        if not runtime or not runtime.native_delegation.can_launch("backup_restore"):
+            QMessageBox.warning(self,"Access denied","Backup & Restore access is not available for this account.")
+            return
         # Detached process owns activation; keep Dashboard non-blocking.
         # Repeated clicks while the first process starts are coalesced.
         if getattr(self.root,"_deployment_launch_pending",False):return
@@ -140,6 +144,8 @@ class DesktopWindow(FixedScaleWindow):
         started,_=QProcess.startDetached(program,args,str(ROOT))
         if not started:
             QMessageBox.warning(self,"Backup & restore","Could not open the offline deployment manager.")
+        elif self is not self.root and self.url().path()=="/tools/backup":
+            self.close()
 
     def open_external_application(self,kind):
         names={"report_viewer":"ReportViewer","data_viewer":"DataViewer","user_manager":"UserManager"}

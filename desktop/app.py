@@ -773,7 +773,7 @@ def database_window(request:Request):
 @app.get("/desktop/deployment-manager")
 def deployment_manager_browser(request:Request):
     user=dashboard_identity(request)
-    if not user or "backup" not in user["permissions"]:raise HTTPException(403,"Backup permission required")
+    if not user or "backup" not in user["permissions"] or "backup" not in user["tools"]:raise HTTPException(403,"Backup permission required")
     return RedirectResponse("/tools/backup",status_code=303)
 
 @app.get("/tools/{tool}")

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication
 from desktop.deployment_ui import Manager
 from desktop.configuration.data_layout import DataLayout
 from desktop.storage.store import Store
+from desktop.security.project_lock import ProjectLock
 
 ROOT=Path(__file__).resolve().parents[1]
 def wait(predicate, timeout=30):
@@ -29,6 +30,19 @@ def main():
         window=Manager(ROOT);window.show()
         assert window.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
         window.source.setText(str(project));window.dest.setText(str(root/"qa.zip"))
+        # Reproduce the customer's screenshot: active project lock, then retry.
+        lock=ProjectLock(project);lock.acquire()
+        try:
+            window.create.click()
+            wait(lambda:window.job is None)
+            assert "Project is open" in window.status.text()
+            assert "Project is in use" in window.log.toPlainText()
+            assert window.close_button.isEnabled() and window.return_dashboard.isEnabled()
+            assert not (root/"qa.zip").exists()
+            window.close_button.click()
+            assert not window.isVisible()
+            window.show()
+        finally:lock.close()
         window.create.click();assert window.job is not None
         assert window.cancel.isEnabled() and not window.close_button.isEnabled()
         ticks=[];timer=QTimer();timer.setInterval(10);timer.timeout.connect(lambda:ticks.append(1));timer.start()
