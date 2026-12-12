@@ -77,6 +77,12 @@ class LocalPage(QWebEnginePage):
         if local and is_main_frame and url.path() == "/desktop/exit":
             QTimer.singleShot(0, self.owner.close)
             return False
+        if local and is_main_frame and url.path()=="/desktop/automatic-output-browse":
+            if self.url().path()=="/tools/settings":
+                query=parse_qs(url.query(QUrl.ComponentFormattingOption.FullyEncoded),keep_blank_values=True)
+                field=query.get("field",[""])[0];path=query.get("path",[""])[0]
+                QTimer.singleShot(0,lambda:self.owner.browse_output_folder(field,path))
+            return False
         if local and is_main_frame and url.path()=="/desktop/download-source-browse":
             if self.url().path()=="/tools/download":
                 query=parse_qs(url.query(QUrl.ComponentFormattingOption.FullyEncoded),keep_blank_values=True)
@@ -180,6 +186,13 @@ class DesktopWindow(FixedScaleWindow):
         self.root.children_windows.append(child)
         request.openIn(child.page())
         child.show()
+
+    def browse_output_folder(self,field,current):
+        if self.url().path()!="/tools/settings" or field not in ("pdfRoot","csvRoot"):return
+        initial=current if current and Path(current).is_dir() else str(Path.home())
+        chosen=QFileDialog.getExistingDirectory(self,"Select report destination",initial,
+            QFileDialog.Option.ShowDirsOnly|QFileDialog.Option.DontUseNativeDialog)
+        if chosen:self.page().runJavaScript("document.getElementById("+json.dumps(field)+").value="+json.dumps(chosen))
 
     def browse_download_source(self,kind,current):
         if self.url().path()!="/tools/download" or kind not in ("calibration","setup_trip"):return

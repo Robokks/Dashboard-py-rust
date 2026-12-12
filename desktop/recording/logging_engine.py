@@ -13,6 +13,7 @@ import numpy as np
 from nptdms import TdmsWriter, ChannelObject
 from .logger_journal import RecordingJournal, UNITS
 from .log_recovery import recover_logs, write_manifest
+from ..configuration.shifts import IST
 
 CHANNELS=("speed","torque","pressure","temperature","power","step","bench_status","pc_command")
 def safe_serial(serial):
@@ -46,7 +47,7 @@ class LoggingEngine:
             with self.lock:self.health["dropped"]+=1
     def new(self,kind,t,test):
         cfg=dict(self.settings.value[kind])
-        folder=self.root/cfg["folder"]/datetime.now().strftime("%Y/%Y-%m-%d")
+        folder=self.root/cfg["folder"]/datetime.now(IST).strftime("%Y/%Y-%m-%d")
         folder.mkdir(parents=True,exist_ok=True)
         ident=uuid.uuid4().hex
         label=safe_serial(test["serial"])+("_"+str(test["repeat_no"]) if test["repeat_no"] else "") if test else "Critical"
@@ -136,9 +137,11 @@ class LoggingEngine:
     def run(self):
         while True:
             item=self.queue.get()
-            if item is None:break
+            if item is None:
+                self.queue.task_done();break
             try:self.sample(item)
             except Exception as exc:self.metric(error=type(exc).__name__+": "+str(exc),state="error")
+            finally:self.queue.task_done()
         for kind in ("regular","critical"):
             try:self.finish(kind)
             except Exception as exc:self.metric(error=str(exc),state="error")

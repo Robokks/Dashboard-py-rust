@@ -102,7 +102,7 @@ async function filterLogs() {
     const matches = matchesYear.filter(log => !date || log.date === date);
     const previous = recordings.value;
     recordings.replaceChildren(...matches.map(log => new Option(
-        [log.serial || 'Unregistered', 'Repeat ' + (log.repeat ?? '—'), log.kind].join(' · '), log.id
+        [log.serial || 'Unregistered', 'Repeat ' + (log.repeat ?? '—'), log.kind+(log.archived?' · Archived':'')].join(' · '), log.id
     )));
     if (matches.some(log => log.id === previous)) recordings.value = previous;
     recordings.disabled = !matches.length;

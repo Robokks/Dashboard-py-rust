@@ -27,6 +27,8 @@ def validate(config):
             if type(c[key]) is not int or not lo<=c[key]<=hi:
                 raise ValueError("Invalid "+name+" "+key)
         folder=c["folder"]
+        if isinstance(folder,str) and folder.casefold() in {"regular_archive","reports","automatic-output-jobs"}:
+            raise ValueError("Reserved log folder")
         if not isinstance(folder,str) or not folder or Path(folder).is_absolute() or len(Path(folder).parts)!=1 or folder in (".","..") or "/" in folder or "\\" in folder:
             raise ValueError("Use a simple relative log folder")
     c=config["critical"]

@@ -161,16 +161,16 @@ def create_backup(project, destination, mode, app_root, *, extra_folder=None, se
         # archives, process locks, SQLite sidecars (captured by SQLite backup API).
         log_names={settings[k]["folder"] for k in ("regular","critical")}
         skip={"backups","engineering_exports"}
-        if mode=="configuration":skip.update({"logs","reports","audit","database"} if layout.organized else log_names|{"reports"})
+        if mode=="configuration":skip.update({"logs","reports","audit","database"} if layout.organized else log_names|{"reports","Regular_Archive","automatic-output-jobs"})
         if mode=="database":skip.update({"logs","reports","audit","configuration","security","inputs","media","diagnostics","commissioning","native_database_backup"}|log_names)
         scan_root=layout.folder("database") if mode=="database" else project
         for path in walk_files(scan_root,skip_top=skip,progress=progress):
             rel=path.relative_to(project)
             if rel.parts[0] in ("backups","engineering_exports") or omitted(rel) or rel.name=="profile-definition.json":continue
             is_db=(path.parent==layout.folder("database") and (path.name=="sim.sqlite" or (path.name.startswith("general_performance_") and path.suffix==".sqlite")))
-            is_history=(rel.parts[0] in ({"logs","reports","audit","database"} if layout.organized else log_names|{"reports","audit.jsonl"}) or is_db)
+            is_history=(rel.parts[0] in ({"logs","reports","audit","database"} if layout.organized else log_names|{"reports","audit.jsonl","Regular_Archive","automatic-output-jobs"}) or is_db)
             if mode=="database" and (not is_db or db["backend"]!="sqlite"):continue
-            if mode=="configuration" and is_history:continue
+            if mode=="configuration" and (is_history or "automatic-output-jobs" in rel.parts):continue
             add("project/"+rel.as_posix(),path)
         if mode!="database":
             local_profile=cfg/"profile-definition.json"
@@ -369,6 +369,19 @@ def restore_backup(path, data_root, progress=lambda message:None):
                 layout.folder(folder).mkdir(parents=True,exist_ok=True)
             remap={raw:str(target/destination(member)) for raw,member in m["references"].items()}
             cfg=layout.folder("settings")
+            auto=cfg/"automatic-outputs.json"
+            if auto.exists():
+                from .recording.automatic_outputs import read_config, save_config
+                saved=read_config(cfg)
+                (stage/"commissioning").mkdir(exist_ok=True)
+                (stage/"commissioning"/"automatic-outputs.original.json").write_text(json.dumps(saved,indent=2),encoding="utf8")
+                save_config(cfg,{**saved,"pdf_root":"","csv_root":"","archive_enabled":False,"pdf_enabled":False,"csv_enabled":False})
+                # Pending jobs retain identity but not the old PC's destination.
+                for jobpath in (cfg/"automatic-output-jobs").glob("*.json"):
+                    job=json.loads(jobpath.read_text(encoding="utf8"))
+                    job["config"].update(pdf_root="",csv_root="")
+                    job.update(pdf_path=None,pdf_sha=None)
+                    jobpath.write_text(json.dumps(job,indent=2),encoding="utf8")
             settings_path=cfg/"settings.json"
             if settings_path.exists():
                 settings=json.loads(settings_path.read_text(encoding="utf8"))

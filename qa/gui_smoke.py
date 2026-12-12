@@ -169,6 +169,13 @@ def main():
                             child.screenshot(path=str(output / "backup-manager-entry.png"))
                         if name == "settings":
                             child.locator("#configFields .settings-card").first.wait_for()
+                            child.locator("#autoOutputs").click()
+                            child.locator("#autoDialog").wait_for(state="visible")
+                            child.locator("#retentionDays").fill("365")
+                            child.locator("#autoSave").click()
+                            child.wait_for_function("document.getElementById('autoStatus').textContent.includes('Saved')")
+                            child.screenshot(path=str(output / "automatic-outputs.png"))
+                            child.locator("#autoClose").click()
                             assert child.locator("#configFields .settings-card").count() == 2
                             assert child.locator("#barcodeFields, #settingsJson, #backup").count() == 0
                         if name == "barcode":

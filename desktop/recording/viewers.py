@@ -13,7 +13,7 @@ def manifests(root):
     for p in Path(root).glob("*/*/*/*/manifest.json"):
         try:
             d=json.loads(p.read_text(encoding="utf8"))
-            d["date"]=p.parent.parent.name;out.append(d)
+            d["date"]=p.parent.parent.name;d["archived"]=p.relative_to(Path(root)).parts[0]=="Regular_Archive";out.append(d)
         except (OSError,ValueError):continue
     return sorted(out,key=lambda x:x["date"],reverse=True)
 

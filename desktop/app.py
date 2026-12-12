@@ -19,6 +19,7 @@ from .configuration.operators import OperatorRoster, OperatorSessions
 from .security.auth import Accounts
 from .security.native_sessions import DashboardDelegation
 from .recording.logging_engine import LoggingEngine
+from .recording import automatic_outputs
 from .operator.workflow import choose_recipe, PopupManager, sequence_available, PLCResetCommand
 from .operator.popup_config import normalize_popups, MEDIA_TYPES, operator_popup, resolve_media, validate_button_binding, validate_popup_bindings
 from .security.audit import Audit
@@ -132,6 +133,12 @@ class Runtime:
             interrupted=await self.db(self.store.interrupt_open)
             if interrupted:self.audit.add("system","abandoned simulator tests closed",{"count":interrupted,"reason":"startup recovery; no PLC replay"})
         self.logger=await asyncio.to_thread(LoggingEngine,folder("logs"),self.settings)
+        self.automatic_outputs=automatic_outputs.AutomaticOutputs(
+            folder("settings"),data,folder("logs"),data/"reports",
+            lambda:open_storage(folder("database")/"sim.sqlite",self.backend,read_only=True,rollover_mb=self.db_config["rollover_mb"]),
+            lambda:bool(self.telegram.get("sequence_on") is False and self.read_healthy() and not self.test
+                        and self.logger.status()["state"]=="idle" and self.logger.queue.unfinished_tasks==0),
+            synthetic=not self.real)
         binary="dashboard-core.exe" if os.name=="nt" else "dashboard-core"
         default=ROOT/("bin" if getattr(sys,"frozen",False) else "core/target/release")/binary
         self.binary=os.getenv("DASHBOARD_CORE",str(default))
@@ -346,6 +353,13 @@ class Runtime:
         try:await self.db(self.store.fault,fid,snapshot);self.faults.add(fid)
         except Exception as e:self.db_error=type(e).__name__
         finally:self.fault_pending.discard(fid)
+    def finish_test_record(self,uid):
+        # Queue durably before closing the master; the worker checks ended and
+        # final datalog independently before producing files.
+        try:self.automatic_outputs.enqueue(uid)
+        except Exception as exc:self.automatic_outputs.metric(error="Cannot queue automatic output: "+str(exc))
+        self.store.end(uid)
+
     async def poll(self):
         while True:
             start=monotonic()
@@ -364,7 +378,7 @@ class Runtime:
                     if was_running and s["sequence_on"] is False:
                         async with self.lock:
                             self.logger.submit(s,self.test)
-                            if self.test:await self.db(self.store.end,self.test["id"])
+                            if self.test:await self.db(self.finish_test_record,self.test["id"])
                             self.test=None;self.barcode=None;self.pending_ack=None;self.sequence_actor=None;self.sequence_operator=None
                 if not self.read_healthy():self.invalidate_read()
                 elif not self.writes_enabled():self.heartbeat_status="read-only"
@@ -566,7 +580,7 @@ class Runtime:
                     self.sequence_actor=actor if name=="start" else None
                     self.sequence_operator=({**operator,"account":actor} if operator else self.operator_context.copy() if self.operator_context and self.operator_context.get("account")==actor else None) if name=="start" else None
                     self.logger.submit(self.telegram,self.test)
-                    if self.test:await self.db(self.store.end,self.test["id"])
+                    if self.test:await self.db(self.finish_test_record,self.test["id"])
                     self.test=None;self.barcode=None;self.pending_ack=None
                 if name=="fault":self.barcode=None;self.pending_ack=None
             else:raise ValueError("Unsupported simulator action")
@@ -696,6 +710,7 @@ class Runtime:
             if tasks:await asyncio.gather(*tasks,return_exceptions=True)
             if getattr(self,"fault_tasks",None):await asyncio.gather(*self.fault_tasks,return_exceptions=True)
             if getattr(self,"scanner",None):await attempt(asyncio.to_thread,self.scanner.close)
+            if getattr(self,"automatic_outputs",None):await attempt(asyncio.to_thread,self.automatic_outputs.close)
             if getattr(self,"logger",None):await attempt(asyncio.to_thread,self.logger.close)
             if getattr(self,"virtual",False) or getattr(self.transport.adapter,"process",None):await attempt(self.transport.close)
             if getattr(self,"store",None):await attempt(self.db,self.store.close)
@@ -730,6 +745,10 @@ app.mount("/assets",StaticFiles(directory=ROOT/"frontend"),name="assets")
 async def profile():
     r=app.state.runtime
     return {**r.profile,"bootstrap_password_location":str(r.layout.password_file)}
+@app.get("/desktop/automatic-output-browse")
+def output_browse_browser():
+    return Response(status_code=204)
+
 @app.get("/desktop/exit")
 def browser_exit():
     return RedirectResponse("/",status_code=303)
@@ -1080,6 +1099,23 @@ async def save_shift_config(a:dict,user=Depends(require_shift_access)):
         return {"shifts":rows,"current":r.shifts.current(),"timezone":"Asia/Kolkata"}
 
 from .configuration import features
+
+@app.get("/api/automatic-outputs")
+async def read_automatic_outputs(user=Depends(require("configure"))):
+    r=app.state.runtime
+    return {"config":automatic_outputs.read_config(r.layout.folder("settings")),"status":r.automatic_outputs.status()}
+
+@app.put("/api/automatic-outputs")
+async def save_automatic_outputs(a:dict,user=Depends(require("configure"))):
+    r=app.state.runtime
+    async with r.lock:
+        if r.telegram.get("sequence_on") or r.test or r.logger.status()["state"]!="idle":
+            raise HTTPException(409,"Finish test and logging before changing automatic outputs")
+        try:value=automatic_outputs.save_config(r.layout.folder("settings"),a)
+        except ValueError as exc:raise HTTPException(400,str(exc)) from exc
+        r.automatic_outputs.refresh()
+        r.audit.add(user["name"],"automatic outputs configured",value)
+        return {"config":value,"status":r.automatic_outputs.status()}
 
 @app.get("/api/features")
 async def read_features(user=Depends(require("view"))):

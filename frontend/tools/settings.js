@@ -195,3 +195,12 @@ if($('optionalFeatures')){
  $('featureCancel').onclick=()=>$('featureDialog').close();
  $('featureSave').onclick=async()=>{const btn=$('featureSave');btn.disabled=true;try{await api('/api/features','PUT',{nlp_enabled:$('nlpEnabled').checked});$('featureStatus').textContent='Saved. Report Viewer updates automatically.'}catch(e){$('featureStatus').textContent=e.message}finally{btn.disabled=false}};
 }
+
+if($('autoOutputs')){
+ const refresh=async()=>{try{const {status}=await api('/api/automatic-outputs');$('autoHealth').textContent='Worker: '+status.state+' | Pending: '+status.pending+' | Archived: '+status.archived+(status.error?' | Error: '+status.error:'')+(status.last_pdf?' | Last PDF: '+status.last_pdf:'')+(status.last_csv?' | Last CSV: '+status.last_csv:'')}catch(e){$('autoHealth').textContent=e.message}};
+ $('autoOutputs').onclick=async()=>{try{const {config}=await api('/api/automatic-outputs');$('archiveEnabled').checked=config.archive_enabled;$('retentionDays').value=config.retention_days;$('pdfEnabled').checked=config.pdf_enabled;$('pdfRoot').value=config.pdf_root;$('csvEnabled').checked=config.csv_enabled;$('csvRoot').value=config.csv_root;$('autoStatus').textContent='';$('autoDialog').showModal();refresh()}catch(e){setStatus(e.message,'error')}};
+ $('autoClose').onclick=()=>$('autoDialog').close();
+ $('autoSave').onclick=async()=>{const btn=$('autoSave');btn.disabled=true;try{await api('/api/automatic-outputs','PUT',{archive_enabled:$('archiveEnabled').checked,retention_days:Number($('retentionDays').value),pdf_enabled:$('pdfEnabled').checked,pdf_root:$('pdfRoot').value.trim(),csv_enabled:$('csvEnabled').checked,csv_root:$('csvRoot').value.trim()});$('autoStatus').textContent='Saved successfully.';refresh()}catch(e){$('autoStatus').textContent=e.message}finally{btn.disabled=false}};
+ for(const btn of document.querySelectorAll('[data-output-browse]'))btn.onclick=()=>{const id=btn.dataset.outputBrowse;location.assign('/desktop/automatic-output-browse?field='+encodeURIComponent(id)+'&path='+encodeURIComponent($(id).value))};
+ setInterval(()=>{if($('autoDialog').open)refresh()},3000);
+}

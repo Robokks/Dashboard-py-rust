@@ -30,6 +30,10 @@ def test_window_permissions_and_navigation(tmp_path, monkeypatch):
         assert client.put("/api/sequence-ids",json=catalog).json()["restart_required"]
         assert client.get("/api/sequence-ids").json()["catalog"]==catalog
         assert client.get("/api/sequence-ids/export").status_code==200
+        from desktop.recording.automatic_outputs import DEFAULT
+        assert client.get("/api/automatic-outputs").json()["config"]==DEFAULT
+        assert client.put("/api/automatic-outputs",json={**DEFAULT,"retention_days":0}).status_code==400
+        assert client.put("/api/automatic-outputs",json={**DEFAULT,"retention_days":400}).json()["config"]["retention_days"]==400
         assert client.get("/api/features").json()=={"nlp_enabled":True}
         assert client.put("/api/features",json={"nlp_enabled":False}).status_code==200
         assert client.post("/api/reports/nlp",json={"query":"show today"}).status_code==403
