@@ -26,10 +26,15 @@ def fixture_project(tmp_path,organized):
     Settings(layout.folder("settings")).save(config)
     save_sources(layout.folder("downloads")/"download-sources.json",{"DEMO":{"calibration":str(calibration)}},config["recipes"])
     save_connection(layout.folder("plc")/"plc-connection.json",{**DEFAULT,"engine":"real_slmp","slmp":{"ip":"192.168.0.10","port":5000}})
-    for name in ("sim.sqlite","general_performance_1_2026.sqlite"):
-        with closing(sqlite3.connect(layout.folder("database")/name)) as db:
-            db.execute("CREATE TABLE fault_lifecycle(event_id INTEGER, cleared TEXT)")
-            db.execute("INSERT INTO fault_lifecycle VALUES(1,'2026-12-12')");db.commit()
+    from desktop.storage.store import Store
+    store=Store(layout.folder("database")/"sim.sqlite",year=lambda:2026)
+    try:
+        test=store.register("timestamp","QA-001","P","M","Operator","A")
+        store.report("report",test["id"],{"load":123.0})
+        store.sync_faults("internal",{205:{"name":"Guard"}},"2026-12-12T10:00:00+00:00")
+        store.sync_faults("internal",{},"2026-12-12T10:01:00+00:00")
+        store.end(test["id"])
+    finally:store.close()
     (layout.folder("security")/"accounts.json").write_text('{"test":"hash"}')
     (layout.folder("security")/"initial-admin-password.txt").write_text("not exported")
     (layout.folder("settings")/"sequence-ids.json").write_text('{"steps":{"2":"New sequence"},"interlocks":{"101":"Guard"}}')
@@ -54,10 +59,14 @@ def test_complete_restore_remaps_files_and_retains_history(tmp_path,monkeypatch,
     settings=Settings(out.folder("settings")).value
     sources=load_sources(out.folder("downloads")/"download-sources.json",settings["recipes"])
     assert Path(sources["DEMO"]["calibration"]).read_bytes()==b"test calibration file"
-    assert Path(settings["popups"][0]["media"]).read_bytes()==b"test image"
-    for name in ("sim.sqlite","general_performance_1_2026.sqlite"):
-        with closing(sqlite3.connect(out.folder("database")/name)) as db:
-            assert db.execute("SELECT * FROM fault_lifecycle").fetchone()==(1,"2026-12-12")
+    media=next(item["path"] for item in settings["popups"][0]["content"] if item["type"]=="image")
+    assert Path(media).read_bytes()==b"test image"
+    with closing(sqlite3.connect(out.folder("database")/"sim.sqlite")) as db:
+        assert db.execute("SELECT fault_id,cleared FROM fault_lifecycle").fetchone()==(205,"2026-12-12T10:01:00+00:00")
+    with closing(sqlite3.connect(out.folder("database")/"general_performance_1_2026.sqlite")) as db:
+        assert json.loads(db.execute("SELECT payload FROM report").fetchone()[0])=={"load":123.0}
+    assert (restored/"engineering_exports"/"Sequence_Interlock_IDs.xlsx").exists()
+    assert (restored/"engineering_exports"/"Simulator_PLC_Map.xlsx").exists()
     assert (out.folder("logs")/"regular"/"sample.tdms").exists()
     monkeypatch.setenv("DASHBOARD_DATA",str(dest))
     assert load_profile(ROOT)["steps"]["2"]=="New sequence"
@@ -90,6 +99,13 @@ def test_checksum_and_path_tampering_rejected(tmp_path,monkeypatch):
     with pytest.raises(ValueError):verify_backup(tmp_path/"bad.zip")
     with ZipFile(tmp_path/"escape.zip","w") as dst:dst.writestr("../escape.txt","bad");dst.writestr("manifest.json","{}")
     with pytest.raises(ValueError):verify_backup(tmp_path/"escape.zip")
+
+def test_missing_performance_shard_blocks_backup(tmp_path,monkeypatch):
+    monkeypatch.setenv("DASHBOARD_DB_BACKEND","sqlite")
+    project,layout=fixture_project(tmp_path,True)
+    (layout.folder("database")/"general_performance_1_2026.sqlite").unlink()
+    with pytest.raises(ValueError):create_backup(project,tmp_path/"broken.zip","complete",ROOT)
+    assert not (tmp_path/"broken.zip").exists()
 
 def test_remote_requires_native_backup(tmp_path,monkeypatch):
     monkeypatch.setenv("DASHBOARD_DB_BACKEND","mysql")

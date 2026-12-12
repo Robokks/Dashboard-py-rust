@@ -80,8 +80,8 @@ def popup_paths(settings):
         for item in popup.get("content",[]):
             if item.get("type") in ("image","video") and item.get("path"):
                 yield item["path"]
-        if popup.get("media"):
-            yield popup["media"]
+        # Normalized popup.media is an API URL, not the engineering file.
+        # The content.path above is the authoritative source.
 
 
 def sqlite_snapshot(source, target):
@@ -90,6 +90,27 @@ def sqlite_snapshot(source, target):
         if dst.execute("PRAGMA integrity_check").fetchone()[0]!="ok":
             raise ValueError("SQLite integrity failure: "+source.name)
 
+
+def verify_sqlite_catalog(folder):
+    master=folder/"sim.sqlite"
+    with closing(sqlite3.connect(master.resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {"master","report","fault"}<=tables:
+            raise ValueError("Master database schema is incomplete")
+        if "fault_lifecycle" in tables and db.execute("SELECT 1 FROM fault_lifecycle l LEFT JOIN fault f ON f.id=l.event_id WHERE f.id IS NULL LIMIT 1").fetchone():
+            raise ValueError("Fault lifecycle has a missing event")
+        if "gp_reference" not in tables:return
+        if db.execute("SELECT 1 FROM gp_reference r LEFT JOIN master m ON m.id=r.test_id WHERE m.id IS NULL LIMIT 1").fetchone():
+            raise ValueError("Missing master test for performance record")
+        for (name,) in db.execute("SELECT DISTINCT database_name FROM gp_reference"):
+            if not re.fullmatch(r"general_performance_[1-9][0-9]{0,5}_[0-9]{4}",name):
+                raise ValueError("Invalid performance database reference")
+            shard=folder/(name+".sqlite")
+            regular_file(shard)
+            with closing(sqlite3.connect(shard.resolve().as_uri()+"?mode=ro",uri=True)) as rows:
+                for request,test,captured in db.execute("SELECT request,test_id,captured FROM gp_reference WHERE database_name=?",(name,)):
+                    if rows.execute("SELECT test_id,captured FROM report WHERE request=?",(request,)).fetchone()!=(test,captured):
+                        raise ValueError("Missing or mismatched performance record: "+name)
 
 def create_backup(project, destination, mode, app_root, *, extra_folder=None, server_backup=None, progress=lambda message:None):
     project=Path(project).resolve();destination=Path(destination).resolve();app_root=Path(app_root)
@@ -110,7 +131,7 @@ def create_backup(project, destination, mode, app_root, *, extra_folder=None, se
             raise ValueError("Remote database selected: supply a folder containing DBA-verified native master and performance backups")
         if server_backup and (mode=="configuration" or db["backend"]=="sqlite"):raise ValueError("Native database files require a remote database and database/complete mode")
         if extra_folder and mode=="database":raise ValueError("Extra engineering files require configuration or complete mode")
-        entries={};refs={};sources={};entry_names=set()
+        entries={};refs={};sources={};entry_names=set();generated={}
         def add(name,path):
             name=safe_name(name).as_posix()
             if name.casefold() in entry_names:raise ValueError("Duplicate archive entry: "+name)
@@ -121,7 +142,7 @@ def create_backup(project, destination, mode, app_root, *, extra_folder=None, se
         log_names={settings[k]["folder"] for k in ("regular","critical")}
         for path in walk_files(project):
             rel=path.relative_to(project)
-            if rel.parts[0]=="backups" or omitted(rel) or rel.name=="profile-definition.json":continue
+            if rel.parts[0] in ("backups","engineering_exports") or omitted(rel) or rel.name=="profile-definition.json":continue
             is_db=(path.parent==layout.folder("database") and (path.name=="sim.sqlite" or (path.name.startswith("general_performance_") and path.suffix==".sqlite")))
             is_history=(rel.parts[0] in ({"logs","reports","audit","database"} if layout.organized else log_names|{"reports","audit.jsonl"}) or is_db)
             if mode=="database" and (not is_db or db["backend"]!="sqlite"):continue
@@ -139,7 +160,7 @@ def create_backup(project, destination, mode, app_root, *, extra_folder=None, se
                 if kind=="popup" and raw.startswith("/assets/"):
                     regular_file(app_root/"frontend"/raw.removeprefix("/assets/"))
                     return
-                source=Path(raw)
+                source=Path(raw.replace("\\","/") if kind=="popup" else raw)
                 if not source.is_absolute():
                     if kind!="popup":raise ValueError("Download source must be an absolute path")
                     source=project/source
@@ -153,6 +174,33 @@ def create_backup(project, destination, mode, app_root, *, extra_folder=None, se
             for groups in load_sources(layout.folder("downloads")/"download-sources.json",settings["recipes"]).values():
                 for raw in groups.values():collect(raw,"download")
             for raw in popup_paths(settings):collect(raw,"popup")
+            # Human-readable engineering exports accompany the authoritative JSON.
+            from .configuration.sequence_ids import read as read_ids, export_xlsx
+            from .plc.plc_engineering import export_plc_map
+            from .plc.tag_editor import MappingDraft
+            from .plc.tag_workbook import export_tags
+            from .plc.sim_plc import demo_map
+            catalog=read_ids(cfg/"sequence-ids.json",{"steps":profile_data.get("steps",{}),"interlocks":profile_data.get("interlocks",{})})
+            prefix="project/engineering_exports/"
+            generated[prefix+"Sequence_Interlock_IDs.xlsx"]=export_xlsx(catalog)
+            generated[prefix+"Simulator_Tags.xlsx"]=export_tags(settings["tags"])
+            plc=layout.folder("plc")
+            for filename,output,partial in (("real-active-map.json","Real_PLC_Map.xlsx",True),
+                    ("sim-active-map.json","Simulator_PLC_Map.xlsx",False),
+                    ("slmp-map-draft.json","PLC_Map_Draft.xlsx",False)):
+                path=plc/filename
+                if path.exists():generated[prefix+output]=export_plc_map(MappingDraft(path,profile_data,partial=partial).load(),partial=partial)
+                elif filename=="sim-active-map.json":generated[prefix+output]=export_plc_map(demo_map(profile_data))
+            if settings["popups"]:
+                from .operator.popup_workbook import export_popups
+                try:
+                    csv_data=export_popups(settings["popups"])
+                    generated[prefix+"Popup_Master.csv"]=csv_data if isinstance(csv_data,bytes) else csv_data.encode("utf-8-sig")
+                except ValueError:
+                    # Some valid descriptions cannot be represented safely in CSV.
+                    # Preserve the complete source JSON instead.
+                    generated[prefix+"Popup_Master.json"]=json.dumps(settings["popups"],ensure_ascii=False,indent=2).encode("utf-8")
+            generated[prefix+"Recipes.json"]=json.dumps(settings["recipes"],ensure_ascii=False,indent=2).encode("utf-8")
         for folder,prefix in ((extra_folder,"extra"),(server_backup,"server-database")):
             if not folder:continue
             folder=Path(folder).resolve()
@@ -164,7 +212,8 @@ def create_backup(project, destination, mode, app_root, *, extra_folder=None, se
         if mode!="configuration" and db["backend"]=="sqlite":
             master="project/"+(layout.folder("database").relative_to(project)/"sim.sqlite").as_posix()
             if master not in entries:raise ValueError("Master SQLite database not found")
-        if not entries or len(entries)>MAX_ENTRIES:raise ValueError("Invalid number of backup files")
+            verify_sqlite_catalog(layout.folder("database"))
+        if not entries or len(entries)+len(generated)>MAX_ENTRIES:raise ValueError("Invalid number of backup files")
         records={}
         with tempfile.TemporaryDirectory(dir=destination.parent,prefix=".deployment-db-") as td, ZipFile(pending,"x",compression=ZIP_DEFLATED,compresslevel=3,allowZip64=True) as archive:
             for index,(name,source) in enumerate(sorted(entries.items()),1):
@@ -183,6 +232,10 @@ def create_backup(project, destination, mode, app_root, *, extra_folder=None, se
                 if (before.st_size,before.st_mtime_ns)!=(after.st_size,after.st_mtime_ns):
                     raise ValueError("Source changed during backup; close all applications: "+source.name)
                 records[name]={"size":size,"sha256":h.hexdigest()}
+            for name,data in generated.items():
+                if name.casefold() in entry_names:raise ValueError("Conflicting engineering export")
+                archive.writestr(name,data)
+                records[name]={"size":len(data),"sha256":hashlib.sha256(data).hexdigest()}
             manifest={"version":1,"created_utc":datetime.now(timezone.utc).isoformat(),"profile":project.name,
                       "mode":mode,"organized":layout.organized,"backend":db["backend"],"rollover_mb":db["rollover_mb"],
                       "files":records,"references":refs,
@@ -279,6 +332,8 @@ def restore_backup(path, data_root, progress=lambda message:None):
                 if member.startswith("project/") and out.suffix.lower()==".sqlite":
                     with closing(sqlite3.connect(out.resolve().as_uri()+"?mode=ro",uri=True)) as db:
                         if db.execute("PRAGMA integrity_check").fetchone()[0]!="ok":raise ValueError("Restored SQLite integrity failure: "+member)
+        if m["backend"]=="sqlite" and m["mode"]!="configuration":
+            verify_sqlite_catalog(stage/"database" if m["organized"] else stage)
         if m["organized"]:(stage/MARKER).write_text("1\n",encoding="utf8")
         if m["mode"]!="database":
             layout=DataLayout(stage,m["organized"])

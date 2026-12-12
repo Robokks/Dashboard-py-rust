@@ -147,9 +147,17 @@ def main():
                         child = open_tool(name)
                         child.wait_for_timeout(350)
                         if name == "sequence_ids":
-                            from desktop.configuration.sequence_ids import export_xlsx
+                            from io import BytesIO
+                            from openpyxl import Workbook
+                            book=Workbook()
+                            book.active.title="Sequence"
+                            book.active.append(("ID","Description"))
+                            book.active.append((2,"QA sequence"))
+                            ws=book.create_sheet("Interlock")
+                            ws.append(("ID","Description"));ws.append((101,"QA interlock"))
+                            stream=BytesIO();book.save(stream);book.close()
                             child.wait_for_function("document.getElementById('seqCount').textContent.includes('IDs')")
-                            child.locator("#idFile").set_input_files({"name":"IDs.xlsx","mimeType":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","buffer":export_xlsx({"steps":{"2":"QA sequence"},"interlocks":{"101":"QA interlock"}})})
+                            child.locator("#idFile").set_input_files({"name":"IDs.xlsx","mimeType":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","buffer":stream.getvalue()})
                             child.wait_for_function("document.getElementById('saveIds').disabled === false")
                             assert "QA sequence" in child.locator("#seqRows").inner_text()
                             assert "QA interlock" in child.locator("#ilRows").inner_text()

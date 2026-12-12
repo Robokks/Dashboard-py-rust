@@ -3,7 +3,7 @@ import sys
 import os
 from datetime import datetime
 from pathlib import Path
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import QThread, Signal, Slot
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QVBoxLayout,
     QHBoxLayout, QFormLayout, QLabel, QLineEdit, QPushButton, QComboBox,
     QTabWidget, QWidget, QPlainTextEdit, QMessageBox, QProgressBar)
@@ -73,18 +73,24 @@ class Manager(QDialog):
     def start(self,label,action,done):
         if self.job:return
         self.tabs.setEnabled(False);self.log.clear();self.status.setText(label);self.progress.setRange(0,0)
-        job=Job(action,self);self.job=job
+        job=Job(action,self);self.job=job;self.done=done
         job.message.connect(self.log.appendPlainText)
-        def finished(result):
-            ok,value=result
-            self.status.setText("Completed" if ok else "Failed — no completed archive or project was published")
-            self.progress.setRange(0,1);self.progress.setValue(int(ok));self.tabs.setEnabled(True)
-            if ok:done(value)
-            else:self.log.appendPlainText(str(value));QMessageBox.warning(self,"Deployment operation failed",str(value))
-        job.outcome.connect(finished)
-        def cleanup():
-            self.job=None;job.deleteLater()
-        job.finished.connect(cleanup);job.start()
+        job.outcome.connect(self.job_outcome)
+        job.finished.connect(self.job_finished)
+        job.start()
+    @Slot(object)
+    def job_outcome(self,result):
+        ok,value=result
+        self.status.setText("Completed" if ok else "Failed — no completed archive or project was published")
+        self.progress.setRange(0,1);self.progress.setValue(int(ok))
+        if ok:self.done(value)
+        else:
+            self.log.appendPlainText(str(value))
+            QMessageBox.warning(self,"Deployment operation failed",str(value))
+    @Slot()
+    def job_finished(self):
+        job=self.job;self.job=None;self.tabs.setEnabled(True)
+        if job:job.deleteLater()
     def describe(self,m):
         size=sum(x["size"] for x in m["files"].values())
         return f"Profile: {m['profile']}\nBackup type: {m['mode']}\nDatabase: {m['backend']}\nFiles: {len(m['files'])}\nUncompressed size: {size/1048576:,.1f} MB\nLinked files: {len(m['references'])}\nCreated (UTC): {m['created_utc']}"
@@ -108,8 +114,12 @@ class Manager(QDialog):
         def done(result):
             folder,m=result;self.log.appendPlainText("RESTORE VERIFIED\n"+self.describe(m)+"\nRestored: "+str(folder)+"\nSet DASHBOARD_DATA to the selected data root before launching. Review commissioning/plc-connection.original.json. Remote DB restore and credentials are manual.")
         self.start("Restoring…",lambda progress:restore_backup(path,target,progress),done)
+    def reject(self):
+        if self.job:
+            QMessageBox.information(self,"Operation active","Finish the current operation before closing.");return
+        super().reject()
     def closeEvent(self,event):
-        if self.job and self.job.isRunning():
+        if self.job:
             QMessageBox.information(self,"Operation active","Finish the current operation before closing.");event.ignore();return
         super().closeEvent(event)
 
