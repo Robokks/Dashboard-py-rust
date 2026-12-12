@@ -25,7 +25,8 @@ class Job(QThread):
             if now-last>=.25:
                 self.message.emit(message);last=now
         try:self.outcome.emit((True,self.action(progress)))
-        except Exception as exc:self.outcome.emit((False,str(exc)))
+        except Exception as exc:
+            self.outcome.emit((False,"Cancelled by user; incomplete output discarded" if self.isInterruptionRequested() else str(exc)))
 
 class Manager(QDialog):
     def __init__(self,root):

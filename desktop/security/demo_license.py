@@ -109,6 +109,9 @@ class ClockGuard:
             high=max(now,expected,old["highwater"] if old else 0)
             if now+SKEW<high:raise LicenseError("System clock rollback detected. Restore correct UTC time.")
             if now+SKEW<claims["issued_at"]:raise LicenseError("System date is before licence issue time")
+            if activation is not None and high>=claims["expires_at"]:
+                if old:self.store.save({"token":old["token"],"highwater":high})
+                raise LicenseError("Demo licence expired")
             self.store.save({"token":token,"highwater":high})
             self.anchor_wall=high;self.anchor_tick=tick
             if high>=claims["expires_at"]:raise LicenseError("Demo licence expired")

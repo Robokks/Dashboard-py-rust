@@ -5,7 +5,7 @@ Production builds remain unchanged. A demo distribution is built with config/dem
 On the authorized development PC install requirements and generate an encrypted signing key outside the repository:
     python -m desktop.security.demo_issuer init D:\Issuer\dashboard.private.pem D:\Issuer\dashboard.public.pem
 Keep the private PEM and passphrase offline. Do not upload them to GitHub or customer PCs.
-Before packaging the demo edition, copy ONLY the public PEM to config/demo-license-public.pem. Use a separate demo installer. The normal package must not contain that file.
+In GitHub repository Settings > Secrets and variables > Actions > Variables, create DASHBOARD_DEMO_PUBLIC_KEY containing the PUBLIC PEM only. Run the Windows package workflow with package_exe and demo_edition selected. It builds Dashboard-Demo-Setup.exe into a separate installation directory and Start menu group. The normal package does not contain the demo policy. For a local source-only demo, copy ONLY the public PEM to config/demo-license-public.pem (ignored by Git).
 
 The first demo launch shows the PC device ID. Issue a signed key:
     python -m desktop.security.demo_issuer issue D:\Issuer\dashboard.private.pem --device DEVICE_ID --days 30

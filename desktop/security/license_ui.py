@@ -29,7 +29,10 @@ def monitor(qt,current,window):
         try:current.check()
         except (LicenseError,OSError,RuntimeError) as exc:
             timer.stop()
-            QMessageBox.warning(window,"Demo licence",str(exc)+"\nThe simulator demo will close. Backup & Restore remains available offline.")
-            qt.quit()
+            window.setEnabled(False)
+            note=QMessageBox(QMessageBox.Icon.Warning,"Demo licence",str(exc)+"\nThe simulator demo will close. Backup & Restore remains available offline.",QMessageBox.StandardButton.Ok,window)
+            note.finished.connect(lambda _:qt.quit())
+            note.show()
+            QTimer.singleShot(10000,qt.quit)
     timer.timeout.connect(check);timer.start()
     return timer

@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
-$setup = (Resolve-Path 'dist/installer/Dashboard-Setup.exe').Path
+$setupName = if ($env:DASHBOARD_QA_DEMO_EDITION -eq 'true') { 'Dashboard-Demo-Setup.exe' } else { 'Dashboard-Setup.exe' }
+$setup = (Resolve-Path "dist/installer/$setupName").Path
 $install = Join-Path $env:RUNNER_TEMP 'DashboardSimulator-install'
 $data = Join-Path $env:RUNNER_TEMP 'dashboard-upgrade-data'
 New-Item -ItemType Directory -Force -Path $data | Out-Null

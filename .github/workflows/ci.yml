@@ -7,6 +7,10 @@ on:
         description: Build and verify production installer after all QA passes (main only)
         type: boolean
         default: false
+      demo_edition:
+        description: Package separate licensed demo edition (requires issuer public key variable)
+        type: boolean
+        default: false
 jobs:
   test:
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[source-only]')
@@ -75,7 +79,10 @@ jobs:
         id: native_gui
         if: ${{ !cancelled() && steps.rust_build.outcome == 'success' && steps.python_deps.outcome == 'success' }}
         timeout-minutes: 15
-        run: python -m qa.native_smoke
+        run: |
+          python -m qa.native_smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m qa.deployment_ui_smoke
       - name: Simulator endurance
         id: endurance
         if: ${{ !cancelled() && steps.rust_build.outcome == 'success' && steps.python_deps.outcome == 'success' }}
@@ -102,6 +109,16 @@ jobs:
         id: compile_python
         if: ${{ !cancelled() && steps.python_deps.outcome == 'success' }}
         run: python -m compileall -q desktop
+      - name: Configure demo edition public key
+        if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.package_exe && inputs.demo_edition && github.ref == 'refs/heads/main' }}
+        shell: pwsh
+        env:
+          DEMO_PUBLIC_KEY: ${{ vars.DASHBOARD_DEMO_PUBLIC_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:DEMO_PUBLIC_KEY)) { throw 'Set repository variable DASHBOARD_DEMO_PUBLIC_KEY to the issuer PUBLIC PEM' }
+          [IO.File]::WriteAllText((Join-Path (Get-Location) 'config/demo-license-public.pem'), $env:DEMO_PUBLIC_KEY)
+          python -m desktop.security.demo_issuer validate-public config/demo-license-public.pem
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid demo issuer public key' }
       - name: Build dashboard candidate
         id: package_dashboard
         if: ${{ success() && (github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') && steps.browser_gui.outcome == 'success' && steps.native_gui.outcome == 'success' && steps.endurance.outcome == 'success' && steps.rust_tests.outcome == 'success' && steps.rust_build.outcome == 'success' && steps.python_deps.outcome == 'success' && steps.functional.outcome == 'success' && steps.dependency_audit.outcome == 'success' && steps.static_audit.outcome == 'success' && steps.compile_python.outcome == 'success' }}
@@ -126,13 +143,15 @@ jobs:
         run: |
           $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           if (-not (Test-Path $compiler)) { choco install innosetup --yes --no-progress }
-          & $compiler packaging/dashboard.iss
+          if ('${{ inputs.demo_edition }}' -eq 'true') { & $compiler /DDemoEdition packaging/dashboard.iss } else { & $compiler packaging/dashboard.iss }
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup build failed' }
       - name: Install, upgrade and uninstall verification
         id: verify_installer
         if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') && steps.package_installer.outcome == 'success' }}
         timeout-minutes: 10
         shell: pwsh
+        env:
+          DASHBOARD_QA_DEMO_EDITION: ${{ inputs.demo_edition }}
         run: ./qa/installer_smoke.ps1
       - name: Production release gate
         if: ${{ !cancelled() }}
@@ -169,13 +188,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: (github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') && success()
         with:
-          name: Dashboard-Windows
+          name: ${{ inputs.demo_edition && 'Dashboard-Demo-Windows' || 'Dashboard-Windows' }}
           path: dist/Dashboard/
       - uses: actions/upload-artifact@v4
         if: (github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') && success()
         with:
-          name: Dashboard-Installer
-          path: dist/installer/Dashboard-Setup.exe
+          name: ${{ inputs.demo_edition && 'Dashboard-Demo-Installer' || 'Dashboard-Installer' }}
+          path: dist/installer/*-Setup.exe
       - uses: actions/upload-artifact@v4
         if: (github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') && always()
         with:
