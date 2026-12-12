@@ -50,3 +50,32 @@ def test_dpapi_tamper_and_persistent_state(tmp_path,monkeypatch):
     finally:
         try:winreg.DeleteKey(winreg.HKEY_CURRENT_USER,store.registry)
         except FileNotFoundError:pass
+
+
+def test_production_startup_without_optional_crypto(tmp_path):
+    import subprocess
+    import sys
+    script = """
+import builtins, sys
+from pathlib import Path
+original = builtins.__import__
+def blocked(name, *args, **kwargs):
+    if name == 'cryptography' or name.startswith('cryptography.'):
+        raise ModuleNotFoundError('cryptography intentionally unavailable')
+    return original(name, *args, **kwargs)
+builtins.__import__ = blocked
+from desktop.security.demo_license import require_valid, LicenseError, policy
+root = Path(sys.argv[1])
+assert require_valid(root) is None
+policy(root).parent.mkdir()
+policy(root).write_text('demo issuer public key')
+try:
+    require_valid(root)
+except LicenseError as exc:
+    assert 'dependency missing' in str(exc)
+else:
+    raise AssertionError('Demo startup must fail closed without crypto')
+"""
+    result = subprocess.run([sys.executable, "-c", script, str(tmp_path)],
+                            capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stdout + result.stderr

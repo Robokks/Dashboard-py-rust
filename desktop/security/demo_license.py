@@ -2,9 +2,6 @@
 import base64, hashlib, json, os, re, time
 from pathlib import Path
 from uuid import uuid4
-from cryptography.hazmat.primitives.serialization import load_pem_public_key, Encoding, PublicFormat
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from cryptography.exceptions import InvalidSignature
 from .file_mutex import file_mutex
 
 SKEW=2.0
@@ -14,6 +11,13 @@ class LicenseError(RuntimeError): pass
 def policy(root):return Path(root)/"config"/POLICY
 def demo_mode(root):return policy(root).is_file()
 def public_key(path):
+    # Normal production editions do not require the optional demo crypto module.
+    # Demo editions fail closed with a clear message if it is unavailable.
+    try:
+        from cryptography.hazmat.primitives.serialization import load_pem_public_key
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    except ImportError as exc:
+        raise LicenseError("Demo licensing dependency missing. Install desktop/requirements.txt in the Python environment used to launch Dashboard.") from exc
     key=load_pem_public_key(Path(path).read_bytes())
     if not isinstance(key,Ed25519PublicKey):raise LicenseError("Expected Ed25519 public key")
     return key
@@ -25,6 +29,7 @@ def signed_key(private,claims):
     raw=json.dumps(claims,sort_keys=True,separators=(",",":")).encode()
     return "D1."+encode(raw)+"."+encode(private.sign(raw))
 def verify_key(key,token,device):
+    from cryptography.exceptions import InvalidSignature
     try:
         if not isinstance(token,str) or len(token)>4096:raise ValueError()
         version,payload,signature=token.strip().split(".")
@@ -64,6 +69,7 @@ def dpapi(data,protect):
 class WindowsState:
     def __init__(self,key):
         if os.name!="nt":raise LicenseError("Demo licensing requires Windows")
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
         self.namespace=hashlib.sha256(key.public_bytes(Encoding.Raw,PublicFormat.Raw)).hexdigest()[:32]
         self.folder=Path(os.environ.get("LOCALAPPDATA",str(Path.home()/"AppData"/"Local")))/"Dynaspede"/"DashboardLicensing"
         self.folder.mkdir(parents=True,exist_ok=True)

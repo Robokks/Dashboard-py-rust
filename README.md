@@ -22,3 +22,14 @@ Simulator prototype source is committed; production qualification has not starte
 - [Operational project data layout](docs/DATA_FOLDER_STRUCTURE.md)
 
 Existing installations keep their current data layout. New organized roots can be selected explicitly with `DASHBOARD_DATA_LAYOUT=auto`. Packaging, installation changes and OTA are deferred.
+
+## Running updated Python source on Windows
+
+Use the same interpreter for installing requirements and launching the Dashboard:
+
+```bat
+python -m pip install -r desktop\requirements.txt
+python -m desktop.launch
+```
+
+If using a virtual environment, replace both occurrences of `python` with its `Scripts\python.exe`. Installing a new Python dependency does not require rebuilding the Rust runtime. Normal production startup does not load the demo cryptography module; a demo build requires it and fails closed if it is missing.
