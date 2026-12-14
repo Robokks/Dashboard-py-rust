@@ -383,6 +383,13 @@ def main():
                             assert child.locator(".engine-card").count() == 4
                             assert child.locator(".resource-meter").count() == 3
                             assert child.locator("#timingChart").is_visible()
+                            child.locator('[data-view="barcodeScanner"]').click()
+                            child.locator("#scannerHealth").wait_for(state="visible")
+                            assert child.locator("#barcodeScanner img").get_attribute("src")=="/assets/barcode-sample.svg"
+                            child.wait_for_function("document.getElementById('scannerHealth').textContent.includes('COM PORT NOT CONFIGURED')")
+                            assert child.locator("#scannerResult").inner_text()=="TEST NOT READY"
+                            assert child.locator("#scannerNewTest").is_disabled()
+                            child.screenshot(path=str(output / "diagnostics-barcode.png"))
                             child.locator('[data-view="communication"]').click()
                             assert child.locator("#groupQuality").is_visible()
                             assert child.locator("#comm").is_visible()

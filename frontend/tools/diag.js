@@ -59,7 +59,32 @@ function values(id,data){const body=document.createDocumentFragment();for(const 
 function card(name,state,number,detail,kind){const box=node('article');box.className='card engine-card';const label=node('span',state);label.className='diag-status';label.dataset.state=kind;const n=node('strong',number);n.className='engine-number';box.append(node('span',name),label,n,node('small',detail));return box}
 function meter(name,pct){const b=node('div');b.className='resource-meter';const title=node('div');title.append(node('span',name),node('strong',Number.isFinite(pct)?num(pct,1)+'%':'—'));const track=node('div');track.className='meter-track';const fill=node('div');fill.style.width=(Number.isFinite(pct)?Math.min(100,Math.max(0,pct)):0)+'%';track.append(fill);b.append(title,track);return b}
 function chart(){if(view!=='overview')return;const c=$('timingChart'),w=c.clientWidth,h=c.clientHeight;if(!w||!h)return;const dpi=window.devicePixelRatio||1;c.width=Math.round(w*dpi);c.height=Math.round(h*dpi);const ctx=c.getContext('2d');ctx.scale(dpi,dpi);const css=getComputedStyle(document.body),left=48,right=w-12,top=12,bottom=h-25;const max=Math.ceil(Math.max(10,...history.flat().filter(Number.isFinite))/10)*10;ctx.font='11px Segoe UI';ctx.fillStyle=css.getPropertyValue('--muted');ctx.strokeStyle=css.getPropertyValue('--line');ctx.textAlign='right';for(let i=0;i<=4;i++){const y=bottom-(bottom-top)*i/4;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillText(num(max*i/4,1),left-7,y+4)}ctx.textAlign='left';ctx.fillText('ms',3,10);ctx.fillText('−60 s',left,bottom+17);ctx.textAlign='right';ctx.fillText('Now',right,bottom+17);for(let s=0;s<3;s++){ctx.beginPath();ctx.strokeStyle=['#2589ce','#d97706','#8795a5'][s];ctx.lineWidth=s===2?1:2;ctx.setLineDash(s===2?[5,4]:[]);let active=false;history.forEach((a,i)=>{const v=a[s];if(!Number.isFinite(v)){active=false;return}const x=right-(history.length-1-i)*(right-left)/59,y=bottom-Math.max(0,v)/max*(bottom-top);if(active)ctx.lineTo(x,y);else ctx.moveTo(x,y);active=true});ctx.stroke()}ctx.setLineDash([])}
-function render(){if(view==='telegramData'){renderTelegram();return}if(!latest)return;const d=latest,m=d.probes?.metrics??{},r=d.resources??{},l=d.logger??{},b=d.barcode_scanner??{},s=d.telegram??{};if(view==='overview'){
+let scannerBaseline=null;
+function renderScanner(){
+    const d=latest||{},b=d.barcode_scanner||{},status=$('scannerHealth');
+    const connected=online&&b.connected===true;
+    const label=!online?'DISPLAY OFFLINE':paused?'PAUSED SNAPSHOT':b.enabled===false?'SCANNER DISABLED':!b.port?'COM PORT NOT CONFIGURED':connected?'COM CONNECTED':b.error?'COM ERROR':'COM DISCONNECTED';
+    status.textContent=label;status.dataset.state=online&&!paused&&connected?'ok':online&&b.error?'error':'neutral';
+    const fmt=v=>v?new Date(v).toLocaleString():'—';
+    // Require known idle, rather than treating missing/stale sequence data as idle.
+    const idle=online&&!paused&&d.read_healthy===true&&d.telegram?.sequence_on===false&&!d.barcode_occurrence;
+    const usable=idle&&connected&&b.enabled!==false;
+    $('scannerHint').textContent=!online?'Display stream disconnected.':paused?'Resume the display to check the scanner.':!idle?'Stop the production sequence and establish valid PLC feedback before scanning the sample.':'Scan the sample barcode. Idle scans are diagnostic only and are not sent to the PLC.';
+    $('scannerNewTest').disabled=!usable;
+    values('scannerConnection',[['COM port',b.port],['Baud rate',b.baud],['Parity',b.parity],['Stop bits',b.stopbits],['Data bits',b.bytesize]]);
+    values('scannerStats',[['Received bytes',b.rx_bytes],['Valid frames',b.scan_count],['Idle test scans',b.idle_scan_count],['Invalid frames',b.invalid_frames],['Queue drops',b.dropped],['Last byte',fmt(b.last_rx_at)]]);
+    if(scannerBaseline===null||b.idle_scan_count<scannerBaseline)scannerBaseline=b.idle_scan_count??0;
+    const fresh=(b.idle_scan_count??0)>scannerBaseline&&!!b.last_idle_scan;
+    $('scannerValue').textContent=fresh?b.last_idle_scan:'No new test barcode received';
+    $('scannerTime').textContent=fresh?'Received: '+fmt(b.last_idle_scan_at):'Expected: 123456789012';
+    const result=$('scannerResult');
+    const pass=fresh&&b.last_idle_scan==='123456789012';
+    result.textContent=!usable?'TEST NOT READY':!fresh?'WAITING FOR SCAN':pass?'PASS — SAMPLE MATCH':'RECEIVED — SAMPLE MISMATCH';
+    result.dataset.state=usable&&fresh?(pass?'ok':'error'):'neutral';
+    $('scannerError').textContent=b.error||'';
+}
+$('scannerNewTest').onclick=()=>{scannerBaseline=latest?.barcode_scanner?.idle_scan_count??0;renderScanner()};
+function render(){if(view==='barcodeScanner'){renderScanner();return}if(view==='telegramData'){renderTelegram();return}if(!latest)return;const d=latest,m=d.probes?.metrics??{},r=d.resources??{},l=d.logger??{},b=d.barcode_scanner??{},s=d.telegram??{};if(view==='overview'){
 $('engineCards').replaceChildren(card('PLC engine',plcHealth(d),num(d.poll_interval_ms,1)+' ms','Actual polling interval',d.read_healthy?'ok':d.tcp_connected?'neutral':'error'),card('Database',d.database_error?'Error':m.Database?.count?'Observed':'Idle',num(m.Database?.mean_ms)+' ms','Mean execution',d.database_error?'error':'neutral'),card('Display','Streaming',num(m.Display?.mean_ms)+' ms','Mean stream execution','ok'),card('Datalogger',l.error?'Error':l.state??'Waiting',num(l.written,0),'Samples written',l.error?'error':l.state==='recording'?'ok':'neutral'));
 $('meters').replaceChildren(meter('CPU usage',r.system_cpu),meter('RAM usage',r.system_ram),meter('Disk usage',r.disk_total>0&&Number.isFinite(r.disk_free)?100*(1-r.disk_free/r.disk_total):null));
 values('resources',[['Application CPU',Number.isFinite(r.process_cpu)?num(r.process_cpu,1)+'%':'—'],['Application RAM',mb(r.process_rss)],['Free disk',mb(r.disk_free)],['Network sent (total)',mb(r.network_sent)],['Network received (total)',mb(r.network_received)]]);
@@ -74,7 +99,7 @@ rows('receipts',(d.transfer_receipts??[]).map(v=>[v.group,v.address,v.count,v.ve
 }else if(view==='telegramData'){renderTelegram()
 }else if(view==='trace')rows('events',(d.probes?.events??[]).slice(-50).reverse().map(e=>[e.engine,e.point,num(e.ms),e.error??'Completed',e.tracking_id]))}
 function connection(){const el=$('connectionState');el.textContent=!online?'Connection lost · stale data':paused?'Paused · snapshot':'Live stream';el.dataset.state=!online?'error':paused?'neutral':'ok'}
-for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>{view=b.dataset.view;for(const x of document.querySelectorAll('[data-view]'))x.setAttribute('aria-current',String(x===b));for(const id of ['overview','communication','telegramData','trace','rawTCP'])$(id).hidden=id!==view;raw.visible(view==='rawTCP');if(view==='telegramData')loadTelegramMap();render()};
+for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>{view=b.dataset.view;for(const x of document.querySelectorAll('[data-view]'))x.setAttribute('aria-current',String(x===b));for(const id of ['overview','communication','telegramData','barcodeScanner','trace','rawTCP'])$(id).hidden=id!==view;raw.visible(view==='rawTCP');if(view==='telegramData')loadTelegramMap();if(view==='barcodeScanner')scannerBaseline=latest?.barcode_scanner?.idle_scan_count??0;render()};
 $('filter').oninput=render;$('telegramGroup').onchange=render;$('telegramFormat').onchange=render;
 $('pauseDiag').onclick=()=>{paused=!paused;$('pauseDiag').textContent=paused?'Resume display':'Pause display';$('pauseDiag').setAttribute('aria-pressed',String(paused));if(!paused){history.length=0;last=0}connection();render()};
 window.addEventListener('storage',()=>{applyTheme();chart()});window.addEventListener('resize',chart);
