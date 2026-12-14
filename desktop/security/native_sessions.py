@@ -36,6 +36,11 @@ class DashboardDelegation:
         permission,tool=required
         return user if permission in user["permissions"] and tool in user["tools"] else None
 
+    def can_update(self):
+        with self.lock:
+            user=self.accounts.identify(self.parent) if self.parent else None
+            return bool(user and user["role"]=="Admin" and "configure" in user["permissions"])
+
     def can_launch(self,kind):
         with self.lock:return self._user(kind) is not None
 

@@ -5,6 +5,8 @@ import {createPressMimic} from './press-mimic.js?v=4';
 import {startOverviewIO} from './overview-io.js?v=3';
 import {createInstructionPopup} from './instruction-popup.js?v=12';
 const user=await api('/api/me').catch(()=>{location.replace('/login');throw Error('Login required')});
+$('softwareUpdate').hidden=!(window.dashboardNative===true&&user.role==='Admin'&&user.permissions.includes('configure'));
+$('softwareUpdate').onclick=()=>{location.href='/desktop/software-update'};
 const profile=await api('/api/profile');
 const initialState=await api('/api/state');
 const renderFaultPanel=createFaultPanel($('faults'));
