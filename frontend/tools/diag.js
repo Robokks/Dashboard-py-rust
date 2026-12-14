@@ -66,22 +66,25 @@ function renderScanner(){
     const label=!online?'DISPLAY OFFLINE':paused?'PAUSED SNAPSHOT':b.enabled===false?'SCANNER DISABLED':!b.port?'COM PORT NOT CONFIGURED':connected?'COM CONNECTED':b.error?'COM ERROR':'COM DISCONNECTED';
     status.textContent=label;status.dataset.state=online&&!paused&&connected?'ok':online&&b.error?'error':'neutral';
     const fmt=v=>v?new Date(v).toLocaleString():'—';
-    // Require known idle, rather than treating missing/stale sequence data as idle.
-    const idle=online&&!paused&&d.read_healthy===true&&d.telegram?.sequence_on===false&&!d.barcode_occurrence;
-    const usable=idle&&connected&&b.enabled!==false;
-    $('scannerHint').textContent=!online?'Display stream disconnected.':paused?'Resume the display to check the scanner.':!idle?'Stop the production sequence and establish valid PLC feedback before scanning the sample.':'Scan the sample barcode. Idle scans are diagnostic only and are not sent to the PLC.';
+    // The COM check is independent of PLC communication. Never encourage
+    // sample scans while a production request or known running sequence exists.
+    const running=!!d.barcode_occurrence||d.telegram?.sequence_on===true;
+    const usable=online&&!paused&&!running&&connected&&b.enabled!==false;
+    $('scannerHint').textContent=!online?'Display stream disconnected.':paused?'Resume the display to check the scanner.':running?'Production sequence or barcode request active. Do not scan the test sample.':!d.read_healthy?'PLC offline. Scanner-only test is available; physically ensure the machine is stopped before scanning.':'Scan the sample barcode while the machine is idle. No diagnostic scan is sent to the PLC.';
     $('scannerNewTest').disabled=!usable;
     values('scannerConnection',[['COM port',b.port],['Baud rate',b.baud],['Parity',b.parity],['Stop bits',b.stopbits],['Data bits',b.bytesize],['DTR',connected?(b.dtr_applied===true?'Asserted':b.dtr_applied===false?'Deasserted':'Not applied'):(b.dtr?'Enabled · port closed':'Disabled · port closed')],['RTS',connected?(b.rts_applied===true?'Asserted':b.rts_applied===false?'Deasserted':'Not applied'):(b.rts?'Enabled · port closed':'Disabled · port closed')]]);
     values('scannerStats',[['Received bytes',b.rx_bytes],['Valid frames',b.scan_count],['Idle test scans',b.idle_scan_count],['Invalid frames',b.invalid_frames],['Queue drops',b.dropped],['Last byte',fmt(b.last_rx_at)]]);
     if(scannerBaseline===null||b.idle_scan_count<scannerBaseline)scannerBaseline=b.idle_scan_count??0;
     const fresh=(b.idle_scan_count??0)>scannerBaseline&&!!b.last_idle_scan;
     $('scannerValue').textContent=fresh?b.last_idle_scan:'No new test barcode received';
-    $('scannerTime').textContent=fresh?'Received: '+fmt(b.last_idle_scan_at):'Expected: 123456789012';
+    $('scannerTime').textContent=fresh?'Received: '+fmt(b.last_idle_scan_at)+' · '+(b.last_idle_framing||'Unknown framing'):'Expected: 123456789012';
+    $('scannerRawAscii').textContent=online&&!running?(b.raw_idle_ascii||'No bytes received'):'Unavailable during production or disconnected display';
+    $('scannerRawHex').textContent=online&&!running?(b.raw_idle_hex||'—'):'—';
     const result=$('scannerResult');
     const pass=fresh&&b.last_idle_scan==='123456789012';
-    result.textContent=!usable?'TEST NOT READY':!fresh?'WAITING FOR SCAN':pass?'PASS — SAMPLE MATCH':'RECEIVED — SAMPLE MISMATCH';
+    result.textContent=!usable?'TEST NOT READY':!fresh?'WAITING FOR SCAN':pass?(b.last_idle_framing==='CR/LF'?'PASS — SAMPLE MATCH':'PASS — SAMPLE MATCH (NO CR/LF)'):'RECEIVED — SAMPLE MISMATCH';
     result.dataset.state=usable&&fresh?(pass?'ok':'error'):'neutral';
-    $('scannerError').textContent=b.error||'';
+    $('scannerError').textContent=b.error||(fresh&&b.last_idle_framing!=='CR/LF'?'Scanner data is readable. Configure a CR or LF suffix for production scans.':'');
 }
 $('scannerNewTest').onclick=()=>{scannerBaseline=latest?.barcode_scanner?.idle_scan_count??0;renderScanner()};
 function render(){if(view==='barcodeScanner'){renderScanner();return}if(view==='telegramData'){renderTelegram();return}if(!latest)return;const d=latest,m=d.probes?.metrics??{},r=d.resources??{},l=d.logger??{},b=d.barcode_scanner??{},s=d.telegram??{};if(view==='overview'){

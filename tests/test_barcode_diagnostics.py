@@ -93,3 +93,49 @@ def test_line_settings_reopen_port(monkeypatch):
         assert opened[-1]==("COM12",False,True,False,False)
     finally:r.close()
     assert r.snapshot()["dtr_applied"] is None and r.snapshot()["rts_applied"] is None
+
+def test_gap_framing_diagnostic_only(monkeypatch):
+    import serial
+    from threading import Event
+    release=Event()
+    class MockPort:
+        def __init__(self,**kwargs):
+            self.data=iter(SAMPLE_BARCODE.encode())
+        def open(self):pass
+        def read(self,n):
+            if release.is_set():
+                try:return bytes([next(self.data)])
+                except StopIteration:pass
+            time.sleep(.01);return b""
+        def reset_input_buffer(self):pass
+        def close(self):pass
+    monkeypatch.setattr(serial,"Serial",MockPort)
+    r=BarcodeReader(SimpleNamespace(value={"barcode":{"port":"COM6","baud":9600}}))
+    try:
+        release.set()
+        for _ in range(150):
+            if r.snapshot()["idle_scan_count"]:break
+            time.sleep(.01)
+        s=r.snapshot()
+        assert s["last_idle_scan"]==SAMPLE_BARCODE
+        assert s["last_idle_framing"]=="Idle gap (no CR/LF)"
+        assert s["raw_idle_ascii"]==SAMPLE_BARCODE
+        assert s["raw_idle_hex"]==SAMPLE_BARCODE.encode().hex(" ").upper()
+        assert r.take() is None
+        r.generation="request"
+        r.receive_frame(SAMPLE_BARCODE.encode(),"request","Idle gap (no CR/LF)")
+        assert r.take() is None
+        r.receive_frame(SAMPLE_BARCODE.encode(),"request","CR/LF")
+        assert r.take()==("request",SAMPLE_BARCODE)
+    finally:r.close()
+
+def test_raw_preview_is_bounded_and_escaped():
+    r=reader()
+    for _ in range(130):r.receive_byte(b"A",idle=True)
+    r.receive_byte(b"\r",idle=True);r.receive_byte(b"\x00",idle=True)
+    s=r.snapshot()
+    assert s["rx_bytes"]==132
+    assert len(s["raw_idle_hex"].split())==128
+    assert s["raw_idle_ascii"].endswith("\\r\\x00")
+    r.clear_raw()
+    assert r.snapshot()["raw_idle_hex"]==""
