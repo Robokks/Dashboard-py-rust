@@ -1,3 +1,4 @@
+from copy import deepcopy
 import pytest
 from desktop.display_config import DisplayConfig,defaults,validate
 
@@ -69,8 +70,13 @@ def test_active_telegram_catalog_and_saved_configuration(tmp_path):
     assert '"speed"' in (tmp_path/"digital-display.json").read_text()
     slots[2]["tag"]="RH press actual load"
     config.save("digital",config.values["digital"])
-    slots[2]["tag"]="speed"
-    with pytest.raises(ValueError):config.save("digital",config.values["digital"])
+    # save() replaces the stored configuration with a validated deep copy.
+    invalid=deepcopy(config.values["digital"])
+    invalid["pages"][0]["slots"][2]["tag"]="speed"
+    with pytest.raises(ValueError, match="Unknown display parameter"):
+        config.save("digital",invalid)
+    assert config.values["digital"]["pages"][0]["slots"][2]["tag"]=="RH press actual load"
+    assert DisplayConfig(tmp_path,profile,catalog).values["digital"]==config.values["digital"]
 
 def test_no_real_map_does_not_expose_demo_tags(tmp_path):
     from desktop.configuration.display_config import parameter_catalog
