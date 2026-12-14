@@ -21,6 +21,7 @@ def validate_sources(value, recipes):
             if not isinstance(path,str) or len(path)>2048 or "\x00" in path:
                 raise ValueError("Invalid source path")
             extensions=(".json",".xlsx",".csv",".xls") if group in ("calibration","setup") else (".json",".xlsx",".csv")
+            if group=="setup_trip":extensions=(*extensions,".dat",".dtlg","")
             if path and (not Path(path).is_absolute() or Path(path).suffix.lower() not in extensions):
                 raise ValueError("Use an absolute PC path to CSV, JSON or XLSX; calibration and miscellaneous setup also accept LabVIEW XLS text")
         if groups.get("setup_trip") and (groups.get("setup") or groups.get("trip_limits")):
@@ -114,7 +115,13 @@ def retrieve(recipe,paths,groups,calibration_mapping=None):
         raise ValueError("Select an explicit fault limits file (CSV, JSON or XLSX); no default trip limits will be substituted")
     if paths.get("setup_trip") and any(g in ("setup","trip_limits") for g in groups):
         try:
-            combined=read_source(paths["setup_trip"])
+            source=Path(paths["setup_trip"])
+            with source.open("rb") as stream:is_dtlg=stream.read(4)==b"DTLG"
+            if is_dtlg:
+                from .dtlg_setup import read,mapped_values
+                if calibration_mapping is None:raise ValueError("Active PLC setup and trip mapping required")
+                combined=mapped_values(read(source),calibration_mapping)
+            else:combined=read_source(source)
             if not isinstance(combined,dict) or not {"setup","trip_limits"}<=set(combined):
                 raise ValueError("Combined file requires setup and trip_limits sections")
         except Exception as exc:raise ValueError(f"Cannot retrieve combined setup/trip file: {exc}") from exc

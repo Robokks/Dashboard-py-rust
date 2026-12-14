@@ -44,7 +44,7 @@ def test_exact_layout_and_explicit_mapping(tmp_path):
     assert retrieve({},paths["DEMO"],["calibration"],mapping)["calibration"]==values
     with pytest.raises(ValueError,match="count"):mapped_values(rows,{"rows":[{**fields[0],"count":9}]})
     with pytest.raises(ValueError,match="Unmapped"):mapped_values(rows,{"rows":[{**fields[0],"source":"calibration"}]})
-    with pytest.raises(ValueError):validate_sources({"DEMO":{"setup":str(file)}},{"DEMO":{}})
+    with pytest.raises(ValueError,match="MISC"):retrieve({},{"setup":str(file)},["setup"],mapping)
     with pytest.raises(ValueError,match="Missing calibration bindings"):mapped_values(rows,{"rows":fields[:-1]})
     with pytest.raises(ValueError,match="Duplicate write binding"):mapped_values(rows,{"rows":fields+[{"sheet":"Calibration","name":"A9 offset","source":"A9.linear_offset","address":"D2400","type":"real32","count":1}]})
     for key in ("samples","rated_output","full_scale"):

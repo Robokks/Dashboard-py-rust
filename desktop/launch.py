@@ -201,7 +201,7 @@ class DesktopWindow(FixedScaleWindow):
             p=Path(current)
             if p.is_absolute() and p.parent.is_dir():initial=str(p.parent)
         except (OSError,ValueError):pass
-        file_filter="LabVIEW and configuration files (*.xls *.xlsx *.csv *.json)" if kind in ("calibration","setup") else "Configuration files (*.csv *.json *.xlsx)"
+        file_filter="LabVIEW and configuration files (*.xls *.xlsx *.csv *.json)" if kind in ("calibration","setup") else "Combined setup (*.csv *.json *.xlsx *.dat *.dtlg);;All files (*)" if kind=="setup_trip" else "Configuration files (*.csv *.json *.xlsx)"
         chosen,_=QFileDialog.getOpenFileName(self,"Select configuration file",initial,file_filter)
         if chosen and self.url().path()=="/tools/download":
             self.last_media_folder=str(Path(chosen).parent)

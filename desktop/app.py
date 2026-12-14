@@ -1434,6 +1434,21 @@ async def legacy_setup_preview(a:dict,user=Depends(require("configure"))):
         bindings=[];error=str(exc)
     return {"arrays":data,"bindings":bindings,"mapping_error":error}
 
+@app.post("/api/setup/dtlg-preview")
+async def dtlg_setup_preview(a:dict,user=Depends(require("configure"))):
+    from .configuration.dtlg_setup import read,issues,mapped_values
+    if set(a)!={"path"} or not isinstance(a["path"],str):raise HTTPException(400,"Select a LabVIEW datalog file")
+    r=app.state.runtime
+    try:arrays=await asyncio.to_thread(read,a["path"])
+    except (OSError,ValueError) as exc:raise HTTPException(400,str(exc)) from exc
+    warnings=issues(arrays)
+    try:
+        values=mapped_values(arrays,r.sim_plc.mapping)
+        r.sim_plc.prepare(values,["setup","trip_limits"])
+        error=None
+    except (ValueError,TypeError,KeyError) as exc:error=str(exc)
+    return {"arrays":arrays,"warnings":warnings,"mapping_error":error}
+
 @app.put("/api/download-sources")
 async def put_download_sources(a:dict,user=Depends(require("configure"))):
     r=app.state.runtime
