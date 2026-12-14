@@ -1,0 +1,98 @@
+name: V0.9.0 barcode patch only
+on:
+  push:
+    branches: [release/v0.9.0-barcode-patch]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  patch:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Require qualified baseline and target
+        shell: pwsh
+        run: |
+          foreach ($pair in @(@{Id=49250964065;Sha='b4df87e5ff7a488eae9c42655e592912e0a0c380'},@{Id=49273680548;Sha='e191d3fee82975ef0604a1bca3dd51db4680d16c'})) {
+            gh run watch $pair.Id --exit-status --interval 15
+            if ($LASTEXITCODE -ne 0) { throw "Required release build failed" }
+            $actual=gh run view $pair.Id --json headSha,conclusion | ConvertFrom-Json
+            if ($actual.headSha -ne $pair.Sha -or $actual.conclusion -ne 'success') { throw "Unexpected release source" }
+          }
+      - uses: actions/download-artifact@v4
+        with:
+          name: Dashboard-Windows
+          run-id: 49250964065
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Build Dashboard application only (reuse qualified unchanged Rust core)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force core/target/release | Out-Null
+          Copy-Item baseline/_internal/bin/dashboard-core.exe core/target/release/dashboard-core.exe
+          python -m pip install -r desktop/requirements.txt pyinstaller
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m PyInstaller --noconfirm --onedir --windowed --version-file packaging/version_info.txt --name Dashboard --paths . --add-data "frontend;frontend" --add-data "config;config" --hidden-import sqlalchemy.dialects.mysql.pymysql --hidden-import sqlalchemy.dialects.mssql.pyodbc --hidden-import pymysql --hidden-import pyodbc --add-binary "core/target/release/dashboard-core.exe;bin" --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.protocols.websockets.wsproto_impl --collect-submodules wsproto --collect-submodules grpc --collect-submodules google.protobuf --hidden-import uvicorn.lifespan.on desktop/launch.py --distpath candidate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify unchanged core and check packaged barcode assets
+        shell: pwsh
+        run: |
+          $old=(Get-FileHash baseline/_internal/bin/dashboard-core.exe).Hash
+          $new=(Get-FileHash candidate/Dashboard/_internal/bin/dashboard-core.exe).Hash
+          if ($old -ne $new) { throw 'Core unexpectedly changed' }
+          $front='candidate/Dashboard/_internal/frontend'
+          if (-not (Test-Path (Join-Path $front 'barcode-sample.svg'))) { throw 'Sample barcode missing' }
+          if (-not ((Get-Content (Join-Path $front 'tools/diag.js') -Raw).Contains('raw_idle_ascii'))) { throw 'Barcode diagnostics missing' }
+      - name: Make changed-file patch and test
+        run: |
+          python packaging/patch_v090/make_patch.py baseline candidate/Dashboard patch.zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python packaging/patch_v090/test_patch.py baseline candidate/Dashboard patch.zip
+      - name: Test updater single instance and application mutex ownership
+        run: python packaging/patch_v090/test_mutex.py
+      - name: Build patch EXE only
+        run: |
+          python -m pip install pyinstaller
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m PyInstaller --noconfirm --onefile --windowed --name Dashboard-V0.9.0-Barcode-Patch --add-data "patch.zip;." packaging/patch_v090/updater.py
+      - name: Apply packaged patch and verify updated Dashboard
+        shell: pwsh
+        run: |
+          $root=(Resolve-Path baseline).Path
+          $env:DASHBOARD_DATA=Join-Path $env:RUNNER_TEMP 'patch-test-data'
+          New-Item -ItemType Directory -Force $env:DASHBOARD_DATA | Out-Null
+          'preserve' | Set-Content (Join-Path $env:DASHBOARD_DATA 'sentinel.txt')
+          $result=Join-Path $env:RUNNER_TEMP 'patch-result.json'
+          $p=Start-Process -FilePath (Resolve-Path dist/Dashboard-V0.9.0-Barcode-Patch.exe).Path -ArgumentList ('--apply "{0}" --result "{1}"' -f $root,$result) -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or -not (Test-Path $result)) { throw 'Packaged patch failed' }
+          $patchReport=Get-Content $result -Raw | ConvertFrom-Json
+          if (-not $patchReport.ok) { throw 'Patch failed verification' }
+          if ((Get-Item $root).LinkType -eq 'Junction') { throw 'Unexpected relocation' }
+          foreach ($path in @('Dashboard.exe','ReportViewer/ReportViewer.exe','DataViewer/DataViewer.exe','UserManager/UserManager.exe')) {
+            if (-not (Test-Path (Join-Path $root $path))) { throw "Missing existing application: $path" }
+          }
+          # Repeat the packaged update: an already updated installation must be accepted.
+          Remove-Item $result
+          $p=Start-Process -FilePath (Resolve-Path dist/Dashboard-V0.9.0-Barcode-Patch.exe).Path -ArgumentList ('--apply "{0}" --result "{1}"' -f $root,$result) -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or -not (Test-Path $result)) { throw 'Repeat patch failed' }
+          $repeat=Get-Content $result -Raw | ConvertFrom-Json
+          if (-not $repeat.ok -or $repeat.status -ne 'already updated') { throw 'Repeat patch not idempotent' }
+          $selftest=Join-Path $env:RUNNER_TEMP 'patch-dashboard-selftest.json'
+          $p=Start-Process -FilePath (Join-Path $root 'Dashboard.exe') -ArgumentList ('--self-test "{0}"' -f $selftest) -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or -not (Test-Path $selftest)) { throw 'Patched dashboard self-test failed' }
+          $report=Get-Content $selftest -Raw | ConvertFrom-Json
+          if (-not $report.ok -or $report.ipc -ne 'grpc') { throw 'Patched dashboard invalid self-test' }
+          if ((Get-Content (Join-Path $env:DASHBOARD_DATA 'sentinel.txt') -Raw).Trim() -ne 'preserve') { throw 'Data changed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dashboard-V0.9.0-Barcode-Patch
+          path: |
+            dist/Dashboard-V0.9.0-Barcode-Patch.exe
+            patch-summary.json
+          if-no-files-found: error

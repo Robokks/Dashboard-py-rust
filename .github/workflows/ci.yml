@@ -1,6 +1,8 @@
 name: Simulator tests and Windows package
 on:
   push:
+    branches-ignore:
+      - release/v0.9.0-barcode-patch
   workflow_dispatch:
     inputs:
       package_exe:
