@@ -71,7 +71,7 @@ function renderScanner(){
     const usable=idle&&connected&&b.enabled!==false;
     $('scannerHint').textContent=!online?'Display stream disconnected.':paused?'Resume the display to check the scanner.':!idle?'Stop the production sequence and establish valid PLC feedback before scanning the sample.':'Scan the sample barcode. Idle scans are diagnostic only and are not sent to the PLC.';
     $('scannerNewTest').disabled=!usable;
-    values('scannerConnection',[['COM port',b.port],['Baud rate',b.baud],['Parity',b.parity],['Stop bits',b.stopbits],['Data bits',b.bytesize]]);
+    values('scannerConnection',[['COM port',b.port],['Baud rate',b.baud],['Parity',b.parity],['Stop bits',b.stopbits],['Data bits',b.bytesize],['DTR',connected?(b.dtr_applied===true?'Asserted':b.dtr_applied===false?'Deasserted':'Not applied'):(b.dtr?'Enabled · port closed':'Disabled · port closed')],['RTS',connected?(b.rts_applied===true?'Asserted':b.rts_applied===false?'Deasserted':'Not applied'):(b.rts?'Enabled · port closed':'Disabled · port closed')]]);
     values('scannerStats',[['Received bytes',b.rx_bytes],['Valid frames',b.scan_count],['Idle test scans',b.idle_scan_count],['Invalid frames',b.invalid_frames],['Queue drops',b.dropped],['Last byte',fmt(b.last_rx_at)]]);
     if(scannerBaseline===null||b.idle_scan_count<scannerBaseline)scannerBaseline=b.idle_scan_count??0;
     const fresh=(b.idle_scan_count??0)>scannerBaseline&&!!b.last_idle_scan;

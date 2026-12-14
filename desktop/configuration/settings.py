@@ -7,7 +7,7 @@ from ..operator.popup_config import normalize_popups
 DEFAULTS = {
     "regular": {"enabled": True, "interval_ms": 100, "max_mb": 100, "post_sec": 2, "folder": "regular"},
     "critical": {"enabled": True, "interval_ms": 1000, "max_mb": 100, "post_sec": 5, "folder": "critical"},
-    "barcode": {"scanner_enabled": True, "default_serial": "", "profile_download": True, "combined_timestamp": False, "port": "", "baud": 9600, "scan_order": "part_serial", "mapping": {}, "serial_start": 0, "serial_length": 0, "parity": "N", "stopbits": 1, "bytesize": 8},
+    "barcode": {"scanner_enabled": True, "default_serial": "", "profile_download": True, "combined_timestamp": False, "port": "", "baud": 9600, "scan_order": "part_serial", "mapping": {}, "serial_start": 0, "serial_length": 0, "parity": "N", "stopbits": 1, "bytesize": 8, "dtr": True, "rts": True},
     "recipes": {"DEMO": {"profile": [1000, 200], "setup": [1, 2], "calibration": [1.0, 0.0], "trip_limits": {"minimum": [0.0,0.0], "maximum": [100.0,100.0], "enabled": [True,True]}}},
     "popups": [{"id": 105, "trigger": "popup_id", "value": 105, "title": "Component inspection",
                 "message": "Verify the component mounting", "blink": True, "media": "", "parameters": ["speed","pressure"],
@@ -38,7 +38,7 @@ def validate(config):
         raise ValueError("Critical retention exceeds configured capacity")
     b=config["barcode"]
     for key,value in DEFAULTS["barcode"].items():b.setdefault(key,deepcopy(value))
-    for key in ("scanner_enabled","profile_download","combined_timestamp"):
+    for key in ("scanner_enabled","profile_download","combined_timestamp","dtr","rts"):
         if type(b[key]) is not bool:raise ValueError("Invalid barcode workflow option: "+key)
     if not isinstance(b["default_serial"],str) or len(b["default_serial"])>100 or any(ord(c)<32 for c in b["default_serial"]):
         raise ValueError("Invalid default serial number")

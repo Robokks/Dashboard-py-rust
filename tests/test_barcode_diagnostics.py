@@ -38,6 +38,11 @@ def test_real_reader_loop_with_mock_serial(monkeypatch):
     class MockPort:
         def __init__(self,*args,**kwargs):
             self.data=iter(b"123456789012\r\n")
+            self.kwargs=kwargs
+        def open(self):
+            assert self.port=="COM99"
+            assert self.dtr is True and self.rts is True
+            assert self.kwargs["port"] is None and not self.kwargs["rtscts"] and not self.kwargs["dsrdtr"]
         def read(self,n):
             try:return bytes([next(self.data)])
             except StopIteration:time.sleep(.01);return b""
@@ -52,6 +57,39 @@ def test_real_reader_loop_with_mock_serial(monkeypatch):
             time.sleep(.01)
         s=r.snapshot()
         assert s["connected"] and s["port"]=="COM99"
+        assert s["dtr_applied"] is True and s["rts_applied"] is True
         assert s["last_idle_scan"]==SAMPLE_BARCODE and s["idle_scan_count"]==1
         assert r.take() is None
     finally:r.close()
+
+def test_line_settings_reopen_port(monkeypatch):
+    import serial
+    opened=[]
+    class MockPort:
+        def __init__(self,**kwargs):
+            self.kwargs=kwargs
+        def open(self):
+            opened.append((self.port,self.dtr,self.rts,self.kwargs["rtscts"],self.kwargs["dsrdtr"]))
+        def read(self,n):
+            time.sleep(.005);return b""
+        def close(self):pass
+        def reset_input_buffer(self):pass
+    monkeypatch.setattr(serial,"Serial",MockPort)
+    settings=SimpleNamespace(value={"barcode":{"port":"COM12","baud":9600}})
+    r=BarcodeReader(settings)
+    def until(check):
+        for _ in range(200):
+            if check():return
+            time.sleep(.01)
+        raise AssertionError(r.snapshot())
+    try:
+        until(lambda:r.snapshot()["dtr_applied"] is True)
+        assert opened[-1]==("COM12",True,True,False,False)
+        settings.value={"barcode":{**settings.value["barcode"],"dtr":False,"rts":False}}
+        until(lambda:r.snapshot()["connected"] and r.snapshot()["rts_applied"] is False)
+        assert opened[-1]==("COM12",False,False,False,False)
+        settings.value={"barcode":{**settings.value["barcode"],"rts":True}}
+        until(lambda:r.snapshot()["rts_applied"] is True)
+        assert opened[-1]==("COM12",False,True,False,False)
+    finally:r.close()
+    assert r.snapshot()["dtr_applied"] is None and r.snapshot()["rts_applied"] is None

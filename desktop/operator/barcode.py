@@ -11,6 +11,7 @@ class BarcodeReader:
         self.lock=Lock()
         self.status={"connected":False,"error":None,"dropped":0,"enabled":True,
                      "port":None,"baud":None,"parity":None,"stopbits":None,"bytesize":None,
+                     "dtr":True,"rts":True,"dtr_applied":None,"rts_applied":None,
                      "rx_bytes":0,"scan_count":0,"idle_scan_count":0,"invalid_frames":0,
                      "last_rx_at":None,"last_scan_at":None,"last_idle_scan":None,"last_idle_scan_at":None}
         self.generation=None
@@ -50,20 +51,28 @@ class BarcodeReader:
             while not self.stop_event.is_set():
                 c=self.settings.value["barcode"]
                 enabled=c.get("scanner_enabled",True)
-                desired=(c["port"] if enabled else "",c["baud"],c.get("parity","N"),c.get("stopbits",1),c.get("bytesize",8))
+                desired=(c["port"] if enabled else "",c["baud"],c.get("parity","N"),c.get("stopbits",1),c.get("bytesize",8),c.get("dtr",True),c.get("rts",True))
                 try:
                     if signature!=desired:
                         if port:port.close()
                         port=None;signature=desired;buf.clear();discard=False
                         self.update(connected=False,error=None,last_idle_scan=None,last_idle_scan_at=None,
-                                    port=desired[0] or None,baud=desired[1],parity=desired[2],stopbits=desired[3],bytesize=desired[4])
+                                    port=desired[0] or None,baud=desired[1],parity=desired[2],stopbits=desired[3],bytesize=desired[4],
+                                    dtr=desired[5],rts=desired[6],dtr_applied=None,rts_applied=None)
                     self.update(enabled=enabled)
                     if not desired[0]:
                         self.update(connected=False,error=None)
                         self.stop_event.wait(.25);continue
                     if port is None:
-                        port=serial.Serial(desired[0],desired[1],parity=desired[2],stopbits=desired[3],bytesize=desired[4],timeout=.1)
-                        self.update(connected=True,error=None)
+                        # Set static line states before opening, including on reconnect.
+                        # Do not enable RTS/CTS or DSR/DTR flow control: these
+                        # options explicitly assert the output signals.
+                        port=serial.Serial(port=None,baudrate=desired[1],parity=desired[2],
+                                           stopbits=desired[3],bytesize=desired[4],timeout=.1,
+                                           rtscts=False,dsrdtr=False,xonxoff=False)
+                        port.dtr=desired[5];port.rts=desired[6]
+                        port.port=desired[0];port.open()
+                        self.update(connected=True,error=None,dtr_applied=bool(port.dtr),rts_applied=bool(port.rts))
                     if generation!=self.generation:
                         generation=self.generation;buf.clear();discard=False;port.reset_input_buffer()
                     data=port.read(1)
@@ -80,14 +89,14 @@ class BarcodeReader:
                         buf.clear();discard=True
                         self.increment("invalid_frames");self.update(error="Barcode frame too long")
                 except (OSError,ValueError,serial.SerialException) as exc:
-                    self.update(connected=False,error=type(exc).__name__+": "+str(exc)[:160])
+                    self.update(connected=False,dtr_applied=None,rts_applied=None,error=type(exc).__name__+": "+str(exc)[:160])
                     if port:
                         try:port.close()
                         except OSError:pass
                     port=None;buf.clear();discard=False;self.stop_event.wait(1)
         finally:
             if port:port.close()
-            self.update(connected=False)
+            self.update(connected=False,dtr_applied=None,rts_applied=None)
     def take(self):
         try:return self.events.get_nowait()
         except Empty:return None

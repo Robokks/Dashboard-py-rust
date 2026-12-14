@@ -18,7 +18,9 @@ const scannerFields = [
     ['baud', 'Baud rate', {type: 'number', min: 300, max: 115200, required: true}],
     ['parity', 'Parity', {choices: [['N', 'None'], ['E', 'Even'], ['O', 'Odd']]}],
     ['stopbits', 'Stop bits', {choices: [[1, '1'], [2, '2']]}],
-    ['bytesize', 'Data bits', {choices: [[7, '7'], [8, '8']]}]
+    ['bytesize', 'Data bits', {choices: [[7, '7'], [8, '8']]}],
+    ['dtr','Enable DTR (Data Terminal Ready)',{type:'checkbox'}],
+    ['rts','Enable RTS (Request To Send)',{type:'checkbox'}]
 ];
 const workflowFields = [
     ['scanner_enabled','Enable barcode scanner',{type:'checkbox'}],
