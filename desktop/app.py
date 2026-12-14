@@ -1418,6 +1418,22 @@ async def legacy_calibration_preview(a:dict,user=Depends(require("configure"))):
         bindings=[];error=str(exc)
     return {"rows":rows,"bindings":bindings,"mapping_error":error}
 
+@app.post("/api/setup/legacy-preview")
+async def legacy_setup_preview(a:dict,user=Depends(require("configure"))):
+    from .configuration.legacy_setup import read,mapped_values
+    if set(a)!={"path"} or not isinstance(a["path"],str):
+        raise HTTPException(400,"Select a miscellaneous XLS file")
+    r=app.state.runtime
+    try:data=await asyncio.to_thread(read,a["path"])
+    except (OSError,ValueError) as exc:raise HTTPException(400,str(exc)) from exc
+    try:
+        values,bindings=mapped_values(data,r.sim_plc.mapping)
+        r.sim_plc.prepare({"setup":values},["setup"])
+        error=None
+    except (ValueError,TypeError,KeyError) as exc:
+        bindings=[];error=str(exc)
+    return {"arrays":data,"bindings":bindings,"mapping_error":error}
+
 @app.put("/api/download-sources")
 async def put_download_sources(a:dict,user=Depends(require("configure"))):
     r=app.state.runtime

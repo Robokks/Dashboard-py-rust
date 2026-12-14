@@ -20,9 +20,9 @@ def validate_sources(value, recipes):
         for group,path in groups.items():
             if not isinstance(path,str) or len(path)>2048 or "\x00" in path:
                 raise ValueError("Invalid source path")
-            extensions=(".json",".xlsx",".csv",".xls") if group=="calibration" else (".json",".xlsx",".csv")
+            extensions=(".json",".xlsx",".csv",".xls") if group in ("calibration","setup") else (".json",".xlsx",".csv")
             if path and (not Path(path).is_absolute() or Path(path).suffix.lower() not in extensions):
-                raise ValueError("Use an absolute PC path to CSV, JSON or XLSX; calibration also accepts LabVIEW XLS text")
+                raise ValueError("Use an absolute PC path to CSV, JSON or XLSX; calibration and miscellaneous setup also accept LabVIEW XLS text")
         if groups.get("setup_trip") and (groups.get("setup") or groups.get("trip_limits")):
             raise ValueError("Use either combined setup/trip source or legacy separate sources")
     return value
@@ -109,6 +109,9 @@ def read_source(path):
 def retrieve(recipe,paths,groups,calibration_mapping=None):
     result=dict(recipe)
     combined=None
+    legacy_misc=bool(paths.get("setup") and Path(paths["setup"]).suffix.lower()==".xls")
+    if legacy_misc and "trip_limits" in groups and not paths.get("trip_limits"):
+        raise ValueError("Select an explicit fault limits file (CSV, JSON or XLSX); no default trip limits will be substituted")
     if paths.get("setup_trip") and any(g in ("setup","trip_limits") for g in groups):
         try:
             combined=read_source(paths["setup_trip"])
@@ -127,7 +130,17 @@ def retrieve(recipe,paths,groups,calibration_mapping=None):
                     from .legacy_calibration import read,mapped_values
                     if calibration_mapping is None:raise ValueError("Active Calibration tag map required")
                     result[group],_=mapped_values(read(path),calibration_mapping)
-                else:result[group]=read_source(path)
+                elif group=="setup" and Path(path).suffix.lower()==".xls":
+                    from .legacy_setup import read,mapped_values
+                    if calibration_mapping is None:raise ValueError("Active SystemSetup tag map required")
+                    result[group],_=mapped_values(read(path),calibration_mapping)
+                else:
+                    result[group]=read_source(path)
+                    if group=="trip_limits" and legacy_misc:
+                        fields=[r for r in (calibration_mapping or {}).get("rows",[]) if r["sheet"]=="TripLimits"]
+                        expected={r["source"] or r["name"] for r in fields}
+                        if not expected or not isinstance(result[group],dict) or set(result[group])!=expected:
+                            raise ValueError("Fault limits source keys must exactly match the active TripLimits tag map")
             except ValueError as exc:raise ValueError(f"{group}: cannot retrieve or parse configured source: {exc}") from exc
             except Exception as exc:raise ValueError(f"{group}: cannot retrieve or parse configured source ({type(exc).__name__})") from exc
     return result
