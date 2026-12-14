@@ -1,0 +1,6 @@
+# LabVIEW calibration XLS download
+The accepted XLS is tab-separated text, not binary BIFF Excel. Keep the original 19-column header, including duplicate SENSITIVITY fields. Import through Download > File configuration > Calibration file > Browse. Preview before download. A0-A9 are ten contiguous channels, not PLC addresses.
+
+PLC Calibration tag Source keys: polynomial_a, polynomial_b, polynomial_c (columns 4–6), rated_output (9), full_scale (11), linear_m (12), linear_offset (13), samples (14), invert (15), absolute (16). Array tags must match file channel count. Explicit scalar tags can use A0.linear_m or A9.invert. Fractional fields require REAL32; flags use the configured Boolean or numeric representation. No automatic address assignment. The existing mapped write planner validates before transfer and verifies readback; unmatched sources or wrong counts reject the download. Date and serial metadata are retained in the preview response but are not downloaded. Zero sample counts and historical dates are not replaced with defaults. Review their meaning for the actual PLC before downloading.
+
+This is a V0.9.0 compatibility hotfix from the operator hotfix release, not V2. Production main is unchanged. Binary Excel XLS and arbitrary alternate headers are not accepted by this specific importer. No actual rig address mapping has been supplied or verified.

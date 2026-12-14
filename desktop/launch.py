@@ -201,7 +201,8 @@ class DesktopWindow(FixedScaleWindow):
             p=Path(current)
             if p.is_absolute() and p.parent.is_dir():initial=str(p.parent)
         except (OSError,ValueError):pass
-        chosen,_=QFileDialog.getOpenFileName(self,"Select configuration file",initial,"Configuration files (*.csv *.json *.xlsx)")
+        file_filter="Calibration files (*.xls *.xlsx *.csv *.json)" if kind=="calibration" else "Configuration files (*.csv *.json *.xlsx)"
+        chosen,_=QFileDialog.getOpenFileName(self,"Select configuration file",initial,file_filter)
         if chosen and self.url().path()=="/tools/download":
             self.last_media_folder=str(Path(chosen).parent)
             self.page().runJavaScript("window.dispatchEvent(new CustomEvent('dashboard-download-source-selected',{detail:"+json.dumps({"kind":kind,"path":chosen})+"}))")

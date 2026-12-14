@@ -258,7 +258,7 @@ class Runtime:
         recipe=self.settings.value["recipes"].get(name)
         if recipe is None:raise ValueError("Unknown profile")
         paths=load_sources(self.layout.folder("downloads")/"download-sources.json",self.settings.value["recipes"]).get(name,{})
-        resolved=await asyncio.to_thread(retrieve,recipe,paths,groups)
+        resolved=await asyncio.to_thread(retrieve,recipe,paths,groups,self.sim_plc.mapping)
         if "profile" in groups and isinstance(resolved["profile"],dict):
             expected=set(recipe_profiles.fields(self.sim_plc.mapping))
             if set(resolved["profile"])!=expected:
@@ -1400,6 +1400,23 @@ async def save_sequence_ids(a:dict,user=Depends(require("configure"))):
 async def get_download_sources(user=Depends(require("configure"))):
     r=app.state.runtime
     return load_sources(r.layout.folder("downloads")/"download-sources.json",r.settings.value["recipes"])
+
+@app.post("/api/calibration/legacy-preview")
+async def legacy_calibration_preview(a:dict,user=Depends(require("configure"))):
+    from .configuration.legacy_calibration import read,mapped_values
+    if set(a)!={"path"} or not isinstance(a["path"],str):
+        raise HTTPException(400,"Select a calibration XLS file")
+    r=app.state.runtime
+    try:rows=await asyncio.to_thread(read,a["path"])
+    except (OSError,ValueError) as exc:raise HTTPException(400,str(exc)) from exc
+    try:
+        values,bindings=mapped_values(rows,r.sim_plc.mapping)
+        # Encoding validation only: no transport call, no PLC writes.
+        r.sim_plc.prepare({"calibration":values},["calibration"])
+        error=None
+    except (ValueError,TypeError,KeyError) as exc:
+        bindings=[];error=str(exc)
+    return {"rows":rows,"bindings":bindings,"mapping_error":error}
 
 @app.put("/api/download-sources")
 async def put_download_sources(a:dict,user=Depends(require("configure"))):

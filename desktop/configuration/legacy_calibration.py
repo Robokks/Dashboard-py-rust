@@ -1,0 +1,95 @@
+"""Read LabVIEW tab-delimited calibration exports with an XLS extension.
+Column positions are intentional: the source repeats the SENSITIVITY heading.
+Never infer PLC addresses or reinterpret the supplied calibration numbers.
+"""
+import csv
+import math
+import re
+from io import StringIO
+from pathlib import Path
+
+HEADER=("INDEX","PARAMETER NAME","MEASUREMENT UNIT","SENSITIVITY","SENSITIVITY","SENSITIVITY",
+        "SENSOR SERIAL NO.","OUTPUT UNIT","RATED OUTPUT","MEASUREMENT UNIT","MEASUREMENT FULL SCALE",
+        "SENSITIVITY","OFFSET","# SAMPLES","INVERT","ABSOLUTE","CALIBRATION INTERVAL","CALIBRATED DATE","CALIBRATED DUE DATE")
+COLUMNS={"polynomial_a":3,"polynomial_b":4,"polynomial_c":5,"rated_output":8,
+         "full_scale":10,"linear_m":11,"linear_offset":12,"samples":13,"invert":14,"absolute":15}
+FLAGS={"invert","absolute"}
+
+def parse(data):
+    if len(data)>4*1024*1024:raise ValueError("Calibration file exceeds 4 MB")
+    try:
+        text=data.decode("utf-16") if data.startswith((b"\xff\xfe",b"\xfe\xff")) else data.decode("utf-8-sig")
+    except UnicodeError as exc:raise ValueError("Expected LabVIEW tab-separated XLS text, not a binary Excel workbook") from exc
+    reader=csv.reader(StringIO(text,newline=""),delimiter="\t",strict=True)
+    header=next(reader,[])
+    if tuple(c.strip().upper() for c in header)!=HEADER:
+        raise ValueError("Calibration XLS requires the original 19-column LabVIEW header")
+    rows={}
+    for line,cells in enumerate(reader,2):
+        if not any(c.strip() for c in cells):continue
+        if len(cells)!=19:raise ValueError(f"Row {line}: expected 19 columns")
+        cells=[c.strip() for c in cells]
+        match=re.fullmatch(r"A(0|[1-9][0-9]{0,2})",cells[0],re.IGNORECASE)
+        if not match:raise ValueError(f"Row {line}: expected channel index A0, A1, ...")
+        idx=int(match[1])
+        if idx in rows:raise ValueError("Duplicate calibration channel A"+str(idx))
+        if not cells[1]:raise ValueError(f"Row {line}: parameter name is empty")
+        values={}
+        for key,col in COLUMNS.items():
+            try:value=float(cells[col])
+            except ValueError as exc:raise ValueError(f"A{idx}: invalid {key}") from exc
+            if not math.isfinite(value):raise ValueError(f"A{idx}: non-finite {key}")
+            if key in FLAGS:
+                if value not in (0,1):raise ValueError(f"A{idx}: {key} must be 0 or 1")
+                value=int(value)
+            elif key=="samples":
+                if value<0 or not value.is_integer() or value>4294967295:raise ValueError(f"A{idx}: invalid samples")
+                value=int(value)
+            values[key]=value
+        rows[idx]={"index":"A"+str(idx),"parameter":cells[1],"unit":cells[2],
+                   "sensor_serial":cells[6],"output_unit":cells[7],"full_scale_unit":cells[9],
+                   "interval":cells[16],"calibrated_date":cells[17],"due_date":cells[18],**values}
+    if not rows or sorted(rows)!=list(range(len(rows))):raise ValueError("Calibration indices must be contiguous from A0; no missing channels")
+    return [rows[i] for i in range(len(rows))]
+
+def read(path):
+    p=Path(path)
+    if not p.is_absolute() or p.suffix.lower()!=".xls":raise ValueError("Select an absolute path to a LabVIEW calibration XLS")
+    with p.open("rb") as stream:return parse(stream.read(4*1024*1024+1))
+
+def mapped_values(rows,mapping):
+    """Explicit Source bindings: full arrays or A<n>.<field> scalars.
+    The configured tag map determines integer/Boolean storage of flags.
+    No implicit padding, truncation, coefficient recomputation or default values.
+    """
+    fields=[r for r in mapping["rows"] if r["sheet"]=="Calibration"]
+    if not fields:raise ValueError("No configured Calibration PLC tags")
+    result={};bindings=[]
+    for field in fields:
+        source=field["source"] or field["name"]
+        scalar=re.fullmatch(r"A(0|[1-9][0-9]*)\.([a-z_]+)",source)
+        if scalar:
+            idx=int(scalar[1]);key=scalar[2]
+            if idx>=len(rows) or key not in COLUMNS or field["count"]!=1:
+                raise ValueError("Invalid scalar calibration source "+source)
+            values=[rows[idx][key]]
+        else:
+            key=source
+            if key not in COLUMNS:raise ValueError("Unmapped calibration source "+source+"; use explicit XLS field names")
+            values=[r[key] for r in rows]
+            if field["count"]!=len(values):raise ValueError(f"{source}: file has {len(values)} channels, PLC tag count is {field['count']}")
+        kind=field["type"]
+        if key in FLAGS:
+            if kind=="boolean":values=[bool(v) for v in values]
+            elif kind=="real32":values=[float(v) for v in values]
+            elif not kind.startswith(("int","uint")):raise ValueError("Invalid flag tag type for "+source)
+        elif key=="samples":
+            if kind=="real32":values=[float(v) for v in values]
+            elif not kind.startswith(("int","uint")):raise ValueError("Invalid sample-count tag type for "+source)
+        elif kind!="real32":
+            raise ValueError(source+" requires REAL32 to preserve fractional calibration values")
+        value=values[0] if field["count"]==1 else values
+        if source in result and result[source]!=value:raise ValueError("Conflicting source binding "+source)
+        result[source]=value
+        bindings.append({"source":source,"tag":field["name"],"address":field["address"],"type":kind,"count":field["count"]})
+    return result,bindings

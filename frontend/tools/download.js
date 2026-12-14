@@ -35,10 +35,24 @@ $('recipeName').onchange=update;for(const [id] of pairs)$(id).onchange=()=>{mark
 window.addEventListener('storage',e=>{if(e.key==='profile-catalog-changed')refresh()});
 subscribe(d=>{if(config&&d.barcode_workflow)config.barcode.profile_download=d.barcode_workflow.profile_download;ready=d.read_healthy===true&&d.writes_enabled!==false&&!d.telegram?.sequence_on;$('downloadHealth').textContent=ready?'PLC connected · idle':'Requires healthy idle PLC and enabled writes';$('downloadHealth').dataset.state=ready?'ok':'neutral';enable()},()=>{ready=false;$('downloadHealth').textContent='PLC connection lost';enable()});
 $('downloadRecipe').onclick=async()=>{if(!ready||busy||!config)return;const selected=pairs.filter(([id])=>$(id).checked);if(!selected.length)return;busy=true;enable();reset();$('downloadLog').textContent='';for(const [id,groups] of selected){mark(id,'Transferring');log('Requested '+groups.join(' + '))}try{const d=await api('/api/sim','POST',{action:'download',recipe:$('recipeName').value,groups:selected.flatMap(x=>x[1])});showResults(selected,d.transfer_receipts??[])}catch(e){if(Array.isArray(e.detail?.transfer_receipts))showResults(selected,e.detail.transfer_receipts);else for(const [id] of selected)mark(id,'Not confirmed','error');log(e.message);warn(e)}finally{busy=false;enable();if(refreshPending)await refresh()}};
-$('configureSources').onclick=()=>{sourceName=$('recipeName').value;if(!sourceName)return;const chosen=sources[sourceName]||{};$('sourceProfile').textContent=sourceName;for(const key of sourceKeys)$('source_'+key).value=chosen[key]||'';$('legacySources').hidden=!['setup','trip_limits','profile'].some(k=>chosen[k]);$('sourceError').textContent='';$('sourceDialog').showModal()};
+$('configureSources').onclick=()=>{$('calibrationPreview').replaceChildren();$('calibrationPreviewStatus').textContent='';sourceName=$('recipeName').value;if(!sourceName)return;const chosen=sources[sourceName]||{};$('sourceProfile').textContent=sourceName;for(const key of sourceKeys)$('source_'+key).value=chosen[key]||'';$('legacySources').hidden=!['setup','trip_limits','profile'].some(k=>chosen[k]);$('sourceError').textContent='';$('sourceDialog').showModal()};
 $('cancelSources').onclick=()=>$('sourceDialog').close();
 $('sourceDialog').addEventListener('close',()=>{sourceName=null;if(refreshPending)refresh()});
 for(const b of document.querySelectorAll('[data-browse]'))b.onclick=()=>{const kind=b.dataset.browse;location.assign('/desktop/download-source-browse?kind='+encodeURIComponent(kind)+'&path='+encodeURIComponent($('source_'+kind).value))};
 window.addEventListener('dashboard-download-source-selected',e=>{if(e.detail?.path&&['calibration','setup_trip'].includes(e.detail.kind)&&$('sourceDialog').open)$('source_'+e.detail.kind).value=e.detail.path});
 $('sourceForm').onsubmit=async e=>{e.preventDefault();if(busy||!sourceName)return;busy=true;$('saveSources').disabled=true;enable();try{const next={...sources,[sourceName]:Object.fromEntries(sourceKeys.map(g=>[g,$('source_'+g).value.trim()]))};if(next[sourceName].setup_trip){next[sourceName].setup='';next[sourceName].trip_limits=''}sources=await api('/api/download-sources','PUT',next);$('sourceDialog').close();update()}catch(e){$('sourceError').textContent=e.message}finally{busy=false;$('saveSources').disabled=false;enable();if(refreshPending)await refresh()}};
 await refresh();
+$('previewCalibration').onclick=async()=>{
+ const button=$('previewCalibration'),out=$('calibrationPreview'),status=$('calibrationPreviewStatus');
+ button.disabled=true;out.replaceChildren();status.textContent='Reading calibration file…';
+ try{
+  const data=await api('/api/calibration/legacy-preview','POST',{path:$('source_calibration').value.trim()});
+  const keys=['index','parameter','polynomial_a','polynomial_b','polynomial_c','linear_m','linear_offset','samples','invert','absolute'];
+  const table=node('table');table.className='engineering-table';
+  const head=node('thead'),hr=node('tr');
+  for(const k of ['Index','Parameter','a','b','c','m','Offset','# Samples','Invert','Absolute'])hr.append(node('th',k));
+  head.append(hr);table.append(head);
+  const body=node('tbody');for(const row of data.rows){const tr=node('tr');for(const k of keys)tr.append(node('td',String(row[k])));body.append(tr)}table.append(body);out.append(table);
+  status.textContent=data.rows.length+' channels parsed. '+(data.mapping_error?'PLC mapping not ready: '+data.mapping_error:'PLC mapping validated; '+data.bindings.length+' configured tags. No PLC writes performed.');
+ }catch(e){status.textContent=e.message}finally{button.disabled=false}
+};

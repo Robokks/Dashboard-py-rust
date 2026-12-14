@@ -17,11 +17,12 @@ def validate_sources(value, recipes):
     for name,groups in value.items():
         if not isinstance(groups,dict) or set(groups)-set(SOURCE_GROUPS):
             raise ValueError("Unknown source group")
-        for path in groups.values():
+        for group,path in groups.items():
             if not isinstance(path,str) or len(path)>2048 or "\x00" in path:
                 raise ValueError("Invalid source path")
-            if path and (not Path(path).is_absolute() or Path(path).suffix.lower() not in (".json",".xlsx",".csv")):
-                raise ValueError("Use an absolute PC path to a CSV, JSON or XLSX file")
+            extensions=(".json",".xlsx",".csv",".xls") if group=="calibration" else (".json",".xlsx",".csv")
+            if path and (not Path(path).is_absolute() or Path(path).suffix.lower() not in extensions):
+                raise ValueError("Use an absolute PC path to CSV, JSON or XLSX; calibration also accepts LabVIEW XLS text")
         if groups.get("setup_trip") and (groups.get("setup") or groups.get("trip_limits")):
             raise ValueError("Use either combined setup/trip source or legacy separate sources")
     return value
@@ -105,7 +106,7 @@ def read_source(path):
     json.dumps(value,allow_nan=False)
     return value
 
-def retrieve(recipe,paths,groups):
+def retrieve(recipe,paths,groups,calibration_mapping=None):
     result=dict(recipe)
     combined=None
     if paths.get("setup_trip") and any(g in ("setup","trip_limits") for g in groups):
@@ -121,6 +122,12 @@ def retrieve(recipe,paths,groups):
             continue
         path=paths.get(group)
         if path:
-            try:result[group]=read_source(path)
+            try:
+                if group=="calibration" and Path(path).suffix.lower()==".xls":
+                    from .legacy_calibration import read,mapped_values
+                    if calibration_mapping is None:raise ValueError("Active Calibration tag map required")
+                    result[group],_=mapped_values(read(path),calibration_mapping)
+                else:result[group]=read_source(path)
+            except ValueError as exc:raise ValueError(f"{group}: cannot retrieve or parse configured source: {exc}") from exc
             except Exception as exc:raise ValueError(f"{group}: cannot retrieve or parse configured source ({type(exc).__name__})") from exc
     return result

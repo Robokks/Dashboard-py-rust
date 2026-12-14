@@ -133,13 +133,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Invalid demo issuer public key' }
       - name: Build dashboard candidate
         id: package_dashboard
-        if: ${{ success() && (((github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/release/v0.9.0-operator-hotfix' && contains(github.event.head_commit.message, '[package-v0.9.0]')))) && steps.browser_gui.outcome == 'success' && steps.native_gui.outcome == 'success' && steps.endurance.outcome == 'success' && steps.rust_tests.outcome == 'success' && steps.rust_build.outcome == 'success' && steps.python_deps.outcome == 'success' && steps.functional.outcome == 'success' && steps.dependency_audit.outcome == 'success' && steps.static_audit.outcome == 'success' && steps.compile_python.outcome == 'success' }}
+        if: ${{ success() && (((github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/release/v0.9.0-calibration-hotfix' && contains(github.event.head_commit.message, '[package-v0.9.0]')))) && steps.browser_gui.outcome == 'success' && steps.native_gui.outcome == 'success' && steps.endurance.outcome == 'success' && steps.rust_tests.outcome == 'success' && steps.rust_build.outcome == 'success' && steps.python_deps.outcome == 'success' && steps.functional.outcome == 'success' && steps.dependency_audit.outcome == 'success' && steps.static_audit.outcome == 'success' && steps.compile_python.outcome == 'success' }}
         timeout-minutes: 20
         run: python -m PyInstaller --noconfirm --onedir --windowed --version-file packaging/version_info.txt --name Dashboard --paths . --add-data "frontend;frontend" --add-data "config;config" --hidden-import sqlalchemy.dialects.mysql.pymysql --hidden-import sqlalchemy.dialects.mssql.pyodbc --hidden-import pymysql --hidden-import pyodbc --add-binary "core/target/release/dashboard-core.exe;bin" --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.protocols.websockets.wsproto_impl --collect-submodules wsproto --collect-submodules grpc --collect-submodules google.protobuf --hidden-import uvicorn.lifespan.on desktop/launch.py
 
       - name: Build standalone viewer executables
         id: package_viewers
-        if: ${{ !cancelled() && (((github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/release/v0.9.0-operator-hotfix' && contains(github.event.head_commit.message, '[package-v0.9.0]')))) && steps.package_dashboard.outcome == 'success' }}
+        if: ${{ !cancelled() && (((github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/release/v0.9.0-calibration-hotfix' && contains(github.event.head_commit.message, '[package-v0.9.0]')))) && steps.package_dashboard.outcome == 'success' }}
         timeout-minutes: 30
         shell: pwsh
         run: |
@@ -149,7 +149,7 @@ jobs:
           }
       - name: Build Windows installer
         id: package_installer
-        if: ${{ !cancelled() && (((github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/release/v0.9.0-operator-hotfix' && contains(github.event.head_commit.message, '[package-v0.9.0]')))) && steps.package_viewers.outcome == 'success' }}
+        if: ${{ !cancelled() && (((github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/release/v0.9.0-calibration-hotfix' && contains(github.event.head_commit.message, '[package-v0.9.0]')))) && steps.package_viewers.outcome == 'success' }}
         timeout-minutes: 20
         shell: pwsh
         run: |
@@ -159,7 +159,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup build failed' }
       - name: Install, upgrade and uninstall verification
         id: verify_installer
-        if: ${{ !cancelled() && (((github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/release/v0.9.0-operator-hotfix' && contains(github.event.head_commit.message, '[package-v0.9.0]')))) && steps.package_installer.outcome == 'success' }}
+        if: ${{ !cancelled() && (((github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/release/v0.9.0-calibration-hotfix' && contains(github.event.head_commit.message, '[package-v0.9.0]')))) && steps.package_installer.outcome == 'success' }}
         timeout-minutes: 10
         shell: pwsh
         env:
@@ -183,7 +183,7 @@ jobs:
             StaticAudit = '${{ steps.static_audit.outcome }}'
             CompilePython = '${{ steps.compile_python.outcome }}'
           }
-          if ('${{ (((github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/release/v0.9.0-operator-hotfix' && contains(github.event.head_commit.message, '[package-v0.9.0]')))) }}' -eq 'true') {
+          if ('${{ (((github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/release/v0.9.0-calibration-hotfix' && contains(github.event.head_commit.message, '[package-v0.9.0]')))) }}' -eq 'true') {
             $checks['DashboardPackage'] = '${{ steps.package_dashboard.outcome }}'
             $checks['ViewerPackages'] = '${{ steps.package_viewers.outcome }}'
             $checks['InstallerPackage'] = '${{ steps.package_installer.outcome }}'
@@ -198,17 +198,17 @@ jobs:
           $failed = @($checks.GetEnumerator() | Where-Object Value -ne 'success')
           if ($failed.Count -gt 0) { throw "Production release blocked: $($failed.Key -join ', ')" }
       - uses: actions/upload-artifact@v4
-        if: (((github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/release/v0.9.0-operator-hotfix' && contains(github.event.head_commit.message, '[package-v0.9.0]')))) && success()
+        if: (((github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/release/v0.9.0-calibration-hotfix' && contains(github.event.head_commit.message, '[package-v0.9.0]')))) && success()
         with:
           name: ${{ inputs.demo_edition && 'Dashboard-Demo-Windows' || 'Dashboard-Windows' }}
           path: dist/Dashboard/
       - uses: actions/upload-artifact@v4
-        if: (((github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/release/v0.9.0-operator-hotfix' && contains(github.event.head_commit.message, '[package-v0.9.0]')))) && success()
+        if: (((github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/release/v0.9.0-calibration-hotfix' && contains(github.event.head_commit.message, '[package-v0.9.0]')))) && success()
         with:
           name: ${{ inputs.demo_edition && 'Dashboard-Demo-Installer' || 'Dashboard-Installer' }}
           path: dist/installer/*-Setup.exe
       - uses: actions/upload-artifact@v4
-        if: (((github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/release/v0.9.0-operator-hotfix' && contains(github.event.head_commit.message, '[package-v0.9.0]')))) && always()
+        if: (((github.event_name == 'workflow_dispatch' && inputs.package_exe && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/release/v0.9.0-calibration-hotfix' && contains(github.event.head_commit.message, '[package-v0.9.0]')))) && always()
         with:
           name: Installer-QA
           path: qa-results/installed-*.json
