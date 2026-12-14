@@ -39,3 +39,43 @@ def test_invalid_trend():
     trend=defaults(PROFILE)["trend"]
     trend["plots"][0]["color"]="url(bad)"
     with pytest.raises(ValueError):validate("trend",trend,PROFILE)
+
+
+def test_active_telegram_catalog_and_saved_configuration(tmp_path):
+    from desktop.configuration.display_config import parameter_catalog
+    profile={"tags":[{"id":"speed","label":"Speed","unit":"rpm"},
+                     {"id":"lh_servo_position","label":"LH position","unit":"mm"}],
+             "digital":["speed","lh_servo_position"],
+             "trend":[{"tag":"speed","max":100,"color":"#112233"}]}
+    old=DisplayConfig(tmp_path,profile)
+    old.save("digital",old.values["digital"])
+    old.save("trend",old.values["trend"])
+    def row(name,source,index,sheet="Telegram",count=1):
+        return dict(sheet=sheet,name=name,source=source,index=index,count=count,type="real32")
+    mapping={"rows":[row("LH actual distance","lh_servo_position",0),
+                     row("RH press actual load","",2),
+                     row("array","",4,count=3),
+                     row("fault","",0,sheet="Fault"),
+                     row("recipe","",0,sheet="Recipe")]}
+    catalog=parameter_catalog(profile,mapping,real=True)
+    assert [t["id"] for t in catalog]==["lh_servo_position","RH press actual load"]
+    assert catalog[0]["label"]=="LH actual distance" and catalog[0]["unit"]=="mm"
+    assert catalog[1]["index"]==2
+    config=DisplayConfig(tmp_path,profile,catalog)
+    slots=config.values["digital"]["pages"][0]["slots"]
+    assert slots[0]["tag"]=="" and slots[1]["tag"]=="lh_servo_position"
+    assert config.values["trend"]["plots"]==[]
+    # Loading a new map never rewrites a user's saved configurations.
+    assert '"speed"' in (tmp_path/"digital-display.json").read_text()
+    slots[2]["tag"]="RH press actual load"
+    config.save("digital",config.values["digital"])
+    slots[2]["tag"]="speed"
+    with pytest.raises(ValueError):config.save("digital",config.values["digital"])
+
+def test_no_real_map_does_not_expose_demo_tags(tmp_path):
+    from desktop.configuration.display_config import parameter_catalog
+    profile={"tags":[{"id":"speed","label":"Speed","unit":"rpm"}],"digital":["speed"],"trend":[]}
+    catalog=parameter_catalog(profile,{"rows":[]},real=True)
+    assert catalog==[]
+    config=DisplayConfig(tmp_path,profile,catalog)
+    assert all(not s["tag"] for s in config.values["digital"]["pages"][0]["slots"])

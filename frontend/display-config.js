@@ -3,8 +3,9 @@ const empty=()=>({tag:'',alias:'',minimum:null,maximum:null,decimals:2,backgroun
 const duration=ms=>{const s=Math.max(0,Math.floor(ms/1000));return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,'0')).join(':')};
 const colors=['#2686c8','#198754','#d97706','#9b59b6','#dc5264','#178d94'];
 export async function createDisplayConfig(profile,user,onTrend){
-    const tags=new Map(profile.tags.map(t=>[t.id,t]));
-    const state={digital:{pages:[{name:'Page 1',slots:Array.from({length:25},(_,i)=>({...empty(),tag:profile.digital[i]??''}))}]},trend:{x_axis:'time',plots:profile.trend.map(p=>({tag:p.tag,alias:'',minimum:0,maximum:p.max,color:p.color,enabled:true}))}};
+    const tags=new Map();
+    const state={digital:{pages:[{name:'Page 1',slots:Array.from({length:25},empty)}]},trend:{x_axis:'time',plots:[]}};
+    const optionLabel=t=>t.label+(t.unit?' ('+t.unit+')':'')+' ['+t.id+']'+(Number.isInteger(t.index)?' · Word '+t.index:'');
     let page=0,draft=null,kind='digital',editPage=0,latest={},good=false,faultGood=true,activeFault=false,saving=false,ready=false;
     const grid=$('digitalgrid'),dlg=$('displayConfig');
     function options(el,items,index){el.replaceChildren(...items.map((p,i)=>new Option(p.name,String(i))));el.value=String(index)}
@@ -29,11 +30,11 @@ export async function createDisplayConfig(profile,user,onTrend){
         const h=$('digitalHealth');h.textContent=!good?'COMMUNICATION LOST · VALUES STALE':latest.bench_status===3?'EMERGENCY STOP':latest.bench_status===2?'MACHINE FAULT':latest.bench_status===1?'TEST RUNNING':latest.bench_status===0?'SYSTEM ONLINE · IDLE':'MACHINE STATUS UNAVAILABLE';const faultNotice=$('digitalFaultArrayStatus');faultNotice.hidden=faultGood&&!activeFault&&good;faultNotice.dataset.state=good&&faultGood?'active':'stale';faultNotice.textContent=!good||!faultGood?'FAULT ARRAY FEEDBACK UNAVAILABLE':'ACTIVE FAULTS · See Fault Viewer';
         h.dataset.state=!good?'stale':latest.bench_status===3||latest.bench_status===2?'fault':latest.bench_status===1?'running':latest.bench_status===0?'idle':'stale';
     }
-    function refresh(){page=Math.min(page,state.digital.pages.length-1);options($('digitalPage'),state.digital.pages,page);render();onTrend(state.trend.plots,state.trend.x_axis)}
+    function refresh(){page=Math.min(page,state.digital.pages.length-1);options($('digitalPage'),state.digital.pages,page);render();onTrend(state.trend.plots,state.trend.x_axis,tags)}
     $('digitalPage').onchange=()=>{page=Number($('digitalPage').value);render()};
     function input(row,key,type='text'){
         const el=node(type==='select'?'select':'input');el.setAttribute('aria-label',key);
-        if(type==='select'){if(kind==='digital')el.append(new Option('Unassigned',''));for(const t of tags.values())el.append(new Option(t.label+' ['+t.id+']',t.id));}
+        if(type==='select'){if(kind==='digital')el.append(new Option('Unassigned',''));for(const t of tags.values())el.append(new Option(optionLabel(t),t.id));}
         else {el.type=type;if(type==='number'){el.step=key==='decimals'?'1':'any';if(key==='decimals'){el.min='0';el.max='6'}}if(key==='alias')el.maxLength=100;}
         if(type==='checkbox')el.checked=row[key];else el.value=row[key]??'';
         el.oninput=()=>{row[key]=type==='checkbox'?el.checked:type==='number'?(el.value===''?null:Number(el.value)):el.value};return el
@@ -42,12 +43,12 @@ export async function createDisplayConfig(profile,user,onTrend){
         const isDigital=kind==='digital';
         $('digitalEditControls').hidden=!isDigital;$('trendEditControls').hidden=isDigital;
         $('displayConfigTitle').textContent=isDigital?'Digital parameter configuration':'Trend parameter configuration';
-        $('displayConfigNote').textContent=isDigital?'25 slots per page. Limits change indicator colour only, never PLC faults.':'Choose signals, individual scales and colours. The shared chart shows each plot as a percentage of its configured range.';
+        $('displayConfigNote').textContent=isDigital?'25 slots per page. Parameters from the active PLC Telegram map. Limits change indicator colour only.':'Select mapped Telegram signals and individual scales. The chart shows each plot as a percentage of its configured range.';
         if(isDigital){options($('editDisplayPage'),draft.pages,editPage);$('editPageName').value=draft.pages[editPage].name;$('addDisplayPage').disabled=draft.pages.length>=10;$('removeDisplayPage').disabled=draft.pages.length<=1}
         else {
             $('trendXAxis').value=draft.x_axis;
             const selected=new Set(draft.plots.map(p=>p.tag));
-            $('trendAvailable').replaceChildren(...[...tags.values()].filter(t=>!selected.has(t.id)).map(t=>new Option(t.label+' ['+t.id+']',t.id)));
+            $('trendAvailable').replaceChildren(...[...tags.values()].filter(t=>!selected.has(t.id)).map(t=>new Option(optionLabel(t),t.id)));
             $('trendSelected').replaceChildren(...draft.plots.map(p=>new Option((p.alias||tags.get(p.tag)?.label||p.tag)+' ['+p.tag+']',p.tag)));
             $('addTrendPlot').disabled=draft.plots.length>=12||!$('trendAvailable').options.length;
             $('removeTrendPlot').disabled=!draft.plots.length;
@@ -61,7 +62,7 @@ export async function createDisplayConfig(profile,user,onTrend){
             $('displayEditRows').append(tr);
         });
     }
-    function open(k){if(!ready||saving)return;kind=k;draft=structuredClone(state[k]);editPage=page;$('displayConfigError').textContent='';editor();dlg.showModal()}
+    async function open(k){if(!ready||saving)return;try{const [catalog,current]=await Promise.all([api('/api/display-parameters'),api('/api/display/'+k)]);tags.clear();for(const t of catalog)tags.set(t.id,t);state[k]=current;kind=k;draft=structuredClone(current);editPage=Math.min(page,state.digital.pages.length-1);$('displayConfigError').textContent='';editor();dlg.showModal()}catch(e){$('error').textContent='Display parameters unavailable: '+e.message}}
     $('digitalConfigure').onclick=()=>open('digital');$('trendConfigure').onclick=()=>open('trend');
     $('editDisplayPage').onchange=()=>{editPage=Number($('editDisplayPage').value);editor()};
     $('editPageName').oninput=()=>{draft.pages[editPage].name=$('editPageName').value;$('editDisplayPage').selectedOptions[0].textContent=$('editPageName').value};
@@ -74,7 +75,7 @@ export async function createDisplayConfig(profile,user,onTrend){
     $('cancelDisplayConfig').onclick=()=>{if(!saving)dlg.close()};
     dlg.addEventListener('cancel',e=>{if(saving)e.preventDefault()});
     $('saveDisplayConfig').onclick=async()=>{if(saving)return;saving=true;const controls=[...dlg.querySelectorAll('button,input,select')];const previous=controls.map(c=>c.disabled);controls.forEach(c=>c.disabled=true);try{state[kind]=await api('/api/display/'+kind,'PUT',draft);refresh();dlg.close()}catch(e){$('displayConfigError').textContent=e.message}finally{saving=false;controls.forEach((c,i)=>c.disabled=previous[i])}};
-    try{const [digital,trend]=await Promise.all([api('/api/display/digital'),api('/api/display/trend')]);state.digital=digital;state.trend=trend;ready=true}catch(e){$('error').textContent='Display settings unavailable: '+e.message}
+    try{const [catalog,digital,trend]=await Promise.all([api('/api/display-parameters'),api('/api/display/digital'),api('/api/display/trend')]);for(const t of catalog)tags.set(t.id,t);state.digital=digital;state.trend=trend;ready=true}catch(e){$('error').textContent='Display settings unavailable: '+e.message}
     $('digitalConfigure').hidden=!ready||!user.permissions.includes('configure');$('trendConfigure').hidden=$('digitalConfigure').hidden;
     refresh();
     return {update(s,online,faultAvailable=true,faultActive=false){latest=s;good=online;faultGood=faultAvailable;activeFault=faultActive;render()},stale(){good=false;render()},plots(){return state.trend.plots.filter(p=>p.enabled)}};

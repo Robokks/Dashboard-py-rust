@@ -30,7 +30,7 @@ import sqlite3
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .operator.barcode import BarcodeReader
 from .diagnostics.resources import ResourceMonitor
-from .configuration.display_config import DisplayConfig
+from .configuration.display_config import DisplayConfig, parameter_catalog
 from .plc.io_diagnostics import IODiagnostics
 from .plc.tag_workbook import import_tags, export_tags, validate_tags
 from .plc.tag_editor import MappingDraft
@@ -90,7 +90,6 @@ class Runtime:
         self.layout=DataLayout.open(data,mode)
         folder=self.layout.folder
         self.settings=Settings(folder("settings"));self.shifts=ShiftSchedule(folder("settings"));self.operators=OperatorRoster(folder("settings"));self.operator_sessions=OperatorSessions();self.accounts=Accounts(folder("security"));self.audit=Audit(folder("audit"));self.native_delegation=DashboardDelegation(self.accounts)
-        self.display_config=DisplayConfig(folder("display"),self.profile)
         self.fault_catalog=FaultCatalog(folder("faults"),self.profile.get("faults",{}))
         self.recipe=None;self.sim_writes={}
         self.mapping_file=MappingDraft(folder("plc")/'sim-active-map.json',self.profile)
@@ -110,6 +109,7 @@ class Runtime:
         # Legacy approval files do not control the connection.
         self.remember_write_approval=bool(self.real and approved.path.is_file())
         self.restore_write_on_start=self.remember_write_approval
+        self.display_config=DisplayConfig(folder("display"),self.profile,parameter_catalog(self.profile,self.sim_plc.mapping,real=self.real))
         self.sim_plc.write_guard=self.require_healthy_read
         self.sim_plc.heartbeat_guard=self.require_communication_write
         if self.virtual:
@@ -1015,6 +1015,10 @@ async def save_io_config(a:dict,user=Depends(require("configure"))):
         r.audit.add(user["name"],"I/O diagnostics mapping saved",len(result))
         return result
 
+@app.get("/api/display-parameters")
+async def display_parameters(user=Depends(require("view"))):
+    return app.state.runtime.display_config.catalog
+
 @app.get("/api/display/{kind}")
 async def get_display(kind:str,user=Depends(require("view"))):
     r=app.state.runtime
@@ -1599,6 +1603,7 @@ async def apply_simulator_mapping(user=Depends(require("configure"))):
         try:
             candidate=SimPLC(draft.load() if draft.path.exists() else demo_map(r.profile))
             snapshot=candidate.decode(r.telegram)
+            new_display=DisplayConfig(r.layout.folder("display"),r.profile,parameter_catalog(r.profile,candidate.mapping))
             r.mapping_file.save(candidate.mapping)
         except (ValueError,KeyError,TypeError) as exc:
             raise HTTPException(400,str(exc))
@@ -1606,6 +1611,7 @@ async def apply_simulator_mapping(user=Depends(require("configure"))):
         if r.virtual:
             candidate.wire=r.transport.client;candidate.wire_failure=r.invalidate_read
         r.heartbeat_due=0.0;r.pc_heartbeat=None;r.heartbeat_status="waiting"
+        r.display_config=new_display
         r.sim_plc=candidate;r.telegram=snapshot;r.transfer_receipts=[];r.sim_writes={};r.pending_ack=None
         r.audit.add(user["name"],"simulator array map applied")
         return {"ok":True}

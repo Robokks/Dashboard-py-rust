@@ -13,6 +13,35 @@ def empty_slot():
     return {"tag":"","alias":"","minimum":None,"maximum":None,"decimals":2,
             "background":"#163c35","text_color":"#8ee3b3"}
 
+def parameter_catalog(profile,mapping,*,real=False):
+    """Use scalar Telegram bindings, not unrelated profile/demo signals."""
+    known={t["id"]:t for t in profile["tags"]}
+    result=[];seen=set()
+    rows=sorted((r for r in mapping["rows"] if r["sheet"]=="Telegram" and r["count"]==1),
+                key=lambda r:r.get("index",0))
+    for row in rows:
+        name=row["name"];source=row["source"] or name
+        if real and source in ("pc_command_no_id","pc_command_no_ack"):source="pc_command"
+        key=source if real and source in known else name
+        if key in seen:continue
+        seen.add(key)
+        meta=known.get(key,known.get(source,known.get(name,{})))
+        result.append({"id":key,"label":meta.get("label",name) if name==source else name,
+                       "unit":meta.get("unit",""),"mapped_name":name,"type":row["type"],
+                       "index":row.get("index")})
+    return result
+
+def restrict(kind,value,allowed):
+    """Keep valid saved slots/scales; do not write or delete legacy files."""
+    value=deepcopy(value)
+    if kind=="digital":
+        for page in value.get("pages",[]):
+            for i,slot in enumerate(page.get("slots",[])):
+                if slot.get("tag") and slot["tag"] not in allowed:page["slots"][i]=empty_slot()
+    else:
+        value["plots"]=[p for p in value.get("plots",[]) if p.get("tag") in allowed]
+    return value
+
 def defaults(profile):
     slots = [{**empty_slot(),"tag":tag} for tag in profile["digital"]]
     slots.extend(empty_slot() for _ in range(SLOTS-len(slots)))
@@ -83,14 +112,23 @@ def validate(kind,value,profile):
     return deepcopy(value)
 
 class DisplayConfig:
-    def __init__(self,root,profile):
+    def __init__(self,root,profile,catalog=None):
         self.root=Path(root)
-        self.profile=profile
-        self.values=defaults(profile)
+        self.bind(profile,catalog)
+
+    def bind(self,profile,catalog=None):
+        self.catalog=deepcopy(catalog if catalog is not None else profile["tags"])
+        allowed={t["id"] for t in self.catalog}
+        self.profile={**profile,"tags":self.catalog,
+                      "digital":[t for t in profile["digital"] if t in allowed],
+                      "trend":[p for p in profile["trend"] if p["tag"] in allowed]}
+        self.values=defaults(self.profile)
         for kind in self.values:
             path=self.path(kind)
             value=json.loads(path.read_text(encoding="utf8")) if path.exists() else self.values[kind]
-            self.values[kind]=validate(kind,normalize(kind,value),profile)
+            value=normalize(kind,value)
+            if catalog is not None:value=restrict(kind,value,allowed)
+            self.values[kind]=validate(kind,value,self.profile)
 
     def path(self,kind):
         if kind not in ("digital","trend"):

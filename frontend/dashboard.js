@@ -1,6 +1,6 @@
 import {createFaultPanel,bindFaultAck,faultFeedbackGood} from './fault-panel.js?v=4';
 import {$,api,node,table,send,applyTheme,toggleTheme,subscribe} from './common.js';
-import {createDisplayConfig} from './display-config.js?v=4';
+import {createDisplayConfig} from './display-config.js?v=5';
 import {createPressMimic} from './press-mimic.js?v=4';
 import {startOverviewIO} from './overview-io.js?v=3';
 import {createInstructionPopup} from './instruction-popup.js?v=12';
@@ -136,7 +136,7 @@ function draw(){
     ctx.save();ctx.beginPath();ctx.rect(left,top,w,h);ctx.clip();ctx.beginPath();let started=false;for(const s of history){if(!Number.isFinite(s[plot.tag]))continue;const axisTime=trendXAxis==='elapsed'?(s.elapsed_ms||0)-lastElapsed:s.displayTime-now,x=left+(axisTime+60000)*w/60000,y=bottom-(s[plot.tag]-plot.minimum)*h/(plot.maximum-plot.minimum);started?ctx.lineTo(x,y):ctx.moveTo(x,y);started=true}ctx.stroke();ctx.restore()}
 }
 let trendPlots=[],trendXAxis='time';
-const display=await createDisplayConfig(profile,user,(plots,xAxis)=>{trendPlots=plots;trendXAxis=xAxis;$('trendLegend').replaceChildren();for(const p of plots.filter(p=>p.enabled)){const label=node('span',(p.alias||tags.get(p.tag)[1])+' · '+p.minimum+'–'+p.maximum+' '+tags.get(p.tag)[2]);label.style.borderLeft='4px solid '+p.color;$('trendLegend').append(label)}if(page==='trend')draw()});
+const display=await createDisplayConfig(profile,user,(plots,xAxis,catalog)=>{trendPlots=plots;trendXAxis=xAxis;$('trendLegend').replaceChildren();for(const p of plots.filter(p=>p.enabled)){const label=node('span',(p.alias||catalog.get(p.tag)?.label||p.tag)+' · '+p.minimum+'–'+p.maximum+' '+(catalog.get(p.tag)?.unit||''));label.style.borderLeft='4px solid '+p.color;$('trendLegend').append(label)}if(page==='trend')draw()});
 const faultReset=$('faultReset');
 const faultResetStatus=$('faultResetStatus');
 const canReset=user.permissions.includes('view');
