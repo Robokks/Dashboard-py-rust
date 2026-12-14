@@ -61,4 +61,7 @@ def test_auth_and_integration(tmp_path,monkeypatch):
         assert c.get("/api/state").status_code==200
         assert c.get("/api/settings").status_code==403
         assert c.post("/api/sim",json={"action":"start"}).status_code==403
+        assert c.post("/api/sim",json={"action":"download","recipe":"DEMO","groups":["profile"]}).status_code==403
+        assert c.post("/api/sim",json={"action":"barcode","serial":"NO_REQUEST"}).status_code==409
+        assert app.state.runtime.operator_actor=="reader"
         assert c.get("/api/reports").status_code==403

@@ -840,7 +840,7 @@ async def login(a:dict,response:Response,request:Request):
     # A pending non-admin login is not eligible for native SSO or PLC actions.
     r.native_delegation.login(token if user["role"]=="Admin" else None)
     r.operator_actor=None;r.operator_context=None;r.operator_token=None
-    if user["role"]=="Admin" and "simulate" in user["permissions"]:
+    if user["role"]=="Admin" and "view" in user["permissions"]:
         r.operator_actor=user["name"];r.operator_token=token
     return {**user,"operator_required":user["role"]!="Admin"}
 
@@ -865,8 +865,8 @@ async def select_operator(a:dict,request:Request):
         if not r.operator_sessions.select(token,operator):raise HTTPException(409,"Operator already selected")
         r.audit.add(user["name"],"production operator selected",operator)
         r.native_delegation.login(token)
-        if "simulate" in user["permissions"]:
-            r.operator_actor=user["name"];r.operator_token=token;r.operator_context={**operator,"account":user["name"]}
+        # Normal production handshakes are not simulator privileges.
+        r.operator_actor=user["name"];r.operator_token=token;r.operator_context={**operator,"account":user["name"]}
         return {"operator":operator}
 
 @app.get("/api/me")
@@ -929,10 +929,17 @@ async def raw_tcp_control(a:dict,user=Depends(require("configure"))):
     app.state.runtime.audit.add(user["name"],"raw TCP monitor",a["action"])
     return {"ok":True}
 
+# These are bounded production requests, still validated by Runtime.action
+# and the existing PLC communication, mapping and active-request checks.
+PRODUCTION_ACTIONS=frozenset({"barcode","timestamp","datalog","popup_response","fault_ack"})
+
 @app.post("/api/sim")
-async def action(a:dict,user=Depends(require("simulate"))):
-    if a.get("action")=="download" and "configure" not in user["permissions"]:raise HTTPException(403,"Access denied")
-    if a.get("action") in {"start","stop","fault","clear_fault","connect","request","popup","interlock","inject_ack_failure"} and "configure" not in user["permissions"]:raise HTTPException(403,"Engineering access required")
+async def action(a:dict,user=Depends(require("view"))):
+    name=a.get("action")
+    if not isinstance(name,str):raise HTTPException(400,"Invalid action")
+    if name not in PRODUCTION_ACTIONS:
+        if "simulate" not in user["permissions"]:raise HTTPException(403,"Engineering access required")
+        if name in {"download","start","stop","fault","clear_fault","connect","request","popup","interlock","inject_ack_failure"} and "configure" not in user["permissions"]:raise HTTPException(403,"Engineering access required")
     try:await app.state.runtime.action(a,user["name"],operator=user.get("operator"));return app.state.runtime.state()
     except DownloadVerificationError as e:
         raise HTTPException(409,{"message":str(e),"transfer_receipts":e.receipts}) from e
@@ -940,7 +947,7 @@ async def action(a:dict,user=Depends(require("simulate"))):
     except Exception:raise HTTPException(503,"Engine operation failed; see diagnostics")
 
 @app.post("/api/faults/acknowledge")
-async def acknowledge_faults(a:dict,user=Depends(require("simulate"))):
+async def acknowledge_faults(a:dict,user=Depends(require("view"))):
     if set(a)!={"ids"}:raise HTTPException(400,"Expected active fault IDs")
     try:ids=await app.state.runtime.acknowledge_faults_locally(a["ids"],user["name"])
     except ValueError as e:raise HTTPException(409,str(e))

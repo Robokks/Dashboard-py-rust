@@ -9,7 +9,7 @@ const profile=await api('/api/profile');
 const initialState=await api('/api/state');
 const renderFaultPanel=createFaultPanel($('faults'));
 const tags=new Map(profile.tags.map(t=>[t.id,[t.id,t.label,t.unit]]));
-const instruction=createInstructionPopup(profile.tags,user.permissions.includes('simulate'));
+const instruction=createInstructionPopup(profile.tags,user.permissions.includes('view'));
 $('clientName').textContent=profile.client;$('companyName').textContent=profile.company;$('rigTitle').textContent=profile.title;
 if(profile.client_logo){
     const logo=$('clientLogo');
@@ -139,7 +139,7 @@ let trendPlots=[],trendXAxis='time';
 const display=await createDisplayConfig(profile,user,(plots,xAxis)=>{trendPlots=plots;trendXAxis=xAxis;$('trendLegend').replaceChildren();for(const p of plots.filter(p=>p.enabled)){const label=node('span',(p.alias||tags.get(p.tag)[1])+' · '+p.minimum+'–'+p.maximum+' '+tags.get(p.tag)[2]);label.style.borderLeft='4px solid '+p.color;$('trendLegend').append(label)}if(page==='trend')draw()});
 const faultReset=$('faultReset');
 const faultResetStatus=$('faultResetStatus');
-const canReset=user.permissions.includes('simulate');
+const canReset=user.permissions.includes('view');
 faultReset.hidden=!canReset;
 let resetReady=false;
 let resetInProgress=false;

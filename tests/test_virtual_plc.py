@@ -145,10 +145,11 @@ def test_dashboard_lifecycle_over_real_slmp(tmp_path,monkeypatch):
             assert c.post("/api/sim",json={"action":"download","recipe":"DEMO","groups":["profile"]}).status_code==409
             time.sleep(.15);assert memory.writes==before
             memory.online=True;wait(c,lambda s:s["read_healthy"])
-            assert c.post("/api/users",json={"name":"operator1","password":"operator-password","role":"Operator","permissions":["view","simulate"]}).status_code==200
+            assert c.post("/api/users",json={"name":"operator1","password":"operator-password","role":"Operator","permissions":["view"]}).status_code==200
             login=c.post("/api/login",json={"name":"operator1","password":"operator-password"})
             assert login.status_code==200 and login.json()["operator_required"]
             assert c.get("/api/state").status_code==401
+            assert c.post("/api/sim",json={"action":"fault_ack"}).status_code==401
             assert c.get("/",follow_redirects=False).headers["location"]=="/operator-selection"
             assert c.get("/api/operator-selection").json()["operators"]==[{"id":"OP-001","name":"Demo operator 1"}]
             assert c.post("/api/operator-selection",json={"id":"invalid"}).status_code==400
@@ -161,6 +162,20 @@ def test_dashboard_lifecycle_over_real_slmp(tmp_path,monkeypatch):
             assert c.get("/api/profile-catalog").status_code==403
             assert c.get("/tools/sim").status_code==403
             assert c.post("/api/sim",json={"action":"fault","index":0,"id":205}).status_code==403
+            assert c.post("/api/sim",json={"action":"download","recipe":"DEMO","groups":["profile"]}).status_code==403
+            assert c.put("/api/plc/write-enable",json={"enabled":True}).status_code==403
+            assert app.state.runtime.operator_actor=="operator1"
+            memory.fault(0,205);wait(c,lambda s:205 in s["telegram"]["faults"])
+            response=c.post("/api/faults/acknowledge",json={"ids":[205]})
+            assert response.status_code==200,response.text
+            response=c.post("/api/sim",json={"action":"fault_ack"})
+            assert response.status_code==200,response.text
+            # PLC owns actual fault state; request never clears feedback memory.
+            assert memory.read("D",1500,1)==(205,)
+            memory.online=False;wait(c,lambda s:not s["read_healthy"])
+            before=memory.writes
+            assert c.post("/api/sim",json={"action":"fault_ack"}).status_code==409
+            assert memory.writes==before
     finally:server.shutdown();server.server_close();worker.join()
 
 
@@ -194,7 +209,7 @@ def test_serial_only_combined_registration(tmp_path,monkeypatch):
             assert c.put("/api/settings/barcode",json={"barcode":barcode}).status_code==200
             assert c.post("/api/sim",json={"action":"download","recipe":"DEMO","groups":["profile"]}).status_code==409
             assert c.put("/api/operators",json={"operators":[{"id":"0007","name":"Production operator 7"},{"id":"0008","name":"Production operator 8"}]}).status_code==200
-            assert c.post("/api/users",json={"name":"line-user","password":"123","role":"Operator","permissions":["view","simulate","reports"]}).status_code==200
+            assert c.post("/api/users",json={"name":"line-user","password":"123","role":"Operator","permissions":["view","reports"]}).status_code==200
             login=c.post("/api/login",json={"name":"line-user","password":"123"})
             assert login.status_code==200 and login.json()["operator_required"]
             assert c.post("/api/operator-selection",json={"id":"0007"}).status_code==200
