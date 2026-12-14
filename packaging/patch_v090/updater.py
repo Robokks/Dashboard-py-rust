@@ -1,4 +1,4 @@
-"""V0.9.0 exact-build delta updater with optional full application relocation."""
+"""V0.9.0 exact-build in-place delta updater."""
 import argparse
 from contextlib import contextmanager
 import ctypes
@@ -154,15 +154,11 @@ def _apply_locked(root,archive,*,fault_after=None):
         shutil.rmtree(work)
         return {"ok":True,"status":"updated","changed_files":len(m["changes"])}
 
-def update(root,archive,destination=None):
-    from relocate import relocate
+def update(root,archive):
     root=root.absolute()
     with closed_apps():
         physical=root.resolve() if link(root) else root
-        result=_apply_locked(physical,archive)
-        if destination is not None:
-            result.update(relocate(root,destination))
-        return result
+        return _apply_locked(physical,archive)
 
 def main():
     # Reserve one updater for the whole UI lifetime, including prompts.
@@ -184,11 +180,11 @@ def main():
 
 def run():
     p=argparse.ArgumentParser()
-    p.add_argument("--apply");p.add_argument("--result");p.add_argument("--relocate")
+    p.add_argument("--apply");p.add_argument("--result")
     a=p.parse_args()
     archive=Path(getattr(sys,"_MEIPASS",Path(__file__).parent))/"patch.zip"
     if a.apply:
-        try:result=update(Path(a.apply),archive,Path(a.relocate) if a.relocate else None)
+        try:result=update(Path(a.apply),archive)
         except Exception as exc:result={"ok":False,"error":str(exc)}
         if a.result:Path(a.result).write_text(json.dumps(result),encoding="utf8")
         return 0 if result["ok"] else 1
@@ -199,13 +195,7 @@ def run():
     folder=filedialog.askdirectory(title="Select installed Dashboard V0.9.0 folder",initialdir=str(default if default.exists() else default.parent))
     if not folder:return 0
     if not messagebox.askyesno("Dashboard patch","Update V0.9.0 build #213 to #220?\nClose all Dashboard windows. Project data will not be modified."):return 0
-    from relocate import DEFAULT_DESTINATION
-    choice=messagebox.askyesnocancel("Installation location","Move the entire application to "+DEFAULT_DESTINATION+"?\n\nYes: update and relocate.\nNo: update in current location.\nCancel: exit.")
-    if choice is None:return 0
-    destination=Path(DEFAULT_DESTINATION) if choice else None
-    if destination and not messagebox.askokcancel("Confirm relocation","Dashboard.exe, viewers, runtime, and all installation support files will move. Existing project data stays in place. The destination must not exist."):
-        return 0
-    # Keep the window responsive during hashing, backup and cross-volume copy.
+    # Keep the window responsive during hashing, backup and file replacement.
     import threading
     import queue
     from tkinter import ttk
@@ -215,11 +205,11 @@ def run():
     progress.resizable(False,False)
     progress.protocol("WM_DELETE_WINDOW",lambda:None)
     ttk.Label(progress,text="Updating Dashboard application files",font=("Segoe UI",12,"bold")).pack(padx=28,pady=(20,8))
-    ttk.Label(progress,text="Verifying checksums, applying the patch and relocating if selected.\nDo not launch Dashboard or close this updater.",justify="center").pack(padx=28,pady=8)
+    ttk.Label(progress,text="Verifying checksums, applying the patch in the existing folder.\nDo not launch Dashboard or close this updater.",justify="center").pack(padx=28,pady=8)
     bar=ttk.Progressbar(progress,mode="indeterminate",length=390)
     bar.pack(padx=28,pady=(8,20));bar.start(15)
     def worker():
-        try:result_queue.put((update(Path(folder),archive,destination),None))
+        try:result_queue.put((update(Path(folder),archive),None))
         except Exception as exc:result_queue.put((None,str(exc)))
     def poll():
         if result_queue.empty():
@@ -228,10 +218,9 @@ def run():
     threading.Thread(target=worker,daemon=False).start()
     root.after(100,poll);root.mainloop()
     result,error=result_queue.get()
-    if error:messagebox.showerror("Update / relocation failed",error,parent=root);return 1
+    if error:messagebox.showerror("Patch update failed",error,parent=root);return 1
     message=result["status"]+". You may now open Dashboard."
-    if result.get("destination"):message+="\nApplication folder: "+result["destination"]
-    if result.get("warning"):message+="\n"+result["warning"]
+    message+="\nApplication folder: "+folder
     messagebox.showinfo("Dashboard V0.9.0",message)
     return 0
 
