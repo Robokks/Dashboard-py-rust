@@ -42,6 +42,8 @@ jobs:
           python packaging/patch_v090/make_patch.py baseline candidate patch.zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python packaging/patch_v090/test_patch.py baseline candidate patch.zip
+      - name: Test updater single instance and application mutex ownership
+        run: python packaging/patch_v090/test_mutex.py
       - name: Test relocation failure and project preservation
         run: python packaging/patch_v090/test_relocation.py
       - name: Build patch EXE only

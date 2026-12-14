@@ -41,25 +41,42 @@ def inventory(root):
             result[name]=digest(safe(root,name))
     return result
 
+APP_MUTEXES=(
+    ("DynaspedeDashboardSimulator","Dashboard"),
+    ("Dynaspede_report_viewer","Report Viewer"),
+    ("Dynaspede_data_viewer","Data Viewer"),
+    ("Dynaspede_user_manager","User Manager"),
+    ("Dynaspede_backup_restore","Backup & Restore Manager"),
+)
+
 @contextmanager
-def closed_apps():
+def reserve_mutexes(names):
     if os.name!="nt":
         yield;return
     kernel=ctypes.WinDLL("kernel32",use_last_error=True)
     kernel.CreateMutexW.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_wchar_p]
     kernel.CreateMutexW.restype=ctypes.c_void_p
     kernel.CloseHandle.argtypes=[ctypes.c_void_p]
+    kernel.CloseHandle.restype=ctypes.c_int
     handles=[]
     try:
-        for name in ("DynaspedeDashboardSimulator","Dynaspede_report_viewer","Dynaspede_data_viewer","Dynaspede_user_manager","Dynaspede_backup_restore"):
+        for name,label in names:
+            ctypes.set_last_error(0)
             h=kernel.CreateMutexW(None,0,"Local\\"+name)
             error=ctypes.get_last_error()
-            if not h:raise OSError("Could not check application state")
+            if not h:raise OSError(f"Cannot check {label}: Windows error {error}")
             handles.append(h)
-            if error==183:raise RuntimeError("Close Dashboard and all its tools before applying the patch.")
+            if error==183:
+                raise RuntimeError(f"{label} is already running (or reserved by another updater). Close it normally before retrying.")
         yield
     finally:
-        for h in handles:kernel.CloseHandle(h)
+        for h in reversed(handles):kernel.CloseHandle(h)
+
+def closed_apps():
+    return reserve_mutexes(APP_MUTEXES)
+
+def updater_instance():
+    return reserve_mutexes((("DynaspedeDashboardPatchUpdater","Dashboard Patch Updater"),))
 
 def copy(src,dst):
     dst.parent.mkdir(parents=True,exist_ok=True)
@@ -85,10 +102,14 @@ def restore(root,work,manifest):
     if inventory(root)!=manifest["before"]:raise RuntimeError("Rollback checksum verification failed")
 
 def apply(root,archive,*,fault_after=None):
+    with closed_apps():
+        return _apply_locked(root,archive,fault_after=fault_after)
+
+def _apply_locked(root,archive,*,fault_after=None):
     root=root.absolute()
     work=root/".dashboard-patch-213-220"
     if link(work):raise ValueError("Invalid patch recovery folder")
-    with closed_apps(),ZipFile(archive) as z:
+    with ZipFile(archive) as z:
         m=json.loads(z.read("manifest.json"))
         if (m["version"],m["baseline_build"],m["target_build"])!=("0.9.0",213,220):
             raise ValueError("Unsupported patch")
@@ -136,14 +157,32 @@ def apply(root,archive,*,fault_after=None):
 def update(root,archive,destination=None):
     from relocate import relocate
     root=root.absolute()
-    physical=root.resolve() if link(root) else root
-    result=apply(physical,archive)
-    if destination is not None:
-        with closed_apps():
+    with closed_apps():
+        physical=root.resolve() if link(root) else root
+        result=_apply_locked(physical,archive)
+        if destination is not None:
             result.update(relocate(root,destination))
-    return result
+        return result
 
 def main():
+    # Reserve one updater for the whole UI lifetime, including prompts.
+    # PyInstaller onefile parent/child are normal; only the child executes main.
+    try:
+        with updater_instance():return run()
+    except RuntimeError as exc:
+        if "--apply" in sys.argv:
+            if "--result" in sys.argv:
+                index=sys.argv.index("--result")+1
+                if index<len(sys.argv):Path(sys.argv[index]).write_text(json.dumps({"ok":False,"error":str(exc)}),encoding="utf8")
+        else:
+            import tkinter as tk
+            from tkinter import messagebox
+            root=tk.Tk();root.withdraw()
+            messagebox.showerror("Dashboard patch",str(exc),parent=root)
+            root.destroy()
+        return 1
+
+def run():
     p=argparse.ArgumentParser()
     p.add_argument("--apply");p.add_argument("--result");p.add_argument("--relocate")
     a=p.parse_args()
@@ -166,8 +205,30 @@ def main():
     destination=Path(DEFAULT_DESTINATION) if choice else None
     if destination and not messagebox.askokcancel("Confirm relocation","Dashboard.exe, viewers, runtime, and all installation support files will move. Existing project data stays in place. The destination must not exist."):
         return 0
-    try:result=update(Path(folder),archive,destination)
-    except Exception as exc:messagebox.showerror("Update / relocation failed",str(exc));return 1
+    # Keep the window responsive during hashing, backup and cross-volume copy.
+    import threading
+    import queue
+    from tkinter import ttk
+    result_queue=queue.Queue()
+    progress=tk.Toplevel(root)
+    progress.title("Dashboard patch update")
+    progress.resizable(False,False)
+    progress.protocol("WM_DELETE_WINDOW",lambda:None)
+    ttk.Label(progress,text="Updating Dashboard application files",font=("Segoe UI",12,"bold")).pack(padx=28,pady=(20,8))
+    ttk.Label(progress,text="Verifying checksums, applying the patch and relocating if selected.\nDo not launch Dashboard or close this updater.",justify="center").pack(padx=28,pady=8)
+    bar=ttk.Progressbar(progress,mode="indeterminate",length=390)
+    bar.pack(padx=28,pady=(8,20));bar.start(15)
+    def worker():
+        try:result_queue.put((update(Path(folder),archive,destination),None))
+        except Exception as exc:result_queue.put((None,str(exc)))
+    def poll():
+        if result_queue.empty():
+            root.after(100,poll);return
+        progress.destroy();root.quit()
+    threading.Thread(target=worker,daemon=False).start()
+    root.after(100,poll);root.mainloop()
+    result,error=result_queue.get()
+    if error:messagebox.showerror("Update / relocation failed",error,parent=root);return 1
     message=result["status"]+". You may now open Dashboard."
     if result.get("destination"):message+="\nApplication folder: "+result["destination"]
     if result.get("warning"):message+="\n"+result["warning"]
