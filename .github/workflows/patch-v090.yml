@@ -42,6 +42,8 @@ jobs:
           python packaging/patch_v090/make_patch.py baseline candidate patch.zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python packaging/patch_v090/test_patch.py baseline candidate patch.zip
+      - name: Test relocation failure and project preservation
+        run: python packaging/patch_v090/test_relocation.py
       - name: Build patch EXE only
         run: |
           python -m pip install pyinstaller
@@ -55,9 +57,13 @@ jobs:
           New-Item -ItemType Directory -Force $env:DASHBOARD_DATA | Out-Null
           'preserve' | Set-Content (Join-Path $env:DASHBOARD_DATA 'sentinel.txt')
           $result=Join-Path $env:RUNNER_TEMP 'patch-result.json'
-          $p=Start-Process -FilePath (Resolve-Path dist/Dashboard-V0.9.0-Patch.exe).Path -ArgumentList ('--apply "{0}" --result "{1}"' -f $root,$result) -Wait -PassThru
+          $destination=Join-Path $env:RUNNER_TEMP 'Dashboard Relocated'
+          $p=Start-Process -FilePath (Resolve-Path dist/Dashboard-V0.9.0-Patch.exe).Path -ArgumentList ('--apply "{0}" --result "{1}" --relocate "{2}"' -f $root,$result,$destination) -Wait -PassThru
           if ($p.ExitCode -ne 0 -or -not (Test-Path $result)) { throw 'Packaged patch failed' }
-          if (-not (Get-Content $result -Raw | ConvertFrom-Json).ok) { throw 'Patch failed verification' }
+          $patchReport=Get-Content $result -Raw | ConvertFrom-Json
+          if (-not $patchReport.ok -or -not $patchReport.relocated) { throw 'Patch / relocation failed verification' }
+          if (-not (Test-Path (Join-Path $destination 'Dashboard.exe')) -or -not (Test-Path (Join-Path $destination 'ReportViewer/ReportViewer.exe')) -or -not (Test-Path (Join-Path $destination 'DataViewer/DataViewer.exe')) -or -not (Test-Path (Join-Path $destination 'UserManager/UserManager.exe'))) { throw 'Relocated support files missing' }
+          if ((Get-Item $root).LinkType -ne 'Junction') { throw 'Old application path alias missing' }
           $selftest=Join-Path $env:RUNNER_TEMP 'patch-dashboard-selftest.json'
           $p=Start-Process -FilePath (Join-Path $root 'Dashboard.exe') -ArgumentList ('--self-test "{0}"' -f $selftest) -Wait -PassThru
           if ($p.ExitCode -ne 0 -or -not (Test-Path $selftest)) { throw 'Patched dashboard self-test failed' }

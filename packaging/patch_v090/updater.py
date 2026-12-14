@@ -1,4 +1,4 @@
-"""V0.9.0 exact-build delta updater. No project, registry or shortcut changes."""
+"""V0.9.0 exact-build delta updater with optional full application relocation."""
 import argparse
 from contextlib import contextmanager
 import ctypes
@@ -133,13 +133,23 @@ def apply(root,archive,*,fault_after=None):
         shutil.rmtree(work)
         return {"ok":True,"status":"updated","changed_files":len(m["changes"])}
 
+def update(root,archive,destination=None):
+    from relocate import relocate
+    root=root.absolute()
+    physical=root.resolve() if link(root) else root
+    result=apply(physical,archive)
+    if destination is not None:
+        with closed_apps():
+            result.update(relocate(root,destination))
+    return result
+
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument("--apply");p.add_argument("--result")
+    p.add_argument("--apply");p.add_argument("--result");p.add_argument("--relocate")
     a=p.parse_args()
     archive=Path(getattr(sys,"_MEIPASS",Path(__file__).parent))/"patch.zip"
     if a.apply:
-        try:result=apply(Path(a.apply),archive)
+        try:result=update(Path(a.apply),archive,Path(a.relocate) if a.relocate else None)
         except Exception as exc:result={"ok":False,"error":str(exc)}
         if a.result:Path(a.result).write_text(json.dumps(result),encoding="utf8")
         return 0 if result["ok"] else 1
@@ -150,9 +160,18 @@ def main():
     folder=filedialog.askdirectory(title="Select installed Dashboard V0.9.0 folder",initialdir=str(default if default.exists() else default.parent))
     if not folder:return 0
     if not messagebox.askyesno("Dashboard patch","Update V0.9.0 build #213 to #220?\nClose all Dashboard windows. Project data will not be modified."):return 0
-    try:result=apply(Path(folder),archive)
-    except Exception as exc:messagebox.showerror("Patch not applied",str(exc));return 1
-    messagebox.showinfo("Dashboard V0.9.0",result["status"]+". You may now open Dashboard.")
+    from relocate import DEFAULT_DESTINATION
+    choice=messagebox.askyesnocancel("Installation location","Move the entire application to "+DEFAULT_DESTINATION+"?\n\nYes: update and relocate.\nNo: update in current location.\nCancel: exit.")
+    if choice is None:return 0
+    destination=Path(DEFAULT_DESTINATION) if choice else None
+    if destination and not messagebox.askokcancel("Confirm relocation","Dashboard.exe, viewers, runtime, and all installation support files will move. Existing project data stays in place. The destination must not exist."):
+        return 0
+    try:result=update(Path(folder),archive,destination)
+    except Exception as exc:messagebox.showerror("Update / relocation failed",str(exc));return 1
+    message=result["status"]+". You may now open Dashboard."
+    if result.get("destination"):message+="\nApplication folder: "+result["destination"]
+    if result.get("warning"):message+="\n"+result["warning"]
+    messagebox.showinfo("Dashboard V0.9.0",message)
     return 0
 
 if __name__=="__main__":sys.exit(main())
