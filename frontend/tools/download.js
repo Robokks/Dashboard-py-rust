@@ -47,10 +47,10 @@ $('previewCalibration').onclick=async()=>{
  button.disabled=true;out.replaceChildren();status.textContent='Reading calibration file…';
  try{
   const data=await api('/api/calibration/legacy-preview','POST',{path:$('source_calibration').value.trim()});
-  const keys=['index','parameter','polynomial_a','polynomial_b','polynomial_c','linear_m','linear_offset','samples','invert','absolute'];
+  const keys=['index','parameter','polynomial_a','polynomial_b','polynomial_c','linear_m','linear_offset','absolute','invert'];
   const table=node('table');table.className='engineering-table';
   const head=node('thead'),hr=node('tr');
-  for(const k of ['Index','Parameter','a','b','c','m','Offset','# Samples','Invert','Absolute'])hr.append(node('th',k));
+  for(const k of ['Index','Parameter','A (poly)','B (poly)','C (poly)','M (linear)','C (linear)','ABS','Invert'])hr.append(node('th',k));
   head.append(hr);table.append(head);
   const body=node('tbody');for(const row of data.rows){const tr=node('tr');for(const k of keys)tr.append(node('td',String(row[k])));body.append(tr)}table.append(body);out.append(table);
   status.textContent=data.rows.length+' channels parsed. '+(data.mapping_error?'PLC mapping not ready: '+data.mapping_error:'PLC mapping validated; '+data.bindings.length+' configured tags. No PLC writes performed.');

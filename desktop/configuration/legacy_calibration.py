@@ -11,8 +11,9 @@ from pathlib import Path
 HEADER=("INDEX","PARAMETER NAME","MEASUREMENT UNIT","SENSITIVITY","SENSITIVITY","SENSITIVITY",
         "SENSOR SERIAL NO.","OUTPUT UNIT","RATED OUTPUT","MEASUREMENT UNIT","MEASUREMENT FULL SCALE",
         "SENSITIVITY","OFFSET","# SAMPLES","INVERT","ABSOLUTE","CALIBRATION INTERVAL","CALIBRATED DATE","CALIBRATED DUE DATE")
-COLUMNS={"polynomial_a":3,"polynomial_b":4,"polynomial_c":5,"rated_output":8,
-         "full_scale":10,"linear_m":11,"linear_offset":12,"samples":13,"invert":14,"absolute":15}
+# Exactly seven user-approved write fields. Remaining columns are metadata.
+COLUMNS={"polynomial_a":3,"polynomial_b":4,"polynomial_c":5,
+         "linear_m":11,"linear_offset":12,"invert":14,"absolute":15}
 FLAGS={"invert","absolute"}
 
 def parse(data):
@@ -42,12 +43,10 @@ def parse(data):
             if key in FLAGS:
                 if value not in (0,1):raise ValueError(f"A{idx}: {key} must be 0 or 1")
                 value=int(value)
-            elif key=="samples":
-                if value<0 or not value.is_integer() or value>4294967295:raise ValueError(f"A{idx}: invalid samples")
-                value=int(value)
             values[key]=value
         rows[idx]={"index":"A"+str(idx),"parameter":cells[1],"unit":cells[2],
                    "sensor_serial":cells[6],"output_unit":cells[7],"full_scale_unit":cells[9],
+                   "rated_output":cells[8],"full_scale":cells[10],"samples":cells[13],
                    "interval":cells[16],"calibrated_date":cells[17],"due_date":cells[18],**values}
     if not rows or sorted(rows)!=list(range(len(rows))):raise ValueError("Calibration indices must be contiguous from A0; no missing channels")
     return [rows[i] for i in range(len(rows))]
@@ -64,7 +63,7 @@ def mapped_values(rows,mapping):
     """
     fields=[r for r in mapping["rows"] if r["sheet"]=="Calibration"]
     if not fields:raise ValueError("No configured Calibration PLC tags")
-    result={};bindings=[]
+    result={};bindings=[];covered=set()
     for field in fields:
         source=field["source"] or field["name"]
         scalar=re.fullmatch(r"A(0|[1-9][0-9]*)\.([a-z_]+)",source)
@@ -73,23 +72,29 @@ def mapped_values(rows,mapping):
             if idx>=len(rows) or key not in COLUMNS or field["count"]!=1:
                 raise ValueError("Invalid scalar calibration source "+source)
             values=[rows[idx][key]]
+            channels=[idx]
         else:
             key=source
             if key not in COLUMNS:raise ValueError("Unmapped calibration source "+source+"; use explicit XLS field names")
             values=[r[key] for r in rows]
+            channels=list(range(len(rows)))
             if field["count"]!=len(values):raise ValueError(f"{source}: file has {len(values)} channels, PLC tag count is {field['count']}")
+        for channel in channels:
+            pair=(channel,key)
+            if pair in covered:raise ValueError(f"Duplicate write binding A{channel}.{key}")
+            covered.add(pair)
         kind=field["type"]
         if key in FLAGS:
             if kind=="boolean":values=[bool(v) for v in values]
             elif kind=="real32":values=[float(v) for v in values]
             elif not kind.startswith(("int","uint")):raise ValueError("Invalid flag tag type for "+source)
-        elif key=="samples":
-            if kind=="real32":values=[float(v) for v in values]
-            elif not kind.startswith(("int","uint")):raise ValueError("Invalid sample-count tag type for "+source)
         elif kind!="real32":
             raise ValueError(source+" requires REAL32 to preserve fractional calibration values")
         value=values[0] if field["count"]==1 else values
         if source in result and result[source]!=value:raise ValueError("Conflicting source binding "+source)
         result[source]=value
         bindings.append({"source":source,"tag":field["name"],"address":field["address"],"type":kind,"count":field["count"]})
+    missing={(i,k) for i in range(len(rows)) for k in COLUMNS}-covered
+    if missing:
+        raise ValueError("Missing calibration bindings: "+", ".join(f"A{i}.{k}" for i,k in sorted(missing)[:12]))
     return result,bindings
