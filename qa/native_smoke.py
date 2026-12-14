@@ -16,7 +16,7 @@ import uvicorn
 
 os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu")
 from PySide6.QtCore import QUrl
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 from desktop.launch import DesktopWindow, TOOL_WINDOW_SIZES
 from desktop.log_recovery import write_manifest
 from desktop.logging_engine import CHANNELS, write_samples
@@ -451,7 +451,11 @@ def main():
             qt = QApplication([])
             splash = StartupSplash(load_profile(Path.cwd())["title"])
             splash.begin()
-            splash.stage("Initializing simulator and local services…")
+            splash.stage("Initializing application services…")
+            labels = [label.text() for label in splash.findChildren(QLabel)]
+            assert not any("simulat" in text.casefold() for text in labels), labels
+            assert "DYNASPEDE" in labels and "Bearing Press Test Rig" in labels
+            assert "Initializing application services…" in labels
             # Capture real native animation frames and verify the rail changes.
             pump_gui(150)
             first = splash.progress.grab().toImage()

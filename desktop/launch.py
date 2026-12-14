@@ -415,7 +415,7 @@ def main():
         profile = load_profile(ROOT)
         splash = StartupSplash(profile["title"])
         splash.begin()
-        splash.stage("Initializing simulator and local services…")
+        splash.stage("Initializing application services…")
         sock = socket.socket()
         sock.bind(("127.0.0.1", 0))
         sock.listen(128)

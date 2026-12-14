@@ -82,7 +82,6 @@ class StartupSplash(QWidget):
         self.status = label("Starting application…", "status")
         self.progress = LoadingRail(self)
         layout.addWidget(self.progress)
-        label("SIMULATION", "subtitle")
         self.reveals = []
         for target in (brand, title):
             effect = QGraphicsOpacityEffect(target)
