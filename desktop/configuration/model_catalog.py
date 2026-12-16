@@ -2,6 +2,7 @@
 import json
 import hashlib
 from pathlib import Path
+from desktop.plc.plc_transactions import split_address
 
 MODEL_BINDING="model_no"
 PROGRAM_BINDING="drive_program_no"
@@ -111,11 +112,20 @@ def binding(mapping,source):
     rows=[r for r in mapping["rows"] if r["sheet"]=="PCWrite" and (r["source"] or r["name"])==source]
     if len(rows)!=1:return None
     r=rows[0]
-    if not r["address"].startswith("D") or r["count"]!=1 or r["type"]!="real32":return None
+    try:device,start=split_address(r["address"])
+    except ValueError:return None
+    if device!="D" or r["count"]!=1 or r["type"]!="real32" or start+2>1<<24:return None
     return {"address":r["address"],"type":r["type"],"source":source}
 
 def bindings(mapping):
-    return {source:binding(mapping,source) for source in (MODEL_BINDING,PROGRAM_BINDING)}
+    result={source:binding(mapping,source) for source in (MODEL_BINDING,PROGRAM_BINDING)}
+    if all(result.values()):
+        model_start=split_address(result[MODEL_BINDING]["address"])[1]
+        program_start=split_address(result[PROGRAM_BINDING]["address"])[1]
+        # Each REAL32 occupies two D words; even adjacent starting addresses overlap.
+        if abs(model_start-program_start)<2:
+            return dict.fromkeys(result)
+    return result
 
 def require_bindings(mapping):
     if not all(bindings(mapping).values()):raise ValueError("Map model_no and drive_program_no to distinct D REAL32 PCWrite tags with count 1 before enabling automatic model download")

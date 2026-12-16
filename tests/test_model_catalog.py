@@ -29,8 +29,21 @@ def test_drive_mapping_requires_real32():
     v=selection([row()],"Model A","Test 2")
     assert plc_values(v,{"rows":[model,program]})=={"model_no":11,"drive_program_no":2}
     with pytest.raises(ValueError):plc_values(v,{"rows":[{**model,"type":"string","count":10},program]})
-    for bad in [{**program,"count":2},{**program,"type":"string"},{**program,"address":"M10"}]:
+    for bad in [{**program,"count":2},{**program,"type":"string"},{**program,"address":"M10"},
+                {**program,"address":"D910"},{**program,"address":"D911"},
+                {**program,"address":"D909"},{**program,"address":"Dfoo"}]:
         with pytest.raises(ValueError):plc_values(v,{"rows":[model,bad]})
+
+def test_each_model_keeps_its_own_selected_program(tmp_path):
+    c=ModelCatalog(tmp_path)
+    a=c.edit(revision(c.read()),[row(),{**row("Model B","CD"),"model_no":22}],True)
+    a=c.select(a,selection(a["models"],"Model A","Test 11"))
+    a=c.select(a,selection(a["models"],"Model B","Test 2"))
+    a=ModelCatalog(tmp_path).read()
+    master={"serial_start":2,"serial_length":2}
+    assert match_serial(a,"XXAB123",master)["program_value"]==3
+    assert match_serial(a,"XXCD123",master)["program_value"]==2
+    assert match_serial(a,"XXCD123",master)["model_no"]==22
 
 def test_matching_barcode_writes_serial_model_program_then_real_ack(tmp_path):
     from desktop.app import Runtime
