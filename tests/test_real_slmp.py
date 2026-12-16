@@ -563,3 +563,33 @@ def test_plc_online_is_independent_of_group_and_machine_status():
         client.last_response_tick=monotonic()
         assert r.plc_online()
     finally:r.dbpool.shutdown()
+
+
+@pytest.mark.parametrize("cmd,words",[(1,(0,0x3F80)),(2,(0,0x4000)),(6,(0,0x40C0))])
+def test_real32_ack_writes_verified_float_to_configured_address(cmd,words):
+    m={"blocks":{},"rows":[
+        dict(sheet="PCWrite",name="HEART BEAT",address="D900",type="real32",count=1,source="pc_heartbeat"),
+        dict(sheet="PCWrite",name="PC ACK",address="D902",type="real32",count=1,source="pc_ack")]}
+    plc=RealPLC(m)
+    calls=[]
+    async def write(addr,payload):
+        calls.append(("write",addr,tuple(payload)))
+    async def read(addr,count):
+        calls.append(("read",addr,count))
+        return words
+    plc.wire=SimpleNamespace(write_block=write,read_block=read)
+    plc.write_guard=lambda:None
+    receipt=asyncio.run(plc.events({"pc_ack":cmd}))
+    assert calls==[("write","D902",words),("read","D902",2)]
+    assert receipt==[{"group":"pc_ack","address":"D902","count":2,"verified":True}]
+
+@pytest.mark.parametrize("addr,kind,count",[("M850","boolean",1),("D902","real32",2),("D902","string",1)])
+def test_real_ack_rejects_invalid_mapping(addr,kind,count):
+    with pytest.raises(ValueError):
+        RealPLC({"blocks":{},"rows":[dict(sheet="PCWrite",name="PC ACK",address=addr,type=kind,count=count,source="pc_ack")]})
+
+def test_real32_ack_rejects_overlap_of_second_word():
+    rows=[dict(sheet="PCWrite",name="PC ACK",address="D902",type="real32",count=1,source="pc_ack"),
+          dict(sheet="PCWrite",name="Other",address="D903",type="uint16",count=1,source="other")]
+    with pytest.raises(ValueError,match="overlaps"):
+        RealPLC({"blocks":{},"rows":rows})

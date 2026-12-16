@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-CURRENT_VERSION = "0.9.1"
+CURRENT_VERSION = "0.9.2"
 REPOSITORY = "Robokks/Dashboard-py-rust"
 API = "https://api.github.com/repos/" + REPOSITORY + "/releases/latest"
 ASSET = "Dashboard-Setup.exe"

@@ -6,7 +6,7 @@ AppName=Dashboard Demo
 AppId={{9DC4FE12-C569-49DD-865B-19F4F03236F7}
 AppName=Dashboard
 #endif
-AppVersion=0.9.1
+AppVersion=0.9.2
 AppPublisher=Dynaspede Integrated Systems Pvt Ltd
 #ifdef DemoEdition
 DefaultDirName={localappdata}\Programs\Dynaspede\DashboardDemo
