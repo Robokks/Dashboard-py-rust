@@ -47,7 +47,17 @@ function Safe-Path([string]$name) {
 }
 
 function Hash-File([string]$path) {
-    return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+    # Work with Windows PowerShell even when Get-FileHash is unavailable.
+    $algorithm = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [System.IO.File]::OpenRead($path)
+        try {
+            $digest = $algorithm.ComputeHash($stream)
+            return [System.BitConverter]::ToString($digest).Replace('-', '').ToLowerInvariant()
+        }
+        finally { $stream.Dispose() }
+    }
+    finally { $algorithm.Dispose() }
 }
 
 function Get-Inventory($entries) {
