@@ -349,7 +349,8 @@ def test_plc_reset_ack_mapping_does_not_require_plc_heartbeat_or_request_id():
     assert not any(e.startswith("Missing PCWrite") and "pc_ack" in e for e in plc.commissioning_errors())
 
 @pytest.mark.parametrize("failure",[None,"database","ack","changed"])
-def test_plc_reset_ack_datalog_commits_before_matching_ack_without_duplicate(failure):
+@pytest.mark.parametrize("bench,sequence,faults",[(1,True,[-1]),(2,True,[42]),(2,False,[42]),(0,False,[-1])])
+def test_plc_reset_ack_datalog_commits_before_matching_ack_without_duplicate(failure,bench,sequence,faults):
     from desktop.app import Runtime
     from desktop.operator.workflow import PLCResetCommand
     async def scenario():
@@ -358,7 +359,7 @@ def test_plc_reset_ack_datalog_commits_before_matching_ack_without_duplicate(fai
         r.command_latch=PLCResetCommand();r.pending_ack=None;r.transfer_receipts=[]
         r.settings=SimpleNamespace(value={"barcode":{}})
         r.test={"id":"test-1"};r.audit=SimpleNamespace(add=lambda *args:None)
-        r.telegram={"connected":True,"sequence_on":True,"bench_status":1,"faults":[-1],"pc_command":6}
+        r.telegram={"connected":True,"sequence_on":sequence,"bench_status":bench,"faults":faults,"pc_command":6}
         r.require_healthy_read=lambda:None;r.fault_feedback_good=lambda:True
         calls=[]
         async def db(fn,*args):
@@ -718,3 +719,55 @@ def test_scanner_queue_auto_writes_serial_then_ack():
         assert r.barcode_occurrence is None
     asyncio.run(scenario())
 
+
+
+def test_abort_datalog_latch_arms_while_fault_active():
+    from desktop.app import Runtime
+    from desktop.operator.workflow import PLCResetCommand
+    r=Runtime.__new__(Runtime)
+    r.real=True;r.sim_plc=SimpleNamespace(plc_resets_command=True)
+    r.command_latch=PLCResetCommand()
+    r.control_ready=lambda:True;r.writes_enabled=lambda:True;r.fault_feedback_good=lambda:True
+    r.telegram={"connected":True,"sequence_on":False,"bench_status":2,"faults":[42],"pc_command":0}
+    r.observe_command_latch()
+    r.telegram["pc_command"]=6;r.observe_command_latch()
+    assert r.command_latch.pending(6)
+    r.telegram["pc_command"]=0;r.observe_command_latch()
+    r.telegram["pc_command"]=1;r.observe_command_latch()
+    assert not r.command_latch.pending(1)
+    r.telegram["pc_command"]=0;r.observe_command_latch()
+    r.fault_feedback_good=lambda:False
+    r.telegram["pc_command"]=6;r.observe_command_latch()
+    assert not r.command_latch.pending(6)
+
+
+def test_stopped_sequence_retains_master_until_final_datalog(monkeypatch):
+    import desktop.app as app_module
+    from desktop.app import Runtime
+    from desktop.operator.workflow import PLCResetCommand
+    async def scenario():
+        clock=[100]
+        monkeypatch.setattr(app_module,"monotonic",lambda:clock[0])
+        r=Runtime.__new__(Runtime)
+        r.real=True;r.sim_plc=SimpleNamespace(plc_resets_command=True)
+        r.command_latch=PLCResetCommand();r.lock=asyncio.Lock()
+        r.test={"id":"ABORT"};r.barcode=("ABORT","","");r.sequence_actor="QA";r.sequence_operator=None;r.pending_ack=None
+        r.logger=SimpleNamespace(submit=lambda *args:None)
+        finished=[]
+        async def db(fn,*args):finished.append(args[0])
+        r.db=db;r.finish_test_record=lambda uid:None
+        r.telegram={"connected":True,"sequence_on":False,"bench_status":2,"faults":[42],"pc_command":0}
+        await r.finalize_stopped_sequence(r.telegram,True)
+        assert r.test["id"]=="ABORT" and not finished
+        clock[0]=104;r.telegram["pc_command"]=6
+        r.command_latch.observe(True,0);r.command_latch.observe(True,6)
+        assert r.datalog_available(r.telegram)
+        clock[0]=110
+        await r.finalize_stopped_sequence(r.telegram,False)
+        assert r.test["id"]=="ABORT" and not finished
+        token=r.command_latch.claim(6);r.command_latch.finish(token,True)
+        await r.finalize_stopped_sequence(r.telegram,False)
+        assert finished==["ABORT"] and r.test is None
+        await r.finalize_stopped_sequence(r.telegram,False)
+        assert finished==["ABORT"]
+    asyncio.run(scenario())

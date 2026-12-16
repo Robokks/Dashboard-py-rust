@@ -70,10 +70,19 @@ class Runtime:
         return bool(getattr(self,"real",False) and getattr(getattr(self,"sim_plc",None),"plc_resets_command",False))
     def plc_reset_ack_mode(self):
         return self.plc_reset_mode() and self.sim_plc.command_ack_required
+    def datalog_available(self,telegram):
+        """Final report requests may arrive during fault/abort or after sequence-off."""
+        return (telegram.get("connected") is True and telegram.get("pc_command")==6
+                and telegram.get("bench_status") in (0,1,2) and telegram.get("sequence_on") in (True,False) and bool(self.test)
+                and not (getattr(self,"sequence_end_deadline",None) is not None and telegram.get("sequence_on") is True))
+
+    def command_available(self,telegram,command):
+        return self.datalog_available(telegram) if command==6 else sequence_available(telegram)
+
     def require_plc_command_occurrence(self, token, command):
         self.require_healthy_read()
         if (self.command_latch.token!=token or self.command_latch.status!="executing"
-                or self.telegram.get("pc_command")!=command or not sequence_available(self.telegram)
+                or self.telegram.get("pc_command")!=command or not self.command_available(self.telegram,command)
                 or not self.fault_feedback_good()):
             raise ValueError("PLC command changed or fault feedback unavailable; ACK inhibited")
     def key(self):
@@ -120,7 +129,7 @@ class Runtime:
             self.sim_plc.wire_failure=self.invalidate_write if self.real else self.invalidate_read
             self.profile={**self.profile,"poll_ms":connection["poll_ms"]}
         self.io_diagnostics=IODiagnostics(folder("plc")/"io-diagnostics.json",self.sim_plc,self.profile)
-        self.transfer_receipts=[];self.pending_ack=None
+        self.transfer_receipts=[];self.pending_ack=None;self.sequence_end_deadline=None
         self.auto_commands=os.getenv("DASHBOARD_AUTO_COMMANDS","1")!="0"
         self.sequence_actor=None;self.sequence_operator=None;self.command_error=None;self.command_retries=0
         self.ack_retries=0;self.restarts=0
@@ -269,6 +278,14 @@ class Runtime:
                 raise ValueError("Profile parameters must exactly match active Recipe tag sources. Missing: "+", ".join(sorted(missing))+"; unmapped: "+", ".join(sorted(unmapped)))
         return resolved
 
+    def observe_command_latch(self):
+        if self.plc_reset_mode():
+            command=self.telegram.get("pc_command")
+            # A fresh zero-to-6 transition is valid during a fault. Other
+            # nonzero commands are still invalidated by active faults.
+            valid=self.control_ready() and self.writes_enabled() and self.fault_feedback_good() and (command in (0,6) or all(x==-1 for x in self.telegram.get("faults",[])))
+            self.command_latch.observe(valid,command)
+
     async def exchange(self,action):
         """Capture telemetry at a named probe point; store only complete responses."""
         with self.probes.measure("PLC","PLC."+action["action"].upper(),self.key()):
@@ -283,9 +300,7 @@ class Runtime:
                 elif action["action"]=="poll":self.restore_commissioned_writes()
             elif not self.telegram.get("connected"):self.invalidate_read()
             elif action["action"]=="poll":self.last_good_read=monotonic();self.error=None
-            if self.plc_reset_mode():
-                valid=self.control_ready() and self.writes_enabled() and self.fault_feedback_good() and all(x==-1 for x in self.telegram.get("faults",[]))
-                self.command_latch.observe(valid,self.telegram.get("pc_command"))
+            self.observe_command_latch()
             if self.fault_feedback_good():
                 self.acknowledged_faults.intersection_update(set(self.telegram.get("faults",[]))-{-1})
             self.observe_prompts(self.telegram if not self.real or self.control_ready() and self.telegram.get("faults_available") and not self.sim_plc.commissioning_errors(self.settings.value["barcode"],popups=[]) else {})
@@ -315,7 +330,7 @@ class Runtime:
             self.observe_prompts({})
             await self.transport.close()
             old=self.test
-            self.test=None;self.barcode=None;self.recipe=None;self.sequence_actor=None;self.sequence_operator=None
+            self.test=None;self.barcode=None;self.recipe=None;self.sequence_actor=None;self.sequence_operator=None;self.sequence_end_deadline=None
             self.session=uuid.uuid4().hex;self.scanner.generation=None
             self.last_good_read=None;self.heartbeat_due=0.0;self.pc_heartbeat=None;self.heartbeat_status="waiting"
             self.sim_plc=SimPLC(self.sim_plc.mapping);self.sim_plc.write_guard=self.require_healthy_read;self.transfer_receipts=[];self.sim_writes={};self.pending_ack=None
@@ -335,8 +350,10 @@ class Runtime:
             await asyncio.sleep(.1)
             if not self.auto_commands or not self.sequence_actor or not self.writes_enabled():continue
             s=self.telegram
-            if not s.get("connected") or not s.get("sequence_on") or s.get("bench_status") in (2,3):continue
             cmd=s.get("pc_command",0)
+            if cmd==6:
+                if not self.datalog_available(s):continue
+            elif not s.get("connected") or not s.get("sequence_on") or s.get("bench_status") in (2,3):continue
             if self.plc_reset_mode() and not self.command_latch.pending(cmd):continue
             key=(self.key(),cmd,self.barcode_occurrence if cmd==1 else None,getattr(self,"model_selection_revision",0) if cmd==1 else 0,getattr(self,"scan_attempt",0) if cmd==1 else 0)
             if key!=prior:
@@ -391,6 +408,31 @@ class Runtime:
                 field="part" if self.settings.value["barcode"]["scan_order"]=="part_serial" and "part" not in self.scan_fields else "serial"
                 if field not in self.scan_fields:self.scan_fields[field]=value
             event=self.scanner.take()
+    async def finalize_stopped_sequence(self,telegram,was_running):
+        """Keep the active master until any final PLC data commit is complete."""
+        if not telegram.get("connected"):return
+        if telegram.get("sequence_on") is False and was_running:
+            self.sequence_end_deadline=monotonic()+5.0 if self.test else monotonic()
+        deadline=getattr(self,"sequence_end_deadline",None)
+        if deadline is None:return
+        # A cmd 6 in progress, including retries, must keep its original master.
+        # A fresh sequence always ends the old association before a new scan.
+        if telegram.get("sequence_on") is False:
+            if telegram.get("pc_command")==6 and self.test:
+                completed=self.plc_reset_mode() and self.command_latch.status=="completed"
+                if not completed:return
+            elif monotonic()<deadline:return
+        elif telegram.get("sequence_on") is not True:return
+        async with self.lock:
+            current=self.telegram
+            if not current.get("connected"):return
+            if current.get("sequence_on") is False and current.get("pc_command")==6 and self.test:
+                if not (self.plc_reset_mode() and self.command_latch.status=="completed"):return
+            self.logger.submit(current,self.test)
+            if self.test:await self.db(self.finish_test_record,self.test["id"])
+            self.test=None;self.barcode=None;self.pending_ack=None;self.sequence_actor=None;self.sequence_operator=None
+            self.sequence_end_deadline=None
+
     async def poll(self):
         while True:
             start=monotonic()
@@ -401,16 +443,12 @@ class Runtime:
                 was_running=bool(self.telegram.get("sequence_on"))
                 s=await self.exchange({"action":"poll","dt_ms":self.profile["poll_ms"]})
                 if self.virtual and s["connected"]:
+                    await self.finalize_stopped_sequence(s,was_running)
                     if s["sequence_on"] and not self.sequence_actor:
                         if self.operator_token and not self.accounts.identify(self.operator_token):
                             self.operator_actor=None;self.operator_context=None;self.operator_token=None
                         self.sequence_actor=self.operator_actor
                         self.sequence_operator=self.operator_context.copy() if self.operator_context else None
-                    if was_running and s["sequence_on"] is False:
-                        async with self.lock:
-                            self.logger.submit(s,self.test)
-                            if self.test:await self.db(self.finish_test_record,self.test["id"])
-                            self.test=None;self.barcode=None;self.pending_ack=None;self.sequence_actor=None;self.sequence_operator=None
                 if not self.read_healthy():self.invalidate_read()
                 elif not self.writes_enabled():self.heartbeat_status="read-only"
                 elif not self.lock.locked():
@@ -461,7 +499,7 @@ class Runtime:
             if name in {"barcode","timestamp","datalog"}:
                 self.require_healthy_read()
                 expected={"barcode":1,"timestamp":2,"datalog":6}[name]
-                if self.error or not sequence_available(s) or s.get("pc_command")!=expected:raise ValueError("No matching active request")
+                if self.error or not self.command_available(s,expected) or s.get("pc_command")!=expected:raise ValueError("No matching active request")
                 if self.real and not self.fault_feedback_good():raise ValueError("Fresh fault feedback required for automatic commands")
                 scan_occurrence = self.barcode_occurrence if name == "barcode" else None
                 if name == "barcode":
@@ -605,7 +643,7 @@ class Runtime:
                         # repeat the download, scanner transfer or report commit.
                         if not plc_reset:self.pending_ack=request
                     if not plc_reset:
-                        if not self.telegram.get("connected") or self.key()!=request[0] or self.telegram.get("pc_command")!=expected or not self.telegram.get("sequence_on") or self.telegram.get("bench_status") in (2,3):
+                        if self.key()!=request[0] or self.telegram.get("pc_command")!=expected or not self.command_available(self.telegram,expected):
                             raise ValueError("Request changed before acknowledgement")
                         await self.ack(expected,s["request_id"],scan_occurrence)
                         self.pending_ack=None
@@ -679,7 +717,7 @@ class Runtime:
                     self.sequence_operator=({**operator,"account":actor} if operator else self.operator_context.copy() if self.operator_context and self.operator_context.get("account")==actor else None) if name=="start" else None
                     self.logger.submit(self.telegram,self.test)
                     if self.test:await self.db(self.finish_test_record,self.test["id"])
-                    self.test=None;self.barcode=None;self.pending_ack=None
+                    self.test=None;self.barcode=None;self.pending_ack=None;self.sequence_end_deadline=None
                 if name=="fault":self.barcode=None;self.pending_ack=None
             else:raise ValueError("Unsupported simulator action")
     async def register_master(self,key,component,actor,*,operator=None):
@@ -735,19 +773,25 @@ class Runtime:
         if self.plc_reset_mode():raise ValueError("PLC-reset mode uses the command occurrence ACK path, not request-ID ACK")
         # The isolated event is staged once per ACK invocation; Rust owns consumption.
         before_commit = (lambda: self.require_barcode_occurrence(scan_occurrence)) if scan_occurrence else None
+        if command==6:
+            def before_commit():
+                self.require_healthy_read()
+                if not self.datalog_available(self.telegram) or self.telegram.get("request_id")!=request_id or (self.real and not self.fault_feedback_good()):raise ValueError("Obsolete datalog acknowledgement")
         if self.virtual and not self.sim_plc.prepare_events({"pc_ack":command}):raise ValueError("PC acknowledgement is not mapped")
         self.transfer_receipts+=await self.sim_plc.events({"pc_ack":command}, before_commit=before_commit)
         if self.virtual:
             for _ in range(5 if self.real else 1):
                 s=await self.exchange({"action":"ack","command":command,"request_id":request_id})
                 if s["request_id"]==request_id and s["pc_ack"]==command and s["pc_command"]==0:return
-                if s["request_id"]!=request_id or not s["connected"] or not s["sequence_on"]:break
+                if s["request_id"]!=request_id or not s["connected"] or (command!=6 and not s["sequence_on"]):break
                 await asyncio.sleep(.05)
             if self.real:self.invalidate_read()
             raise RuntimeError("PLC did not confirm acknowledgement; inspect before retrying")
         for attempt in range(5):
             self.require_healthy_read()
-            if not self.telegram.get("connected") or self.telegram.get("request_id")!=request_id or not self.telegram.get("sequence_on") or self.telegram.get("bench_status") in (2,3):raise ValueError("Obsolete acknowledgement")
+            if not self.telegram.get("connected") or self.telegram.get("request_id")!=request_id:raise ValueError("Obsolete acknowledgement")
+            if command!=6 and (not self.telegram.get("sequence_on") or self.telegram.get("bench_status") in (2,3)):raise ValueError("Obsolete acknowledgement")
+            if command==6 and self.telegram.get("pc_command")!=0 and not self.datalog_available(self.telegram):raise ValueError("Obsolete datalog acknowledgement")
             if self.telegram.get("pc_command")==0 and self.telegram.get("pc_ack")==command:return
             if scan_occurrence:self.require_barcode_occurrence(scan_occurrence)
             try:
