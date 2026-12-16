@@ -50,6 +50,8 @@ call :viewer UserManager user_manager || goto failed
 for %%F in ("dist\Dashboard\Dashboard.exe" "dist\Dashboard\ReportViewer\ReportViewer.exe" "dist\Dashboard\DataViewer\DataViewer.exe" "dist\Dashboard\UserManager\UserManager.exe") do (
     if not exist %%F goto failed
 )
+if not exist "dist\Dashboard\icons" mkdir "dist\Dashboard\icons" || goto failed
+copy /y "frontend\icons\backup.ico" "dist\Dashboard\icons\backup.ico" >nul || goto failed
 if "%WITH_INSTALLER%"=="1" (
     call :installer || goto failed
 )
