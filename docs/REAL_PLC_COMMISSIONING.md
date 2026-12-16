@@ -38,3 +38,7 @@ The main dashboard and fault viewer use communication health, write access and t
 
 ## PLC connection indicator
 The header uses `plc_online`: a connected SLMP socket and a recent valid PLC response, with a freshness window based on the configured communication timeout and polling interval. A rejected read with a well-formed SLMP response does not by itself mean the PLC is disconnected. Group quality, acquisition freshness, and write permission remain separate diagnostics; failed reads still inhibit writes until recovery. The status is not a machine-ready indicator. A disconnected socket or expired response is offline. No write is retried automatically.
+
+
+## Production barcode framing
+The configured COM scanner supports CR/LF termination or a 250 ms inter-byte quiet gap, including production barcode requests. The operator dialog reports when the request-scoped reader is armed. Idle diagnostic scans remain isolated from the production queue; frames for obsolete request IDs are discarded. Verify the actual scanner's suffix and configured maximum serial capacity during commissioning. Manual entry remains available.

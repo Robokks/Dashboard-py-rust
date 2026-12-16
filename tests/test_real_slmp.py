@@ -666,3 +666,55 @@ def test_operational_write_history_verifies_serial_ack_and_fault_reset_but_not_h
         for _ in range(55):await plc.events({"serial":"ABC123"})
         assert len(plc.write_history)==50
     asyncio.run(scenario())
+
+
+def test_scanner_queue_auto_writes_serial_then_ack():
+    from desktop.app import Runtime
+    from desktop.operator.workflow import PLCResetCommand,PopupManager
+    async def scenario():
+        r=Runtime.__new__(Runtime)
+        r.lock=asyncio.Lock();r.real=True;r.virtual=True;r.error=None;r.session="qa"
+        r.command_latch=PLCResetCommand();r.pending_ack=None;r.transfer_receipts=[]
+        r.settings=SimpleNamespace(value={"barcode":{"scanner_enabled":True,"scan_order":"serial","profile_download":False,"combined_timestamp":False},"popups":[]})
+        r.sequence_actor="QA";r.sequence_operator=None;r.test=None;r.barcode=None;r.recipe=None
+        r.sim_writes={};r.audit=SimpleNamespace(add=lambda *args:None)
+        r.telegram={"connected":True,"sequence_on":True,"bench_status":1,"faults":[-1],"pc_command":1}
+        r.require_healthy_read=lambda:None;r.fault_feedback_good=lambda:True
+        r.transport=SimpleNamespace(broken=False);r.popup_manager=PopupManager()
+        r.scan_key=None;r.scanner=SimpleNamespace(generation=None)
+        r.auto_commands=True;r.writes_enabled=lambda:True;r.command_retries=0
+        r.sim_plc=RealPLC({"blocks":{"telegram":{"array_address":"D100[1]","word_order":"low_first"}},"rows":[
+            dict(sheet="Telegram",name="Command",index=0,type="uint16",count=1,source="pc_command_no_id"),
+            dict(sheet="PCWrite",name="Serial",address="D7000",type="string",count=8,source="serial"),
+            dict(sheet="PCWrite",name="PC ACK",address="D902",type="real32",count=1,source="pc_ack")]})
+        memory={};calls=[]
+        async def write(addr,payload):
+            calls.append(("write",addr,tuple(payload)));memory[addr]=tuple(payload)
+        async def read(addr,count):
+            calls.append(("read",addr,count));return memory[addr]
+        r.sim_plc.wire=SimpleNamespace(write_block=write,read_block=read)
+        r.command_latch.observe(True,0);r.command_latch.observe(True,1)
+        r.observe_prompts(r.telegram)
+        occurrence=r.barcode_occurrence
+        # Same queue shape emitted by the real COM reader, including request identity.
+        from collections import deque
+        queue=deque([("old-request","STALE"),(occurrence,"ABC123")])
+        r.scanner.take=lambda:queue.popleft() if queue else None
+        r.collect_barcode_scans()
+        assert r.scan_fields=={"serial":"ABC123"}
+        worker=asyncio.create_task(r.process_commands())
+        try:
+            for _ in range(100):
+                if r.command_latch.status=="completed":break
+                await asyncio.sleep(.02)
+            assert r.command_latch.status=="completed",r.command_error
+        finally:
+            worker.cancel()
+            with pytest.raises(asyncio.CancelledError):await worker
+        assert calls==[("write","D7000",(0x4241,0x3143,0x3332,0)),("read","D7000",4),
+                       ("write","D902",(0,0x3F80)),("read","D902",2)]
+        assert r.command_latch.status=="completed" and r.command_error is None
+        r.observe_prompts(r.telegram)
+        assert r.barcode_occurrence is None
+    asyncio.run(scenario())
+

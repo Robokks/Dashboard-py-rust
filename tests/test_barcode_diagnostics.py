@@ -94,7 +94,7 @@ def test_line_settings_reopen_port(monkeypatch):
     finally:r.close()
     assert r.snapshot()["dtr_applied"] is None and r.snapshot()["rts_applied"] is None
 
-def test_gap_framing_diagnostic_only(monkeypatch):
+def test_gap_framing_idle_scan_and_production_queue(monkeypatch):
     import serial
     from threading import Event
     release=Event()
@@ -124,7 +124,8 @@ def test_gap_framing_diagnostic_only(monkeypatch):
         assert r.take() is None
         r.generation="request"
         r.receive_frame(SAMPLE_BARCODE.encode(),"request","Idle gap (no CR/LF)")
-        assert r.take() is None
+        assert r.take()==("request",SAMPLE_BARCODE)
+        assert r.snapshot()["last_production_framing"]=="Idle gap (no CR/LF)"
         r.receive_frame(SAMPLE_BARCODE.encode(),"request","CR/LF")
         assert r.take()==("request",SAMPLE_BARCODE)
     finally:r.close()
@@ -139,3 +140,50 @@ def test_raw_preview_is_bounded_and_escaped():
     assert s["raw_idle_ascii"].endswith("\\r\\x00")
     r.clear_raw()
     assert r.snapshot()["raw_idle_hex"]==""
+
+
+def test_worker_queues_delimiterless_and_terminated_scans_only_for_active_request(monkeypatch):
+    import serial
+    from queue import Empty,Queue
+    incoming=Queue()
+    class MockPort:
+        def __init__(self,**kwargs):pass
+        def open(self):pass
+        def read(self,n):
+            try:return incoming.get(timeout=.02)
+            except Empty:return b""
+        def reset_input_buffer(self):
+            while True:
+                try:incoming.get_nowait()
+                except Empty:return
+        def close(self):pass
+    monkeypatch.setattr(serial,"Serial",MockPort)
+    r=BarcodeReader(SimpleNamespace(value={"barcode":{"port":"COM6","baud":9600}}))
+    def until(check):
+        for _ in range(250):
+            if check():return
+            time.sleep(.01)
+        raise AssertionError(r.snapshot())
+    def feed(data):
+        for c in data:incoming.put(bytes([c]))
+    try:
+        until(lambda:r.snapshot()["connected"])
+        feed(b"IDLE123")
+        until(lambda:r.snapshot()["idle_scan_count"]==1)
+        assert r.take() is None
+        r.generation="order-1"
+        until(lambda:r.snapshot()["armed_generation"]=="order-1")
+        feed(b"SERIAL123")
+        until(lambda:r.snapshot()["production_scan_count"]==1)
+        until(lambda:not r.events.empty())
+        assert r.take()==("order-1","SERIAL123")
+        feed(b"SERIAL456\r\n")
+        until(lambda:not r.events.empty())
+        assert r.take()==("order-1","SERIAL456")
+        assert r.take() is None
+        r.generation=None
+        until(lambda:r.snapshot()["armed_generation"] is None)
+        feed(b"AFTER789")
+        until(lambda:r.snapshot()["idle_scan_count"]==2)
+        assert r.take() is None
+    finally:r.close()

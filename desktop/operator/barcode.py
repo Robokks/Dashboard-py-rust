@@ -6,7 +6,7 @@ from time import monotonic
 from collections import deque
 
 SAMPLE_BARCODE="123456789012"
-DIAGNOSTIC_GAP_SECONDS=.25
+FRAME_GAP_SECONDS=.25
 
 class BarcodeReader:
     def __init__(self,settings):
@@ -18,7 +18,8 @@ class BarcodeReader:
                      "dtr":True,"rts":True,"dtr_applied":None,"rts_applied":None,
                      "rx_bytes":0,"scan_count":0,"idle_scan_count":0,"invalid_frames":0,
                      "last_rx_at":None,"last_scan_at":None,"last_idle_scan":None,"last_idle_scan_at":None,
-                     "last_idle_framing":None}
+                     "last_idle_framing":None,"armed_generation":None,
+                     "production_scan_count":0,"last_production_framing":None}
         self.generation=None
         self.worker=Thread(target=self.run,daemon=True,name="Barcode COM");self.worker.start()
     def update(self,**kwargs):
@@ -38,8 +39,8 @@ class BarcodeReader:
     def clear_raw(self):
         with self.lock:self.raw_idle.clear()
     def receive_frame(self,buf,generation,framing="CR/LF"):
-        # Timeout framing is a diagnostic observation only.
-        if framing!="CR/LF" and generation is not None:return
+        # Both supported scanner formats use the same request-scoped queue.
+        if framing not in ("CR/LF","Idle gap (no CR/LF)"):return
         try:value=bytes(buf).decode("utf8").strip()
         except UnicodeError:
             self.increment("invalid_frames");self.update(error="Invalid scanner encoding");return
@@ -54,6 +55,9 @@ class BarcodeReader:
                 self.status["idle_scan_count"]+=1
                 self.status["last_idle_scan"]=value;self.status["last_idle_scan_at"]=now
                 self.status["last_idle_framing"]=framing
+            else:
+                self.status["production_scan_count"]+=1
+                self.status["last_production_framing"]=framing
         # Idle test scans never enter the production queue.
         if generation is not None and generation==self.generation:
             try:self.events.put_nowait((generation,value))
@@ -72,7 +76,7 @@ class BarcodeReader:
                         port=None;signature=desired;buf.clear();discard=False;last_byte=None;self.clear_raw()
                         self.update(connected=False,error=None,last_idle_scan=None,last_idle_scan_at=None,last_idle_framing=None,
                                     port=desired[0] or None,baud=desired[1],parity=desired[2],stopbits=desired[3],bytesize=desired[4],
-                                    dtr=desired[5],rts=desired[6],dtr_applied=None,rts_applied=None)
+                                    dtr=desired[5],rts=desired[6],dtr_applied=None,rts_applied=None,armed_generation=None)
                     self.update(enabled=enabled)
                     if not desired[0]:
                         self.update(connected=False,error=None)
@@ -86,38 +90,45 @@ class BarcodeReader:
                                            rtscts=False,dsrdtr=False,xonxoff=False)
                         port.dtr=desired[5];port.rts=desired[6]
                         port.port=desired[0];port.open()
-                        self.update(connected=True,error=None,dtr_applied=bool(port.dtr),rts_applied=bool(port.rts))
+                        generation=self.generation
+                        if generation is not None:port.reset_input_buffer()
+                        self.update(connected=True,error=None,dtr_applied=bool(port.dtr),rts_applied=bool(port.rts),armed_generation=generation)
                     if generation!=self.generation:
-                        generation=self.generation;buf.clear();discard=False;last_byte=None;self.clear_raw();port.reset_input_buffer()
+                        # Drop an old partial frame through its next delimiter/quiet gap.
+                        stale=bool(buf) or discard
+                        generation=self.generation;buf.clear();discard=stale;last_byte=monotonic() if stale else None;self.clear_raw();port.reset_input_buffer()
+                        self.update(armed_generation=None if stale else generation)
                     data=port.read(1)
                     now=monotonic()
                     if generation!=self.generation:
                         if data:self.receive_byte(data)
-                        buf.clear();discard=True;last_byte=None;continue
-                    if generation is None and last_byte is not None and now-last_byte>=DIAGNOSTIC_GAP_SECONDS:
-                        if buf and not discard:self.receive_frame(buf,None,"Idle gap (no CR/LF)")
-                        # Recover even after a long or malformed diagnostic burst.
+                        discard=bool(buf) or discard or bool(data);buf.clear();last_byte=now if discard else None;continue
+                    if last_byte is not None and now-last_byte>=FRAME_GAP_SECONDS:
+                        if buf and not discard:self.receive_frame(buf,generation,"Idle gap (no CR/LF)")
+                        # Recover even after a long or malformed scanner burst.
                         buf.clear();discard=False;last_byte=None
+                        self.update(armed_generation=generation)
                     if not data:continue
                     self.receive_byte(data,idle=generation is None)
                     last_byte=now
                     if data in (b"\r",b"\n"):
                         if buf and not discard:self.receive_frame(buf,generation)
                         buf.clear();discard=False;last_byte=None
+                        self.update(armed_generation=generation)
                     elif discard:continue
                     elif len(buf)<256:buf.extend(data)
                     else:
                         buf.clear();discard=True
                         self.increment("invalid_frames");self.update(error="Barcode frame too long")
                 except (OSError,ValueError,serial.SerialException) as exc:
-                    self.update(connected=False,dtr_applied=None,rts_applied=None,error=type(exc).__name__+": "+str(exc)[:160])
+                    self.update(connected=False,dtr_applied=None,rts_applied=None,armed_generation=None,error=type(exc).__name__+": "+str(exc)[:160])
                     if port:
                         try:port.close()
                         except OSError:pass
                     port=None;buf.clear();discard=False;last_byte=None;self.stop_event.wait(1)
         finally:
             if port:port.close()
-            self.update(connected=False,dtr_applied=None,rts_applied=None)
+            self.update(connected=False,dtr_applied=None,rts_applied=None,armed_generation=None)
     def take(self):
         try:return self.events.get_nowait()
         except Empty:return None

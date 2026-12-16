@@ -1140,3 +1140,21 @@ dialog#fault.fault-viewer[open],.fault-tool-window .fault-viewer{display:flex;fl
   }
   .operator #main .overview-io-matrix .overview-io-state::before { width: 9px; height: 9px; }
 }
+
+
+/* Operator barcode dialog: readable at machine viewing distance. */
+dialog#barcode.barcode-dialog{width:min(900px,94vw);max-width:94vw;max-height:92vh;padding:0;overflow:auto;border-radius:12px}
+.barcode-heading{display:block;padding:24px 30px;border-bottom:1px solid var(--line);background:var(--raised,var(--panel))}
+.barcode-heading h2{font-size:clamp(24px,3vw,34px);margin:0 0 12px}
+#scanStatus{font-size:clamp(16px,2vw,21px);font-weight:650;margin:0;line-height:1.4;color:var(--muted)}
+#scanStatus[data-state="ready"]{color:#15803d}body:not(.light) #scanStatus[data-state="ready"]{color:#86efac}
+.barcode-fields{padding:18px 30px 24px;display:grid;gap:18px}
+.barcode-fields label{margin:0;font-size:clamp(17px,2vw,22px);font-weight:650}
+.barcode-fields input{display:block;margin-top:8px;min-height:64px;font-size:clamp(22px,3vw,34px);font-weight:650;padding:12px 16px}
+.barcode-fields label[hidden]{display:none}
+#barcodeError{font-size:18px;line-height:1.45;margin:0;overflow-wrap:anywhere}#barcodeError:empty{display:none}
+.barcode-footer{padding:18px 30px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);background:var(--raised,var(--panel));flex-wrap:wrap}
+.barcode-footer span{font-size:17px;color:var(--muted)}
+#barcode #submit{background:var(--accent);color:#fff;font-weight:750;font-size:21px;min-width:180px;min-height:56px}body:not(.light) #barcode #submit{color:#102030}
+#barcode #submit:disabled{opacity:.55;cursor:not-allowed}
+@media(max-width:600px){.barcode-heading,.barcode-fields,.barcode-footer{padding:16px}.barcode-fields{gap:12px}#barcode #submit{width:100%}}

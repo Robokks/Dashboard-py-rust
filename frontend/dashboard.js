@@ -107,7 +107,11 @@ function renderBarcode(data, good) {
     } else if (data.command_error) {
         $('barcodeError').textContent = data.command_error;
     }
-    $('scanStatus').textContent = !workflow.scanner_enabled?'Scanner disabled · configured default serial number':data.barcode_scanner?.connected ? 'Scanner connected' : 'Manual entry / scanner unavailable';
+    const scanner=data.barcode_scanner||{};
+    const ready=scanner.connected && scanner.armed_generation===occurrence;
+    const scanned=!!data.scanned?.serial && (serialOnly||!!data.scanned?.part);
+    $('scanStatus').textContent=!workflow.scanner_enabled?'Scanner disabled · configured default serial number':scanned?'Barcode received · '+(data.scan_auto_ready?'processing / verify PLC transfer':'press Submit'):!scanner.connected?'Scanner unavailable · enter manually':ready?(serialOnly?'Ready · scan serial number':data.scanned?.part?'Ready · scan serial number':'Ready · scan part number'):'Scanner preparing · wait for Ready or enter manually';
+    $('scanStatus').dataset.state=ready||scanned?'ready':'waiting';
     for (const field of ['part', 'serial']) {
         if (workflow.scanner_enabled&&data.scanned?.[field] && !$(field).value) $(field).value = data.scanned[field];
     }

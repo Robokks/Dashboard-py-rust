@@ -3,18 +3,19 @@ import io
 import pytest
 from desktop import ota
 
-def release(tag="v0.9.5"):
+def release(tag="v0.9.6"):
     payload=b"installer"
     return {"tag_name":tag,"assets":[{"name":ota.ASSET,"browser_download_url":f"https://github.com/{ota.REPOSITORY}/releases/download/{tag}/{ota.ASSET}","size":len(payload),"digest":"sha256:"+hashlib.sha256(payload).hexdigest()}]}
 
 def test_newer_stable_only():
-    assert ota.select_release(release())["tag"]=="v0.9.5"
+    assert ota.select_release(release())["tag"]=="v0.9.6"
+    assert ota.select_release(release("v0.9.5")) is None
     assert ota.select_release(release("v0.9.4")) is None
     assert ota.select_release(release("v0.9.3")) is None
     assert ota.select_release(release("v0.9.2")) is None
     assert ota.select_release(release("v0.9.1")) is None
     assert ota.select_release(release("v0.9.0")) is None
-    assert ota.select_release(release("v0.9.5-beta")) is None
+    assert ota.select_release(release("v0.9.6-beta")) is None
     assert ota.select_release({**release(),"prerelease":True}) is None
 
 def test_reject_untrusted_asset():
