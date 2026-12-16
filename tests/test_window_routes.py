@@ -24,6 +24,17 @@ def test_window_permissions_and_navigation(tmp_path, monkeypatch):
         for tool in ("download","settings","barcode","profiles","popups","tags","diag","reports","logs","users","sim","fault","sequence_ids","backup"):
             assert client.get("/tools/"+tool).status_code==200
         assert client.get("/tools/unknown").status_code==404
+        assert client.get("/tools/models").status_code==200
+        catalog=client.get("/api/model-catalog").json()
+        assert catalog["models"]==[] and catalog["can_edit"] and not catalog["write_to_plc"]
+        models=[{"name":"QA Model A","model_no":11,"pattern":"QA","match_mode":"master","programs":[{"label":"Test 1","value":1},{"label":"Test 11","value":3}],"preferred":None},{"name":"QA Model B","model_no":12,"pattern":"QB","match_mode":"master","programs":[{"label":"Test 5","value":5}],"preferred":"Test 5"}]
+        saved=client.put("/api/model-catalog",json={"revision":catalog["revision"],"models":models,"write_to_plc":False})
+        assert saved.status_code==200 and saved.json()["models"]==models
+        assert client.post("/api/model-selection",json={"revision":saved.json()["revision"],"model":"QA Model A","program":"Invalid"}).status_code==409
+        selected=client.post("/api/model-selection",json={"revision":saved.json()["revision"],"model":"QA Model A","program":"Test 11"})
+        assert selected.status_code==200
+        assert selected.json()["selected"]=={"model":"QA Model A","model_no":11,"program":"Test 11","program_value":3}
+
         from desktop.configuration.sequence_ids import export_xlsx
         catalog={"steps":{"2":"Waiting for part"},"interlocks":{"101":"Guard open"}}
         assert client.post("/api/sequence-ids/preview",content=export_xlsx(catalog)).json()==catalog
@@ -70,5 +81,11 @@ def test_window_permissions_and_navigation(tmp_path, monkeypatch):
         assert client.get("/api/sequence-ids").status_code==403
         assert client.get("/tools/diag").status_code==403
         assert client.get("/tools/fault").status_code==200
+        assert client.get("/tools/models").status_code==200
+        catalog=client.get("/api/model-catalog").json()
+        assert not catalog["can_edit"] and catalog["selected"]=={"model":"QA Model A","model_no":11,"program":"Test 11","program_value":3}
+        assert client.put("/api/model-catalog",json={"revision":catalog["revision"],"models":[],"write_to_plc":False}).status_code==403
+        selected=client.post("/api/model-selection",json={"revision":catalog["revision"],"model":"QA Model B","program":"Test 5"})
+        assert selected.status_code==200 and selected.json()["selected"]=={"model":"QA Model B","model_no":12,"program":"Test 5","program_value":5}
         assert client.get("/api/io").status_code==200  # main overview still consumes telemetry
         assert client.put("/api/settings/barcode",json={"barcode":changed}).status_code==403

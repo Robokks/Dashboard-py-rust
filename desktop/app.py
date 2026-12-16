@@ -29,6 +29,7 @@ from fastapi.responses import JSONResponse
 import sqlite3
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .operator.barcode import BarcodeReader
+from .configuration import model_catalog
 from .diagnostics.resources import ResourceMonitor
 from .configuration.display_config import DisplayConfig, parameter_catalog
 from .plc.io_diagnostics import IODiagnostics
@@ -89,7 +90,7 @@ class Runtime:
         if (data/".data-layout-v1").exists() and "DASHBOARD_DATA_LAYOUT" not in os.environ:mode="auto"
         self.layout=DataLayout.open(data,mode)
         folder=self.layout.folder
-        self.settings=Settings(folder("settings"));self.shifts=ShiftSchedule(folder("settings"));self.operators=OperatorRoster(folder("settings"));self.operator_sessions=OperatorSessions();self.accounts=Accounts(folder("security"));self.audit=Audit(folder("audit"));self.native_delegation=DashboardDelegation(self.accounts)
+        self.settings=Settings(folder("settings"));self.models=model_catalog.ModelCatalog(folder("settings"));self.model_selection_revision=0;self.shifts=ShiftSchedule(folder("settings"));self.operators=OperatorRoster(folder("settings"));self.operator_sessions=OperatorSessions();self.accounts=Accounts(folder("security"));self.audit=Audit(folder("audit"));self.native_delegation=DashboardDelegation(self.accounts)
         self.fault_catalog=FaultCatalog(folder("faults"),self.profile.get("faults",{}))
         self.recipe=None;self.sim_writes={}
         self.mapping_file=MappingDraft(folder("plc")/'sim-active-map.json',self.profile)
@@ -333,7 +334,7 @@ class Runtime:
             if not s.get("connected") or not s.get("sequence_on") or s.get("bench_status") in (2,3):continue
             cmd=s.get("pc_command",0)
             if self.plc_reset_mode() and not self.command_latch.pending(cmd):continue
-            key=(self.key(),cmd,self.barcode_occurrence if cmd==1 else None)
+            key=(self.key(),cmd,self.barcode_occurrence if cmd==1 else None,getattr(self,"model_selection_revision",0) if cmd==1 else 0)
             if key!=prior:prior=key;attempts=0;self.command_error=None;self.command_retries=0
             if attempts>=5:continue
             workflow=self.settings.value["barcode"]
@@ -456,12 +457,23 @@ class Runtime:
                     self.require_barcode_occurrence(a.get("occurrence", scan_occurrence))
                 request=(self.key(),expected)
                 workflow=self.settings.value["barcode"]
+                matched_model=None
                 if name=="barcode":
                     serial=workflow["default_serial"] if not workflow["scanner_enabled"] else str(a.get("serial","")).strip()
                     serial_only=workflow["scan_order"]=="serial"
                     component=(serial,"" if serial_only else str(a.get("part","")).strip(),"" if serial_only else str(a.get("model","")).strip())
                     if not serial or any(len(x)>100 for x in component) or (not serial_only and not component[1]):
                         raise ValueError("Valid serial and configured component fields required")
+                    # Perform catalog matching before any physical register changes.
+                    catalog=getattr(self,"models",None)
+                    try:
+                        matched_model=model_catalog.match_serial(catalog.read(),serial,workflow) if catalog else None
+                        if matched_model:
+                            model_catalog.require_bindings(self.sim_plc.mapping)
+                            component=(component[0],component[1],matched_model["model"])
+                    except (ValueError,RuntimeError) as exc:
+                        self.command_error=str(exc) or type(exc).__name__
+                        raise
                     if self.pending_ack==request and self.barcode!=component:
                         raise ValueError("Request already prepared with different barcode data")
                     if workflow["combined_timestamp"] and self.test and self.barcode!=component:
@@ -474,6 +486,7 @@ class Runtime:
                     events={"serial":component[0]}
                     if not serial_only:events.update(part=component[1],model=component[2])
                     try:
+                        if matched_model:events.update(model_catalog.plc_values(matched_model,self.sim_plc.mapping))
                         self.sim_plc.prepare_events(events)
                         if not plc_reset or self.plc_reset_ack_mode():
                             self.sim_plc.prepare_events({"pc_ack":expected})
@@ -494,6 +507,7 @@ class Runtime:
                         if name=="barcode":
                             events={"serial":component[0]}
                             if not serial_only:events.update(part=component[1],model=component[2])
+                            if matched_model:events.update(model_catalog.plc_values(matched_model,self.sim_plc.mapping))
                             def before():
                                 self.require_barcode_occurrence(scan_occurrence)
                                 if plc_reset:self.require_plc_command_occurrence(token,expected)
@@ -514,6 +528,7 @@ class Runtime:
                                 raise
                             self.barcode=component
                             self.sim_writes.update(events)
+                            if matched_model:self.audit.add(actor,"barcode model/program verified",matched_model)
                             if workflow["combined_timestamp"]:
                                 registered=await self.register_master(request[0],component,actor,operator=operator)
                                 if self.key()!=request[0] or not sequence_available(self.telegram) or self.telegram.get("pc_command")!=1:
@@ -1326,6 +1341,52 @@ async def put_settings_section(section:str,a:dict,user=Depends(require("configur
         try:result=r.settings.save(next_value)
         except (ValueError,KeyError,TypeError,AttributeError) as e:raise HTTPException(400,str(e))
         r.audit.add(user["name"],"configuration saved",section);return result
+
+def require_model_access(user=Depends(require("view"))):
+    if "models" not in user["tools"]:raise HTTPException(403,"Model selection access denied")
+    return user
+
+def model_catalog_response(r,value,user):
+    return {**value,"revision":model_catalog.revision(value),
+            "can_edit":"configure" in user["permissions"],
+            "plc_bindings":model_catalog.bindings(r.sim_plc.mapping),
+            "serial_master":{"keys":sorted(r.settings.value["barcode"]["mapping"]),"start":r.settings.value["barcode"]["serial_start"],"length":r.settings.value["barcode"]["serial_length"]}}
+
+@app.get("/api/model-catalog")
+async def get_model_catalog(user=Depends(require_model_access)):
+    r=app.state.runtime
+    return model_catalog_response(r,r.models.read(),user)
+
+@app.put("/api/model-catalog")
+async def put_model_catalog(a:dict,user=Depends(require_model_access)):
+    if "configure" not in user["permissions"]:raise HTTPException(403,"Engineering access required")
+    if set(a)!={"revision","models","write_to_plc"}:raise HTTPException(400,"Invalid model catalog fields")
+    r=app.state.runtime
+    async with r.lock:
+        if r.telegram.get("sequence_on"):raise HTTPException(409,"Finish the active sequence before editing models")
+        try:value=r.models.edit(a["revision"],a["models"],a["write_to_plc"])
+        except (ValueError,TypeError,KeyError) as exc:raise HTTPException(400,str(exc))
+        r.model_selection_revision=getattr(r,"model_selection_revision",0)+1
+        r.audit.add(user["name"],"model catalog saved",{"models":len(value["models"]),"write_to_plc":value["write_to_plc"]})
+        return model_catalog_response(r,value,user)
+
+@app.post("/api/model-selection")
+async def select_model(a:dict,user=Depends(require_model_access)):
+    if set(a)!={"revision","model","program"}:raise HTTPException(400,"Invalid model selection")
+    r=app.state.runtime
+    async with r.lock:
+        value=r.models.read()
+        try:
+            if a["revision"]!=model_catalog.revision(value):raise ValueError("Model catalog changed; reload before selecting")
+            selected=model_catalog.selection(value["models"],a["model"],a["program"])
+            # Do not change a preference while an already-prepared request awaits ACK.
+            if getattr(r,"pending_ack",None):raise ValueError("Wait for the current PLC acknowledgement before changing the selection")
+            value=r.models.select(value,selected)
+        except (ValueError,RuntimeError,TypeError,KeyError,OSError) as exc:
+            raise HTTPException(409,str(exc)) from exc
+        r.model_selection_revision=getattr(r,"model_selection_revision",0)+1
+        r.audit.add(user["name"],"model program selected",selected)
+        return model_catalog_response(r,value,user)
 
 def require_profile_editor(user=Depends(require("configure"))):
     if "profile" not in user["tools"]:raise HTTPException(403,"Profile access denied")

@@ -14,12 +14,12 @@ PERMISSIONS = {"view","simulate","reports","logs","configure","users","backup"}
 ROLE_DEFAULTS = {"Admin":PERMISSIONS,"Supervisor":{"view","simulate","reports","logs","configure"},"Operator":{"view","simulate","reports","logs"}}
 
 # Visibility is a separate, narrower setting; never grants functional permissions.
-TOOL_PERMISSIONS={"settings":"configure","shifts":"configure","barcode":"configure","profiles":"configure","profile":"configure",
+TOOL_PERMISSIONS={"models":"view","settings":"configure","shifts":"configure","barcode":"configure","profiles":"configure","profile":"configure",
                   "popups":"configure","download":"configure","fault":"view","tags":"configure",
                   "diag":"view","io":"view","reports":"reports","logs":"logs","users":"users","sim":"simulate","sequence_ids":"configure","backup":"backup"}
 ROLE_TOOLS={"Admin":set(TOOL_PERMISSIONS),
             "Supervisor":set(TOOL_PERMISSIONS)-{"users","backup"},
-            "Operator":{"fault","reports","logs"}}
+            "Operator":{"fault","reports","logs","models"}}
 
 def eligible_tools(permissions):
     permissions=set(permissions)

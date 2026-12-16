@@ -33,7 +33,7 @@ def test_main_toolbar_icon_visibility(tmp_path,monkeypatch):
     a=Accounts(tmp_path)
     a.create("admin","op","operator-password-123","Operator",["view","reports","logs","simulate"])
     token=a.login("op","operator-password-123")
-    assert a.identify(token)["tools"]==["fault","logs","reports"]
+    assert a.identify(token)["tools"]==["fault","logs","models","reports"]
     a.edit("admin","op","","Operator",["view","configure","simulate"],["download","io"])
     assert a.identify(token) is None
     a=Accounts(tmp_path)

@@ -117,7 +117,7 @@ def main():
                                     fits: nav.scrollWidth <= nav.clientWidth + 1,
                                     maxIcon: Math.max(...buttons.map(b => b.querySelector('svg').getBoundingClientRect().width))};
                         }""")
-                        expected_tools = ["settings", "shifts", "barcode", "profiles", "profile",
+                        expected_tools = ["settings", "shifts", "barcode", "profiles", "profile", "models",
                                           "popups", "download", "fault", "tags", "diag", "io",
                                           "reports", "logs", "users", "sim", "sequence_ids", "backup"]
                         assert result["count"] == len(expected_tools), result
@@ -143,9 +143,24 @@ def main():
                         assert child.locator("[role=tab]").evaluate_all("tabs => tabs.map(t => t.id)") == expected_tabs
                         return child
 
-                    for name in ("download", "settings", "barcode", "profiles", "popups", "tags", "diag", "io", "reports", "logs", "users", "fault", "sequence_ids", "backup"):
+                    for name in ("download", "settings", "barcode", "profiles", "models", "popups", "tags", "diag", "io", "reports", "logs", "users", "fault", "sequence_ids", "backup"):
                         child = open_tool(name)
                         child.wait_for_timeout(350)
+                        if name == "models":
+                            child.locator("#addModel").click()
+                            child.locator("#models input").nth(0).fill("QA Model")
+                            child.locator("#models input").nth(1).fill("11")
+                            key=child.locator("#models [aria-label=\"Serial master key 1\"]")
+                            if key.evaluate("(el)=>el.tagName")=="SELECT":key.select_option(index=1)
+                            else:key.fill("QA")
+                            child.locator("#models textarea").fill("Test 1 = 1\nTest 2 = 2")
+                            child.locator("#saveCatalog").click()
+                            child.wait_for_function("document.getElementById(\'catalogStatus\').textContent.includes(\'Catalog saved\')")
+                            child.locator("#modelSelect").select_option("QA Model")
+                            child.locator("#programSelect").select_option("Test 2")
+                            child.locator("#applySelection").click()
+                            child.wait_for_function("document.getElementById(\'savedSelection\').textContent.includes(\'Test 2\')")
+                            child.screenshot(path=str(output / "model-selection.png"))
                         if name == "sequence_ids":
                             from io import BytesIO
                             from openpyxl import Workbook

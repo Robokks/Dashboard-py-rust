@@ -36,3 +36,7 @@ DashboardData/
 ```
 
 Existing configured absolute input paths remain unchanged. Inputs, reports and diagnostics directories are provided as organizational destinations; native save dialogs still allow an authorized user to choose other locations. Startup log remains at the data-root level. The source default data root remains the current home-directory path. Setting DASHBOARD_DATA with no mode retains legacy behavior for new explicit roots (or reopens an already marked organized project). Set DASHBOARD_DATA_LAYOUT=auto to select layout based on existing data, or organized to require a fresh/marked organized root. Nothing in this change implements OTA, embedded resources, the D-only installer or EXE packaging.
+
+The Model Selection window stores model names, allowed drive program numbers, optional PLC-write preference and the last local selection in the project settings folder as `model-catalog.json`. It is included in configuration/complete backups. Existing projects need no migration; the catalog starts empty.
+
+Model match uses the existing barcode master serial_start/serial_length; unique extracted keys select a model. Operators save one drive-program label per model. When enabled, matched model_no and drive_program_no are written as REAL32 via configured PCWrite bindings and read back before barcode ACK. Missing/ambiguous matches or unselected programs block barcode writes. The catalog starts disabled for backward compatibility; no PLC address is assumed.

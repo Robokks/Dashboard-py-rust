@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Model selection | Dashboard</title><link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/model-selection.css"></head>
+<body class="tool-window model-window"><header class="tool-header"><h1>Model selection</h1><button id="closeTool">Close window</button></header>
+<main class="model-workspace">
+<section class="card model-select-card"><h2>Select the drive program for a model</h2><div class="model-select-grid">
+<label for="modelSelect">Model<select id="modelSelect"></select></label><label for="programSelect">Drive program no.<select id="programSelect"></select></label></div>
+<div class="model-summary"><label>Saved preference <strong id="savedSelection">Not selected</strong></label><label>Barcode PLC transfer <strong id="plcDestination">Local only</strong></label></div>
+<div class="model-actions"><button id="applySelection" class="primary">Save selection</button><button id="reload">Reload</button></div><p id="selectionStatus" role="status"></p></section>
+<section class="card model-editor" id="modelEditor" hidden><div class="panel-heading"><h2>Model catalog</h2><button id="addModel">+ Add model</button></div>
+<div class="model-table-wrap"><table class="engineering-table model-table"><thead><tr><th>Model name</th><th>Model no.</th><th>Serial master key</th><th>Drive program labels = REAL values</th><th>Action</th></tr></thead><tbody id="models"></tbody></table></div>
+<p class="muted">Enter one option per line, for example Test 1 = 1, Test 2 = 2, Test 11 = 3.</p>
+<label class="model-plc-option"><input type="checkbox" id="writeToPlc"> Enable automatic model and drive program PLC writes on matching barcodes (verified before PC ACK)</label>
+<p id="serialMasterHint" class="muted"></p><p id="mapHint" class="muted"></p><div class="model-actions"><button id="saveCatalog" class="primary">Save catalog</button><button id="discardCatalog">Discard changes</button></div><p id="catalogStatus" role="status"></p></section>
+</main><script type="module" src="/assets/tools/models.js"></script></body></html>
