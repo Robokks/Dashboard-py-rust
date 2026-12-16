@@ -303,6 +303,7 @@ class Runtime:
             self.scan_key = key
             if key:self.command_error=None
             self.scan_fields = {}
+            self.scan_attempt=0;self.barcode_rejection=None
             self.scanner.generation = self.barcode_occurrence
     def require_barcode_occurrence(self, occurrence):
         if self.error or self.transport.broken or not occurrence or occurrence != self.barcode_occurrence:
@@ -337,11 +338,14 @@ class Runtime:
             if not s.get("connected") or not s.get("sequence_on") or s.get("bench_status") in (2,3):continue
             cmd=s.get("pc_command",0)
             if self.plc_reset_mode() and not self.command_latch.pending(cmd):continue
-            key=(self.key(),cmd,self.barcode_occurrence if cmd==1 else None,getattr(self,"model_selection_revision",0) if cmd==1 else 0)
-            if key!=prior:prior=key;attempts=0;self.command_error=None;self.command_retries=0
+            key=(self.key(),cmd,self.barcode_occurrence if cmd==1 else None,getattr(self,"model_selection_revision",0) if cmd==1 else 0,getattr(self,"scan_attempt",0) if cmd==1 else 0)
+            if key!=prior:
+                prior=key;attempts=0;self.command_retries=0
+                if not (cmd==1 and getattr(self,"barcode_rejection",None)):self.command_error=None
             if attempts>=5:continue
             workflow=self.settings.value["barcode"]
             if cmd==1 and self.barcode_occurrence and not workflow["scanner_enabled"]:
+                if getattr(self,"barcode_rejection",None):continue
                 action={"action":"barcode","occurrence":self.barcode_occurrence,"serial":workflow["default_serial"]}
             elif cmd==1 and self.scan_fields.get("serial"):
                 if workflow["scan_order"]=="part_serial" and not self.scan_fields.get("part"):continue
@@ -349,13 +353,16 @@ class Runtime:
             elif cmd==2 and self.barcode:action={"action":"timestamp"}
             elif cmd==6 and self.test:action={"action":"datalog"}
             else:continue
+            if cmd==1:action["scan_attempt"]=key[4]
             try:
                 await self.action(action,self.sequence_actor)
                 self.command_error=None
+            except model_catalog.BarcodeRejected:
+                continue  # rejected serial already verified; await a fresh scan or manual entry
             except Exception as exc:
                 # A manual action may have completed this request during lock acquisition.
                 if (self.telegram.get("pc_command")!=cmd or self.key()!=key[0]
-                        or cmd==1 and self.barcode_occurrence!=key[2]):continue
+                        or cmd==1 and (self.barcode_occurrence!=key[2] or getattr(self,"scan_attempt",0)!=key[4])):continue
                 attempts+=1;self.command_retries=attempts;self.command_error=str(exc) or type(exc).__name__
                 await asyncio.sleep(min(2,.2*attempts))
     async def monitor(self):
@@ -376,6 +383,7 @@ class Runtime:
 
     def collect_barcode_scans(self):
         # The serial worker has already framed the bytes and bound them to a request.
+        if self.lock.locked():return  # retain queued scans while the current transfer is in flight
         event=self.scanner.take()
         while event:
             generation,value=event
@@ -458,6 +466,7 @@ class Runtime:
                 scan_occurrence = self.barcode_occurrence if name == "barcode" else None
                 if name == "barcode":
                     self.require_barcode_occurrence(a.get("occurrence", scan_occurrence))
+                    if a.get("scan_attempt",getattr(self,"scan_attempt",0))!=getattr(self,"scan_attempt",0):raise ValueError("Barcode attempt changed; scan again")
                 request=(self.key(),expected)
                 workflow=self.settings.value["barcode"]
                 matched_model=None
@@ -477,6 +486,38 @@ class Runtime:
                             model_events=model_catalog.plc_values(matched_model,self.sim_plc.mapping)
                             download_profile=download_profile and model_catalog.legacy_profile_required(self.sim_plc.mapping,model_events)
                             component=(component[0],component[1],matched_model["model"])
+                    except model_catalog.BarcodeRejected as exc:
+                        # Never overwrite an already prepared/registered component.
+                        if self.pending_ack==request or (workflow["combined_timestamp"] and self.test):
+                            raise ValueError("An accepted barcode is already registered; wait for the next request") from exc
+                        rejected={"serial":serial,"model_no":-1}
+                        self.sim_plc.prepare_events(rejected)
+                        def still_current():
+                            self.require_healthy_read()
+                            self.require_barcode_occurrence(scan_occurrence)
+                            if self.key()!=request[0] or self.telegram.get("pc_command")!=1 or not sequence_available(self.telegram):
+                                raise ValueError("Barcode request changed before rejection transfer")
+                        still_current()
+                        reject_token=self.command_latch.claim(1) if self.plc_reset_mode() else None
+                        try:
+                            def reject_guard():
+                                still_current()
+                                if reject_token:self.require_plc_command_occurrence(reject_token,1)
+                            self.transfer_receipts=await self.sim_plc.events(rejected,before_commit=reject_guard)
+                            reject_guard()
+                        except BaseException as error:
+                            if reject_token:self.command_latch.finish(reject_token,False)
+                            self.command_error=str(error) or type(error).__name__
+                            raise
+                        if reject_token:self.command_latch.reject(reject_token)
+                        self.sim_writes.update(rejected)
+                        self.barcode=None;self.recipe=None
+                        self.scan_fields={}
+                        self.scan_attempt=getattr(self,"scan_attempt",0)+1
+                        self.barcode_rejection={"serial":serial,"message":str(exc),"attempt":self.scan_attempt}
+                        self.command_error=str(exc)+" — serial and model -1 verified; PC ACK withheld. Scan again."
+                        self.audit.add(actor,"barcode rejected",self.barcode_rejection)
+                        raise model_catalog.BarcodeRejected(self.command_error) from exc
                     except (ValueError,RuntimeError) as exc:
                         self.command_error=str(exc) or type(exc).__name__
                         raise
@@ -576,7 +617,7 @@ class Runtime:
                         self.transfer_receipts+=await self.sim_plc.events({"pc_ack":expected},before_commit=before_ack)
                     self.audit.add(actor,name,request[0])
                     if plc_reset:self.command_latch.finish(token,True)
-                    if name=="barcode":self.command_error=None
+                    if name=="barcode":self.command_error=None;self.barcode_rejection=None
                 except BaseException as exc:
                     if name=="barcode":self.command_error=str(exc) or type(exc).__name__
                     if plc_reset:self.command_latch.finish(token,False)
@@ -753,7 +794,7 @@ class Runtime:
         fault_good=quality is None or quality["Fault"]["quality"]=="good"
         telegram={**self.telegram,"io":self.io_diagnostics.read(self.sim_plc,self.telegram,self.read_healthy(),quality)}
         if not fault_good:telegram.update(faults_available=False,faults=[])
-        return {"command_protocol":("plc_reset_ack" if self.plc_reset_ack_mode() else "plc_reset_no_ack") if self.plc_reset_mode() else "request_id_ack","command_latch_status":self.command_latch.status if self.plc_reset_mode() else None,"acknowledged_faults":sorted(self.acknowledged_faults),"fault_reset_block_reason":self.fault_reset_block_reason(),"barcode_workflow":{k:self.settings.value["barcode"][k] for k in ("scanner_enabled","default_serial","scan_order","profile_download","combined_timestamp")},"group_quality":quality,"plc_online":self.plc_online(),"tcp_connected":tcp_connected,"data_available":bool(self.telegram.get("data_available",self.last_good_read is not None)),"current_shift":self.shifts.current(),"slmp_data_valid":self.read_healthy(),"control_ready":self.control_ready(),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":telegram,"active_fault_details":self.fault_catalog.active(telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"write_verification_history":getattr(self.sim_plc,"write_history",[]),"barcode_scanner":self.scanner.snapshot(),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"scan_auto_ready":bool(self.auto_commands and self.sequence_actor and self.writes_enabled()),"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
+        return {"command_protocol":("plc_reset_ack" if self.plc_reset_ack_mode() else "plc_reset_no_ack") if self.plc_reset_mode() else "request_id_ack","command_latch_status":self.command_latch.status if self.plc_reset_mode() else None,"acknowledged_faults":sorted(self.acknowledged_faults),"fault_reset_block_reason":self.fault_reset_block_reason(),"barcode_workflow":{k:self.settings.value["barcode"][k] for k in ("scanner_enabled","default_serial","scan_order","profile_download","combined_timestamp")},"group_quality":quality,"plc_online":self.plc_online(),"tcp_connected":tcp_connected,"data_available":bool(self.telegram.get("data_available",self.last_good_read is not None)),"current_shift":self.shifts.current(),"slmp_data_valid":self.read_healthy(),"control_ready":self.control_ready(),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":telegram,"active_fault_details":self.fault_catalog.active(telegram.get("faults",[])),"test":self.test,"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"scan_attempt":getattr(self,"scan_attempt",0),"barcode_rejection":getattr(self,"barcode_rejection",None),"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"write_verification_history":getattr(self.sim_plc,"write_history",[]),"barcode_scanner":self.scanner.snapshot(),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"scan_auto_ready":bool(self.auto_commands and self.sequence_actor and self.writes_enabled()),"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
         """Release every started resource, including after partial startup failure."""
         errors=[]

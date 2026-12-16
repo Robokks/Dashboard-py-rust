@@ -57,19 +57,23 @@ def selection(models,name,program):
                 if p["label"]==program:return {"model":name,"model_no":item["model_no"],"program":program,"program_value":p["value"]}
     raise ValueError("Select a configured model and drive program")
 
+class BarcodeRejected(ValueError):
+    """A valid scanned serial has no usable model/program selection."""
+
+
 def match_serial(value,serial,barcode=None):
     if not value["write_to_plc"]:return None
     # Reuse the existing barcode master serial_start/serial_length semantics.
     barcode=barcode or {}
     start=barcode.get("serial_start",0);length=barcode.get("serial_length",0)
     if length:
-        if len(serial)<start+length:raise ValueError("Serial too short for barcode master extraction")
+        if len(serial)<start+length:raise BarcodeRejected("Serial too short for barcode master extraction")
         key=serial[start:start+length]
     else:key=serial
     matches=[item for item in value["models"] if item["pattern"].casefold()==key.casefold()]
-    if len(matches)!=1:raise ValueError("No model matches barcode master key "+key if not matches else "Barcode master key matches multiple models")
+    if len(matches)!=1:raise BarcodeRejected("No model matches barcode master key "+key if not matches else "Barcode master key matches multiple models")
     model=matches[0]
-    if model["preferred"] is None:raise ValueError("Select a drive program for model "+model["name"]+" before scanning")
+    if model["preferred"] is None:raise BarcodeRejected("Select a drive program for model "+model["name"]+" before scanning")
     return selection(matches,model["name"],model["preferred"])
 
 def plc_values(selected,mapping):

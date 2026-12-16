@@ -1158,3 +1158,5 @@ dialog#barcode.barcode-dialog{width:min(900px,94vw);max-width:94vw;max-height:92
 #barcode #submit{background:var(--accent);color:#fff;font-weight:750;font-size:21px;min-width:180px;min-height:56px}body:not(.light) #barcode #submit{color:#102030}
 #barcode #submit:disabled{opacity:.55;cursor:not-allowed}
 @media(max-width:600px){.barcode-heading,.barcode-fields,.barcode-footer{padding:16px}.barcode-fields{gap:12px}#barcode #submit{width:100%}}
+
+#barcodeRejected{padding:14px 18px;border:1px solid #c56b39;border-radius:8px;background:color-mix(in srgb,#e68b47 15%,var(--panel));color:var(--fg);font-size:18px;font-weight:700;overflow-wrap:anywhere}#barcodeError{overflow-wrap:anywhere}#barcodeRejected[hidden]{display:none}

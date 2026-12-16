@@ -49,7 +49,7 @@ def test_matching_barcode_writes_serial_model_program_then_real_ack(tmp_path):
     from desktop.app import Runtime
     from desktop.plc.real_slmp import RealPLC
     from desktop.operator.workflow import PLCResetCommand,PopupManager
-    async def scenario(recipe_tags=False,profile_download=False,mismatch=False):
+    async def scenario(recipe_tags=False,profile_download=False,mismatch=False,no_program=False,reject_mismatch=False):
         r=Runtime.__new__(Runtime)
         r.lock=asyncio.Lock();r.real=True;r.virtual=True;r.error=None;r.session="qa"
         r.command_latch=PLCResetCommand();r.pending_ack=None;r.transfer_receipts=[]
@@ -59,7 +59,8 @@ def test_matching_barcode_writes_serial_model_program_then_real_ack(tmp_path):
         r.require_healthy_read=lambda:None;r.fault_feedback_good=lambda:True
         r.transport=SimpleNamespace(broken=False);r.popup_manager=PopupManager();r.scan_key=None;r.scanner=SimpleNamespace(generation=None)
         r.models=ModelCatalog(tmp_path)
-        v=r.models.edit(revision(r.models.read()),[row()],True);r.models.select(v,selection(v["models"],"Model A","Test 11"))
+        v=r.models.edit(revision(r.models.read()),[row()],True)
+        if not no_program:r.models.select(v,selection(v["models"],"Model A","Test 11"))
         r.sim_plc=RealPLC({"blocks":{"telegram":{"array_address":"D100[1]","word_order":"low_first"}},"rows":[
             dict(sheet="Telegram",name="Command",index=0,type="uint16",count=1,source="pc_command_no_id"),
             dict(sheet="PCWrite",name="Serial",address="D7000",type="string",count=8,source="serial"),
@@ -70,12 +71,29 @@ def test_matching_barcode_writes_serial_model_program_then_real_ack(tmp_path):
         async def write(addr,payload):
             calls.append(("write",addr,tuple(payload)));memory[addr]=tuple(payload)
         async def read(addr,count):
-            calls.append(("read",addr,count));return (0,0) if mismatch and addr=="D4002" else memory[addr]
+            calls.append(("read",addr,count));return (0,0) if (mismatch and addr=="D4002") or (reject_mismatch and addr=="D4000") else memory[addr]
         r.sim_plc.wire=SimpleNamespace(write_block=write,read_block=read)
         r.command_latch.observe(True,0);r.command_latch.observe(True,1);r.observe_prompts(r.telegram)
         occurrence=r.barcode_occurrence
-        with pytest.raises(ValueError,match="No model"):await r.action({"action":"barcode","occurrence":occurrence,"serial":"ZZ123"},"QA")
-        assert calls==[] and r.command_latch.pending(1)
+        model_addr,program_addr=("D4000","D4002") if recipe_tags else ("D910","D912")
+        wrong="AB123" if no_program else "ZZ123"
+        if reject_mismatch:
+            with pytest.raises(RuntimeError,match="readback mismatch"):await r.action({"action":"barcode","occurrence":occurrence,"serial":wrong},"QA")
+            assert r.command_latch.status=="failed" and not any(c[1]=="D902" for c in calls)
+            return
+        with pytest.raises(ValueError,match="Select a drive program" if no_program else "No model"):
+            await r.action({"action":"barcode","occurrence":occurrence,"serial":wrong},"QA")
+        assert calls==[("write","D7000",(0x4241 if no_program else 0x5a5a,0x3231,0x0033,0)),("read","D7000",4),
+                       ("write",model_addr,(0,0xbf80)),("read",model_addr,2)]
+        assert r.command_latch.pending(1) and r.barcode_rejection["serial"]==wrong
+        assert r.scan_attempt==1 and r.scan_fields=={} and r.barcode is None
+        with pytest.raises(ValueError,match="attempt changed"):
+            await r.action({"action":"barcode","occurrence":occurrence,"serial":wrong,"scan_attempt":0},"QA")
+        if no_program:r.models.select(v,selection(v["models"],"Model A","Test 11"))
+        queue=iter([(occurrence,"AB123"),None]);r.scanner.take=lambda:next(queue,None)
+        r.collect_barcode_scans()
+        assert r.scan_fields=={"serial":"AB123"}
+        calls.clear()
         if mismatch:
             with pytest.raises(RuntimeError,match="readback mismatch at D4002"):await r.action({"action":"barcode","occurrence":occurrence,"serial":"AB123"},"QA")
             assert not any(call[1]=="D902" for call in calls)
@@ -92,6 +110,8 @@ def test_matching_barcode_writes_serial_model_program_then_real_ack(tmp_path):
     asyncio.run(scenario(recipe_tags=True))
     asyncio.run(scenario(recipe_tags=True,profile_download=True))
     asyncio.run(scenario(recipe_tags=True,mismatch=True))
+    asyncio.run(scenario(recipe_tags=True,no_program=True))
+    asyncio.run(scenario(recipe_tags=True,reject_mismatch=True))
 
 
 def test_recipe_alias_and_legacy_profile_excludes_selected_model_fields():

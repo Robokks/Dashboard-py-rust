@@ -130,6 +130,10 @@ class PLCResetCommand:
         self.status="executing"
         return self.token
 
+    def reject(self, token):
+        """A verified negative barcode result is not completion; allow a new scan."""
+        if self.token==token and self.status=="executing":self.status="pending"
+
     def finish(self, token, success):
         if self.token==token and self.status=="executing":
             self.status="completed" if success else "failed"

@@ -56,7 +56,7 @@ for(const button of document.querySelectorAll('[data-tool]')){
         }
         const existing=children.get(tool);
         if(existing&&!existing.closed){existing.focus();return}
-        const sizes={models:'width=960,height=700',backup:'width=860,height=580',sequence_ids:'width=1100,height=700',download:'width=920,height=560',settings:'width=960,height=480',barcode:'width=960,height=640',profiles:'width=960,height=640',profile:'width=1100,height=720',popups:'width=960,height=640'};
+        const sizes={models:'width=1200,height=800',backup:'width=860,height=580',sequence_ids:'width=1100,height=700',download:'width=920,height=560',settings:'width=960,height=480',barcode:'width=960,height=640',profiles:'width=960,height=640',profile:'width=1100,height=720',popups:'width=960,height=640'};
         const size=sizes[tool]||'width=1180,height=780';
         const windowRef=window.open('/tools/'+tool,'tool-'+tool,'popup,'+size);
         if(windowRef)children.set(tool,windowRef);
@@ -74,8 +74,9 @@ bindFaultAck();$('exit').onclick=()=>$('fault').close();
 $('faultConfig').hidden=!user.permissions.includes('configure')||!user.tools?.includes('fault');
 $('faultConfig').onclick=()=>document.querySelector('[data-tool="fault"]').click();
 $('fault').addEventListener('cancel',e=>{e.preventDefault();$('fault').close()});
+let barcodeAttempt=0, barcodeSubmitting=false, barcodeBlocked=false;
 function closeBarcode() {
-    barcodeOccurrence = null;
+    barcodeOccurrence = null;barcodeAttempt=0;barcodeSubmitting=false;barcodeBlocked=false;
     if ($('barcode').open) $('barcode').close();
 }
 function renderBarcode(data, good) {
@@ -91,9 +92,10 @@ function renderBarcode(data, good) {
     $('serial').readOnly=!workflow.scanner_enabled;
     $('barcode').querySelector('h2').textContent=serialOnly?'Test serial number':'Component identification';
     $('submit').textContent=workflow.combined_timestamp?'Register test':'Submit';
-    if (barcodeOccurrence !== occurrence) {
+    const attempt=data.scan_attempt??0;
+    if (barcodeOccurrence !== occurrence || barcodeAttempt!==attempt) {
         instruction.close();
-        barcodeOccurrence = occurrence;
+        barcodeOccurrence = occurrence;barcodeAttempt=attempt;barcodeSubmitting=false;
         for (const field of ['part', 'serial', 'model']) $(field).value = '';
         $('submit').disabled = false;
         $('barcodeError').textContent = '';
@@ -101,34 +103,43 @@ function renderBarcode(data, good) {
         if(!workflow.scanner_enabled)$('serial').value=workflow.default_serial;
         (serialOnly?$('serial'):$('part')).focus();
     }
+    barcodeBlocked=['failed','executing','completed'].includes(data.command_latch_status);
+    $('submit').disabled=barcodeSubmitting||barcodeBlocked;
+    const rejected=data.barcode_rejection;
+    $('barcodeRejected').hidden=!rejected;
+    $('barcodeRejected').textContent=rejected?'Rejected serial: '+rejected.serial+' · Model −1 verified · ACK withheld':'';
     if (data.command_latch_status === 'failed') {
         $('barcodeError').textContent = (data.command_error || 'Barcode transfer failed') + '. Inspect PLC diagnostics; wait for the PLC to clear the request before retrying.';
         $('submit').disabled = true;
     } else if (data.command_error) {
         $('barcodeError').textContent = data.command_error;
-    }
+    } else if (rejected) {$('barcodeError').textContent=rejected.message+' — scan again or enter the correct serial.';}
     const scanner=data.barcode_scanner||{};
     const ready=scanner.connected && scanner.armed_generation===occurrence;
     const scanned=!!data.scanned?.serial && (serialOnly||!!data.scanned?.part);
     $('scanStatus').textContent=!workflow.scanner_enabled?'Scanner disabled · configured default serial number':scanned?'Barcode received · '+(data.scan_auto_ready?'processing / verify PLC transfer':'press Submit'):!scanner.connected?'Scanner unavailable · enter manually':ready?(serialOnly?'Ready · scan serial number':data.scanned?.part?'Ready · scan serial number':'Ready · scan part number'):'Scanner preparing · wait for Ready or enter manually';
+    if(rejected&&!scanned)$('scanStatus').textContent=workflow.scanner_enabled?'Retry · scan the correct barcode or enter manually':'Retry · correct the model selection, then submit';
     $('scanStatus').dataset.state=ready||scanned?'ready':'waiting';
     for (const field of ['part', 'serial']) {
         if (workflow.scanner_enabled&&data.scanned?.[field] && !$(field).value) $(field).value = data.scanned[field];
     }
 }
 $('submit').onclick = async () => {
-    const occurrence = barcodeOccurrence;
-    if (!occurrence || $('submit').disabled) return;
-    $('submit').disabled = true;
+    const occurrence = barcodeOccurrence, attempt=barcodeAttempt;
+    if (!occurrence || barcodeSubmitting || barcodeBlocked) return;
+    barcodeSubmitting=true;$('submit').disabled = true;
+    let accepted=false;
     try {
         await api('/api/sim', 'POST', {
-            action: 'barcode', occurrence, serial: $('serial').value, part: $('part').value, model: $('model').value
+            action: 'barcode', occurrence, scan_attempt:attempt, serial: $('serial').value, part: $('part').value, model: $('model').value
         });
+        accepted=true;
     } catch (error) {
-        if (barcodeOccurrence === occurrence) {
+        if (barcodeOccurrence === occurrence && barcodeAttempt===attempt) {
             $('barcodeError').textContent = error.message;
-            $('submit').disabled = false;
         }
+    } finally {
+        if(!accepted&&barcodeOccurrence===occurrence&&barcodeAttempt===attempt){barcodeSubmitting=false;$('submit').disabled=barcodeBlocked;}
     }
 };
 $('part').onkeydown=e=>{if(e.key==='Enter')$('serial').focus()};$('serial').onkeydown=e=>{if(e.key==='Enter')$('submit').click()};
