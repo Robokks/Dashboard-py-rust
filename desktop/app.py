@@ -1061,6 +1061,48 @@ async def barcode_model_diagnostic(serial:str,user=Depends(require("view"))):
     except (ValueError,RuntimeError,OSError,KeyError) as exc:
         raise HTTPException(409,str(exc)) from exc
 
+@app.get("/api/diagnostics/configuration-profiles")
+async def diagnostic_configuration_profiles(user=Depends(require("configure"))):
+    return {"profiles":sorted(app.state.runtime.settings.value["recipes"])}
+
+@app.post("/api/diagnostics/configuration-readback")
+async def diagnostic_configuration_readback(a:dict,user=Depends(require("configure"))):
+    from .plc.configuration_readback import compare,GROUPS
+    from .plc.plc_transactions import split_address
+    from copy import deepcopy
+    from datetime import datetime,timezone
+    r=app.state.runtime
+    groups=a.get("groups")
+    name=a.get("profile")
+    if set(a)!={"profile","groups"} or not isinstance(name,str) or not isinstance(groups,list) or not groups or any(not isinstance(g,str) or g not in GROUPS for g in groups) or len(set(groups))!=len(groups):
+        raise HTTPException(400,"Select a profile and unique configuration groups")
+    try:
+        plc=r.sim_plc
+        profiles=r.settings.value["recipes"]
+        if name not in profiles:raise ValueError("Unknown profile")
+        paths=load_sources(r.layout.folder("downloads")/"download-sources.json",profiles).get(name,{})
+        recipe=await asyncio.to_thread(retrieve,deepcopy(profiles[name]),dict(paths),groups,plc.mapping)
+        async def read_block(addr,count):
+            # Serialize each direct read with the runtime's operational commands.
+            # Release between blocks so acquisition and heartbeat can continue.
+            async with r.lock:
+                if plc is not r.sim_plc:raise ValueError("Active PLC map changed; retry")
+                if not r.read_healthy():raise ValueError("PLC read communication unhealthy")
+                if r.telegram.get("sequence_on") is not False:raise ValueError("Configuration readback requires confirmed sequence OFF")
+                if plc.wire is not None:
+                    return await plc.wire.read_block(addr,count)
+                device,start=split_address(addr)
+                try:return tuple(plc.memory[device,start+i] for i in range(count))
+                except KeyError as exc:raise ValueError("Simulation register not initialized: "+addr) from exc
+        started=datetime.now(timezone.utc).isoformat()
+        result=await compare(plc,recipe,groups,read_block)
+        completed=datetime.now(timezone.utc).isoformat()
+        return {**result,"profile":name,"mode":"REAL SLMP" if r.real else "VIRTUAL SLMP" if r.virtual else "SIMULATION ONLY",
+            "sources":{g:paths.get("setup_trip") if g in ("setup","trip_limits") and paths.get("setup_trip") else paths.get(g) or "Internal profile values" for g in groups},
+            "started":started,"completed":completed}
+    except (ValueError,RuntimeError,OSError,KeyError,TypeError) as exc:
+        raise HTTPException(409,str(exc) or "Configuration readback failed") from exc
+
 @app.get("/api/diagnostics/telegram-map")
 async def telegram_diagnostic_map(user=Depends(require("view"))):
     """Describe the running acquisition map, not an unsaved editor draft."""

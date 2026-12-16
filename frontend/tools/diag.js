@@ -143,12 +143,59 @@ rows('receipts',receipts.map(v=>[v.time?new Date(v.time).toLocaleTimeString():'�
 if(!receipts.length){const tr=node('tr'),td=node('td','No operational writes recorded.');td.colSpan=8;tr.append(td);$('receipts').append(tr)}
 }else if(view==='telegramData'){renderTelegram()
 }else if(view==='trace')rows('events',(d.probes?.events??[]).slice(-50).reverse().map(e=>[e.engine,e.point,num(e.ms),e.error??'Completed',e.tracking_id]))}
+
+let configReadResult=null,configReadBusy=false,configProfilesLoaded=false;
+const configGroupLabels={calibration:'Calibration',setup:'System setup',trip_limits:'Trip limits'};
+function clearConfigRead(){
+    configReadResult=null;$('configReadRows').replaceChildren();$('configReadSources').replaceChildren();
+    $('configReadStatus').textContent='Not checked';$('configReadStatus').dataset.state='neutral';$('configReadMessage').textContent='';
+}
+async function loadConfigProfiles(){
+    if(configReadBusy||configProfilesLoaded)return;
+    try{
+        const d=await api('/api/diagnostics/configuration-profiles');
+        const select=$('configReadProfile');select.replaceChildren();
+        for(const name of d.profiles){const o=node('option',name);o.value=name;select.append(o)}
+        configProfilesLoaded=true;$('configReadRun').disabled=!select.value;
+        if(!select.value)$('configReadMessage').textContent='No saved download profiles.';
+    }catch(e){$('configReadMessage').textContent=e.message}
+}
+function renderConfigRead(){
+    const body=$('configReadRows');body.replaceChildren();
+    if(!configReadResult)return;
+    const filtered=configReadResult.rows.filter(r=>!$('configReadMismatch').checked||!r.match);
+    if(!filtered.length){const tr=node('tr'),td=node('td','No mismatches');td.colSpan=9;tr.append(td);body.append(tr);return}
+    const fragment=document.createDocumentFragment();
+    for(const r of filtered){
+        const tr=node('tr');
+        for(const value of [configGroupLabels[r.group]||r.group,r.name===r.source?r.name:r.name+' / '+r.source,r.index??'—',r.address,r.type.toUpperCase(),r.source_value,r.expected,r.actual])tr.append(node('td',String(value)));
+        const td=node('td'),badge=node('span',r.match?'MATCH':'MISMATCH');badge.className='diag-status';badge.dataset.state=r.match?'ok':'error';td.append(badge);tr.append(td);fragment.append(tr);
+    }
+    body.append(fragment);
+}
+$('configReadMismatch').onchange=renderConfigRead;
+$('configReadProfile').onchange=clearConfigRead;$('configReadGroup').onchange=clearConfigRead;
+$('configReadRun').onclick=async()=>{
+    if(configReadBusy)return;
+    clearConfigRead();configReadBusy=true;
+    const button=$('configReadRun'),profile=$('configReadProfile'),group=$('configReadGroup'),status=$('configReadStatus');
+    button.disabled=profile.disabled=group.disabled=true;status.textContent='Reading PLC…';
+    const groups=group.value==='all'?['calibration','setup','trip_limits']:group.value==='setup_trip'?['setup','trip_limits']:[group.value];
+    try{
+        const d=await api('/api/diagnostics/configuration-readback','POST',{profile:profile.value,groups});
+        configReadResult=d;status.textContent=d.mismatched?'MISMATCH':'ALL MATCHED';status.dataset.state=d.mismatched?'error':'ok';
+        $('configReadMessage').textContent=d.matched+' matched / '+d.mismatched+' mismatched / '+d.total+' checked · '+d.mode+' · '+new Date(d.completed).toLocaleString();
+        values('configReadSources',Object.entries(d.sources).map(([k,v])=>[configGroupLabels[k]||k,v]));renderConfigRead();
+    }catch(e){status.textContent='READBACK FAILED';status.dataset.state='error';$('configReadMessage').textContent=e.message}
+    finally{configReadBusy=false;button.disabled=profile.disabled=group.disabled=false}
+};
+
 function connection(){const el=$('connectionState');el.textContent=!online?'Connection lost · stale data':paused?'Paused · snapshot':'Live stream';el.dataset.state=!online?'error':paused?'neutral':'ok'}
-for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>{view=b.dataset.view;for(const x of document.querySelectorAll('[data-view]'))x.setAttribute('aria-current',String(x===b));for(const id of ['overview','communication','telegramData','barcodeScanner','trace','rawTCP'])$(id).hidden=id!==view;raw.visible(view==='rawTCP');if(view==='telegramData')loadTelegramMap();if(view==='barcodeScanner'){scannerBaseline=latest?.barcode_scanner?.idle_scan_count??0;lastModelScan=null;$('modelVerifySerial').value='';clearModelPreview()}render()};
+for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>{view=b.dataset.view;for(const x of document.querySelectorAll('[data-view]'))x.setAttribute('aria-current',String(x===b));for(const id of ['overview','communication','telegramData','barcodeScanner','configurationReadback','trace','rawTCP'])$(id).hidden=id!==view;raw.visible(view==='rawTCP');if(view==='telegramData')loadTelegramMap();if(view==='configurationReadback')loadConfigProfiles();if(view==='barcodeScanner'){scannerBaseline=latest?.barcode_scanner?.idle_scan_count??0;lastModelScan=null;$('modelVerifySerial').value='';clearModelPreview()}render()};
 $('filter').oninput=render;$('telegramGroup').onchange=render;$('telegramFormat').onchange=render;
 $('pauseDiag').onclick=()=>{paused=!paused;$('pauseDiag').textContent=paused?'Resume display':'Pause display';$('pauseDiag').setAttribute('aria-pressed',String(paused));if(!paused){history.length=0;last=0}connection();render()};
 window.addEventListener('storage',()=>{applyTheme();chart()});window.addEventListener('resize',chart);
 subscribe(d=>{if(!online){online=true;connection()}if(paused)return;latest=d;const now=performance.now();if(now-last>=1000||!history.length){history.push([d.poll_interval_ms,d.probes?.metrics?.PLC?.last_ms,d.poll_target_ms]);if(history.length>60)history.shift();last=now}if(now-rendered>=500||!rendered){render();rendered=now}},()=>{online=false;connection();history.length=0;last=0;if(latest){latest={...latest,read_healthy:false,tcp_connected:false,group_quality:latest.group_quality?Object.fromEntries(Object.entries(latest.group_quality).map(([g,q])=>[g,{...q,quality:q.quality==='not_configured'?'not_configured':'stale',error:'Display stream disconnected'}])):null};render()}});
 
-try { const me=await api('/api/me');$('backup').hidden=!me.permissions.includes('backup');$('rawTCPButton').hidden=!me.permissions.includes('configure'); } catch(e) { $('error').textContent=e.message; }
+try { const me=await api('/api/me');$('backup').hidden=!me.permissions.includes('backup');$('rawTCPButton').hidden=!me.permissions.includes('configure');$('configurationReadbackButton').hidden=!me.permissions.includes('configure'); } catch(e) { $('error').textContent=e.message; }
 $('backup').onclick=async()=>{const b=$('backup');b.disabled=true;$('error').textContent='Creating backup…';try{const result=await api('/api/backup','POST',{});$('error').textContent='Backup created: '+result.file}catch(e){$('error').textContent=e.message}finally{b.disabled=false}};
