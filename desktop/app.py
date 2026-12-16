@@ -255,15 +255,18 @@ class Runtime:
         if self.real and not self.control_ready():
             raise ValueError("PLC control operation inhibited by invalid control feedback or emergency stop")
 
-    async def selected_recipe(self,name,groups):
+    async def selected_recipe(self,name,groups,*,model_events=None):
         recipe=self.settings.value["recipes"].get(name)
         if recipe is None:raise ValueError("Unknown profile")
         paths=load_sources(self.layout.folder("downloads")/"download-sources.json",self.settings.value["recipes"]).get(name,{})
         resolved=await asyncio.to_thread(retrieve,recipe,paths,groups,self.sim_plc.mapping)
         if "profile" in groups and isinstance(resolved["profile"],dict):
             expected=set(recipe_profiles.fields(self.sim_plc.mapping))
-            if set(resolved["profile"])!=expected:
-                raise ValueError("Profile parameters must exactly match active Recipe tag sources. Missing: "+", ".join(sorted(expected-set(resolved["profile"])))+"; unmapped: "+", ".join(sorted(set(resolved["profile"])-expected)))
+            owned=model_catalog.recipe_owned_sources(self.sim_plc.mapping,model_events or {})
+            missing=expected-set(resolved["profile"])-owned
+            unmapped=set(resolved["profile"])-expected
+            if missing or unmapped:
+                raise ValueError("Profile parameters must exactly match active Recipe tag sources. Missing: "+", ".join(sorted(missing))+"; unmapped: "+", ".join(sorted(unmapped)))
         return resolved
 
     async def exchange(self,action):
@@ -458,6 +461,8 @@ class Runtime:
                 request=(self.key(),expected)
                 workflow=self.settings.value["barcode"]
                 matched_model=None
+                model_events={}
+                download_profile=workflow["profile_download"] if name=="barcode" else False
                 if name=="barcode":
                     serial=workflow["default_serial"] if not workflow["scanner_enabled"] else str(a.get("serial","")).strip()
                     serial_only=workflow["scan_order"]=="serial"
@@ -469,7 +474,8 @@ class Runtime:
                     try:
                         matched_model=model_catalog.match_serial(catalog.read(),serial,workflow) if catalog else None
                         if matched_model:
-                            model_catalog.require_bindings(self.sim_plc.mapping)
+                            model_events=model_catalog.plc_values(matched_model,self.sim_plc.mapping)
+                            download_profile=download_profile and model_catalog.legacy_profile_required(self.sim_plc.mapping,model_events)
                             component=(component[0],component[1],matched_model["model"])
                     except (ValueError,RuntimeError) as exc:
                         self.command_error=str(exc) or type(exc).__name__
@@ -486,14 +492,14 @@ class Runtime:
                     events={"serial":component[0]}
                     if not serial_only:events.update(part=component[1],model=component[2])
                     try:
-                        if matched_model:events.update(model_catalog.plc_values(matched_model,self.sim_plc.mapping))
+                        events.update(model_events)
                         self.sim_plc.prepare_events(events)
                         if not plc_reset or self.plc_reset_ack_mode():
                             self.sim_plc.prepare_events({"pc_ack":expected})
-                        if workflow["profile_download"]:
+                        if download_profile:
                             recipe_name=choose_recipe(self.settings.value,serial,component[1])
-                            prepared_recipe=await self.selected_recipe(recipe_name,["profile"])
-                            self.sim_plc.prepare(prepared_recipe,["profile"])
+                            prepared_recipe=await self.selected_recipe(recipe_name,["profile"],**({"model_events":model_events} if matched_model else {}))
+                            self.sim_plc.prepare(prepared_recipe,["profile"],**({"events":model_events} if matched_model else {}))
                         self.require_healthy_read()
                         self.require_barcode_occurrence(scan_occurrence)
                         if self.key()!=request[0] or self.telegram.get("pc_command")!=expected or not sequence_available(self.telegram):
@@ -507,15 +513,15 @@ class Runtime:
                         if name=="barcode":
                             events={"serial":component[0]}
                             if not serial_only:events.update(part=component[1],model=component[2])
-                            if matched_model:events.update(model_catalog.plc_values(matched_model,self.sim_plc.mapping))
+                            events.update(model_events)
                             def before():
                                 self.require_barcode_occurrence(scan_occurrence)
                                 if plc_reset:self.require_plc_command_occurrence(token,expected)
                             self.recipe=None
                             try:
-                                if workflow["profile_download"]:
+                                if download_profile:
                                     recipe_name=choose_recipe(self.settings.value,serial,component[1])
-                                    recipe=prepared_recipe if prepared_recipe is not None else await self.selected_recipe(recipe_name,["profile"])
+                                    recipe=prepared_recipe if prepared_recipe is not None else await self.selected_recipe(recipe_name,["profile"],**({"model_events":model_events} if matched_model else {}))
                                     self.transfer_receipts=await self.sim_plc.download(recipe,["profile"],events,before_commit=before)
                                     self.recipe=recipe_name
                                     self.sim_writes["recipe"]=recipe["profile"]

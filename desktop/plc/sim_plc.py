@@ -4,6 +4,7 @@ Raw input blocks originate in Rust. Writable D/M memory is isolated in Python.
 No network connection or physical device access exists in this adapter.
 """
 from copy import deepcopy
+from ..configuration import model_catalog
 from datetime import datetime,timezone
 from .tag_editor import compile_map, default_map
 from .plc_blocks import address, BlockPlan, WIDTHS
@@ -192,7 +193,7 @@ class SimPLC:
             result.update(plan.decode(raw))
         return result
 
-    def prepare(self,recipe,groups):
+    def prepare(self,recipe,groups,*,events=None):
         if not isinstance(groups,list) or not groups or len(set(groups))!=len(groups):
             raise ValueError("Select unique download groups")
         operations=[]
@@ -201,6 +202,10 @@ class SimPLC:
                 raise ValueError("Unknown download group")
             fields=[r for r in self.mapping["rows"] if r["sheet"]==GROUPS[group]]
             if not fields:raise ValueError("No configured write fields for "+group)
+            if group=="profile":
+                owned=model_catalog.recipe_owned_sources(self.mapping,events or {})
+                fields=[r for r in fields if (r["source"] or r["name"]) not in owned]
+                if not fields:continue
             value=recipe[group]
             vals={}
             for row in fields:
@@ -219,7 +224,11 @@ class SimPLC:
     def prepare_events(self,values):
         operations=[]
         for name,value in values.items():
-            fields=[r for r in self.mapping["rows"] if r["sheet"]=="PCWrite" and (r["source"] or r["name"])==name]
+            if name in model_catalog.MODEL_EVENTS:
+                model_catalog.require_bindings(self.mapping)
+                fields=[model_catalog.binding_row(self.mapping,name)]
+            else:
+                fields=[r for r in self.mapping["rows"] if r["sheet"]=="PCWrite" and (r["source"] or r["name"])==name]
             if not fields:continue  # legacy drafts have no event binding
             row={**fields[0],"word_order":"low_first","encoding":"ascii","byte_order":"low_first"}
             operations.append((name,plan_writes([row],{row["name"]:value},event=True)))
@@ -249,7 +258,7 @@ class SimPLC:
         return True
 
     async def download(self,recipe,groups,events=None,*,before_commit=None):
-        operations=self.prepare(recipe,groups)+self.prepare_events(events or {})
+        operations=self.prepare(recipe,groups,events=events)+self.prepare_events(events or {})
         receipts=[{"group":group,"address":t.address,"count":len(t.payload),"verified":False,"status":"not_sent"}
                   for group,transfers in operations for t in transfers]
         try:

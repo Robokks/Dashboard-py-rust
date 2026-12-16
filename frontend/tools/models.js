@@ -31,7 +31,7 @@ function renderSelection(){
  $('applySelection').textContent='Save program selection';
  const master=active.serial_master??{};
  $('serialMasterHint').textContent=master.length?'Matching uses the existing serial extraction: start '+master.start+', length '+master.length+'.':'Matching uses the full serial number (serial extraction length is zero).';
- $('mapHint').textContent='PLC source model_no: '+(m?m.address+' '+m.type:'not mapped')+' · drive_program_no: '+(p?p.address+' REAL32':'not mapped')+'. Configure both under Tag config → PLC write.';
+ $('mapHint').textContent='PLC source '+(m?.source??'model_no')+': '+(m?m.address+' '+m.type:'not mapped')+' · '+(p?.source??'prg_no / drive_program_no')+': '+(p?p.address+' REAL32':'not mapped')+'. Configure under Tag config → Profile / recipe or PLC write.';
  buttons();
 }
 function changed(){dirty=true;text('catalogStatus','Unsaved changes');buttons()}

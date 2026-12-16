@@ -6,6 +6,8 @@ from desktop.plc.plc_transactions import split_address
 
 MODEL_BINDING="model_no"
 PROGRAM_BINDING="drive_program_no"
+PROGRAM_ALIAS="prg_no"
+MODEL_EVENTS=(MODEL_BINDING,PROGRAM_BINDING)
 DEFAULT={"models":[],"write_to_plc":False,"selected":None}
 
 def label(value,what):
@@ -108,17 +110,23 @@ class ModelCatalog:
         values=[{**m,"preferred":selected["program"]} if m["name"]==selected["model"] else m for m in current["models"]]
         return self.save({**current,"models":values,"selected":selected})
 
-def binding(mapping,source):
-    rows=[r for r in mapping["rows"] if r["sheet"]=="PCWrite" and (r["source"] or r["name"])==source]
+def binding_row(mapping,source):
+    aliases=(PROGRAM_BINDING,PROGRAM_ALIAS) if source==PROGRAM_BINDING else (MODEL_BINDING,)
+    rows=[r for r in mapping["rows"] if r["sheet"] in ("PCWrite","Recipe") and (r["source"] or r["name"]) in aliases]
     if len(rows)!=1:return None
     r=rows[0]
     try:device,start=split_address(r["address"])
     except ValueError:return None
     if device!="D" or r["count"]!=1 or r["type"]!="real32" or start+2>1<<24:return None
-    return {"address":r["address"],"type":r["type"],"source":source}
+    return r
+
+def binding(mapping,source):
+    row=binding_row(mapping,source)
+    if row is None:return None
+    return {"address":row["address"],"type":row["type"],"source":row["source"] or row["name"],"sheet":row["sheet"]}
 
 def bindings(mapping):
-    result={source:binding(mapping,source) for source in (MODEL_BINDING,PROGRAM_BINDING)}
+    result={source:binding(mapping,source) for source in MODEL_EVENTS}
     if all(result.values()):
         model_start=split_address(result[MODEL_BINDING]["address"])[1]
         program_start=split_address(result[PROGRAM_BINDING]["address"])[1]
@@ -128,4 +136,17 @@ def bindings(mapping):
     return result
 
 def require_bindings(mapping):
-    if not all(bindings(mapping).values()):raise ValueError("Map model_no and drive_program_no to distinct D REAL32 PCWrite tags with count 1 before enabling automatic model download")
+    if not all(bindings(mapping).values()):raise ValueError("Map model_no and prg_no (or drive_program_no) to distinct D REAL32 tags with count 1 in Profile / recipe or PLC write before enabling automatic model download")
+
+
+def recipe_owned_sources(mapping,events):
+    """Recipe fields supplied by the barcode model selection, not a stale recipe."""
+    if not any(source in events for source in MODEL_EVENTS):return set()
+    require_bindings(mapping)
+    return {row["source"] or row["name"] for source in MODEL_EVENTS if source in events
+            for row in [binding_row(mapping,source)] if row["sheet"]=="Recipe"}
+
+def legacy_profile_required(mapping,events):
+    owned=recipe_owned_sources(mapping,events)
+    fields={r["source"] or r["name"] for r in mapping["rows"] if r["sheet"]=="Recipe"}
+    return not owned or bool(fields-owned)

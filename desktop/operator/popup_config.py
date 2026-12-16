@@ -16,7 +16,7 @@ TYPES = {
     "int64": "int64", "uint64": "uint64", "float": "real", "real": "real",
     "real32": "real32", "string": "string",
 }
-RESERVED_EVENTS = {"serial", "part", "model", "timestamp", "pc_ack", "fault_reset", "pc_heartbeat", "drive_program_no", "model_no"}
+RESERVED_EVENTS = {"serial", "part", "model", "timestamp", "pc_ack", "fault_reset", "pc_heartbeat", "drive_program_no", "prg_no", "model_no"}
 PLC_ADDRESS = re.compile(r"(?:SIM\.[A-Za-z0-9_.]+|[DM][0-9]{1,7})")
 POPUP_TYPES = {"information", "image instruction", "confirmation", "inspection", "custom"}
 
