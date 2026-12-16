@@ -71,10 +71,6 @@ class LocalPage(QWebEnginePage):
                 kind=url.path().rsplit("/",1)[-1]
                 QTimer.singleShot(0,lambda:self.owner.open_external_application(kind))
             return False
-        if local and is_main_frame and url.path() == "/desktop/software-update":
-            if self.owner is self.owner.root and self.url().path()=="/":
-                QTimer.singleShot(0,self.owner.open_software_update)
-            return False
         if local and is_main_frame and url.path() == "/desktop/deployment-manager":
             if (self.owner is self.owner.root and self.url().path()=="/") or self.url().path()=="/tools/backup":
                 QTimer.singleShot(0,self.owner.open_deployment_manager)
@@ -137,25 +133,6 @@ class DesktopWindow(FixedScaleWindow):
             profile.downloadRequested.connect(self.save_download)
             from desktop.operator.popup_video import PopupVideoBridge
             self.popup_video = PopupVideoBridge(self, app, ROOT / "frontend")
-
-    def open_software_update(self):
-        from desktop.security.demo_license import demo_mode
-        runtime=getattr(app.state,"runtime",None)
-        if not runtime or not runtime.native_delegation.can_update() or demo_mode(ROOT):
-            QMessageBox.warning(self,"Access denied","Software update requires a production administrator.")
-            return
-        from desktop.ota_ui import UpdateDialog
-        existing=getattr(self,"_update_dialog",None)
-        if existing is not None:
-            existing.showNormal();existing.raise_();existing.activateWindow()
-            return
-        dialog=UpdateDialog(self)
-        self._update_dialog=dialog
-        def closed(_result):
-            self._update_dialog=None
-            dialog.deleteLater()
-        dialog.finished.connect(closed)
-        dialog.show()
 
     def open_deployment_manager(self):
         runtime=getattr(app.state,"runtime",None)
@@ -314,8 +291,6 @@ class DesktopWindow(FixedScaleWindow):
             if runtime and (runtime.telegram.get("sequence_on") or runtime.logger.status()["state"]=="recording"):
                 QMessageBox.warning(self,"Test active","Finish the active test and logging before exiting.")
                 event.ignore();return
-            update_dialog=getattr(self,"_update_dialog",None)
-            if update_dialog is not None:update_dialog.close()
             self.popup_video.clear()
             for child in list(self.children_windows):
                 child.close()

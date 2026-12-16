@@ -2,7 +2,8 @@
 import hashlib
 import json
 import os
-os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
+if os.name != "nt":
+    os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
 import pytest
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QObject,Signal
@@ -41,14 +42,19 @@ class Manager:
         self.reply=Reply()
         return self.reply
 
-def new_dialog():
+@pytest.fixture(scope="module")
+def qt_application():
     application=QApplication.instance() or QApplication([])
+    application.setQuitOnLastWindowClosed(False)
+    yield application
+
+def new_dialog(application):
     dialog=ota_ui.UpdateDialog(None)
     dialog.manager=Manager()
     return application,dialog
 
-def test_update_check_can_cancel_close_and_timeout(monkeypatch):
-    app,d=new_dialog()
+def test_update_check_can_cancel_close_and_timeout(monkeypatch,qt_application):
+    app,d=new_dialog(qt_application)
     d.start_check()
     first=d.reply
     assert not d.check_button.isEnabled() and d.close_button.isEnabled()
@@ -65,8 +71,8 @@ def test_update_check_can_cancel_close_and_timeout(monkeypatch):
     assert third.aborted and "timed out" in d.status.text() and d.check_button.isEnabled()
     d.close()
 
-def test_update_success_then_cancel_download(tmp_path,monkeypatch):
-    app,d=new_dialog()
+def test_update_success_then_cancel_download(tmp_path,monkeypatch,qt_application):
+    app,d=new_dialog(qt_application)
     d.start_check()
     tag="v99.0.0"
     payload=b"installer"

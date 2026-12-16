@@ -10,7 +10,7 @@ from .ota import (CURRENT_VERSION,API,RELEASES_PAGE,MAX_RELEASE_RESPONSE,
 class UpdateDialog(QDialog):
     def __init__(self,parent):
         super().__init__(parent)
-        self.setWindowTitle("Dashboard — Software update")
+        self.setWindowTitle("Dashboard Software Updater")
         self.resize(560,320)
         self.reply=None
         self.kind=None

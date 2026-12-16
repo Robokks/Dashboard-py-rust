@@ -31,7 +31,7 @@ function Assert-Path([string]$name) {
             throw "Invalid patch path: $name"
         }
     }
-    if ($name -cnotmatch '^(Dashboard\.exe|(?:ReportViewer/ReportViewer|DataViewer/DataViewer|UserManager/UserManager)\.exe|icons/backup\.ico|(?:ReportViewer/|DataViewer/|UserManager/)?_internal/.+)$') {
+    if ($name -cnotmatch '^(Dashboard\.exe|(?:ReportViewer/ReportViewer|DataViewer/DataViewer|UserManager/UserManager|SoftwareUpdater/SoftwareUpdater)\.exe|icons/backup\.ico|(?:ReportViewer/|DataViewer/|UserManager/|SoftwareUpdater/)?_internal/.+)$') {
         throw "Path outside managed application files: $name"
     }
 }
@@ -79,9 +79,9 @@ try {
     $p = Get-Item -LiteralPath $root -Force
     while ($null -ne $p) { Assert-NoLink $p.FullName; $p = $p.Parent }
     if (Test-Path -LiteralPath (Join-Path $root '_internal\config\demo-license-public.pem')) { throw 'Production patch cannot update the demo edition.' }
-    $running = @(Get-Process -Name Dashboard,DashboardSimulator,ReportViewer,DataViewer,UserManager,dashboard-core -ErrorAction SilentlyContinue)
+    $running = @(Get-Process -Name Dashboard,DashboardSimulator,ReportViewer,DataViewer,UserManager,SoftwareUpdater,dashboard-core -ErrorAction SilentlyContinue)
     if ($running.Count) { throw 'Close Dashboard and all viewers normally after ending the machine sequence. Do not force-stop the rig.' }
-    foreach ($name in @('Local\DynaspedeDashboardSimulator','Local\Dynaspede_report_viewer','Local\Dynaspede_data_viewer','Local\Dynaspede_user_manager','Local\Dynaspede_backup_restore')) {
+    foreach ($name in @('Local\DynaspedeDashboardSimulator','Local\Dynaspede_report_viewer','Local\Dynaspede_data_viewer','Local\Dynaspede_user_manager','Local\Dynaspede_backup_restore','Local\Dynaspede_software_updater')) {
         [bool]$created = $false
         $mutex = [System.Threading.Mutex]::new($true,$name,[ref]$created)
         if (!$created) { $mutex.Dispose(); throw "A Dashboard application is still open: $name" }

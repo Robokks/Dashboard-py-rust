@@ -139,6 +139,7 @@ def main():
                     assert serial_options.count()==6
                     serial=serial_options.nth(1).inner_text()
                     page.locator("#search").fill(serial[:-1])
+                    page.locator("#searchChoices [role=option]").filter(has_text=serial).wait_for(state="visible")
                     assert page.locator("#searchChoices [role=option]").filter(has_text=serial).count()==1
                     page.locator("#searchChoices [role=option]").filter(has_text=serial).click()
                     page.wait_for_function("document.querySelector('#matchCount').textContent==='1 matching tests' && !document.querySelector('#displayReport').disabled")
@@ -154,6 +155,7 @@ def main():
                     page.wait_for_function("document.querySelector('#matchCount').textContent==='0 matching tests' && !document.querySelector('#displayReport').disabled")
                     page.locator("#searchArrow").click()
                     # Own mistyped value must not hide the valid alternatives.
+                    page.locator("#searchChoices [role=option]").filter(has_text=serial).wait_for(state="visible")
                     assert page.locator("#searchChoices [role=option]").filter(has_text=serial).count()==1
                     page.locator("#searchChoices [role=option]").filter(has_text=serial).click()
                     page.wait_for_function("document.querySelector('#matchCount').textContent==='1 matching tests'")

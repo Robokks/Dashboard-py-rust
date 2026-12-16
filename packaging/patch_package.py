@@ -9,8 +9,9 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 APPS = ("Dashboard", "ReportViewer", "DataViewer", "UserManager")
-EXES = {"Dashboard.exe", *(f"{app}/{app}.exe" for app in APPS[1:])}
-PREFIXES = ("_internal/", *(f"{app}/_internal/" for app in APPS[1:]))
+OPTIONAL_APPS = ("SoftwareUpdater",)
+EXES = {"Dashboard.exe", *(f"{app}/{app}.exe" for app in (*APPS[1:], *OPTIONAL_APPS))}
+PREFIXES = ("_internal/", *(f"{app}/_internal/" for app in (*APPS[1:], *OPTIONAL_APPS)))
 EXTRA = {"icons/backup.ico"}
 REPARSE = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 
@@ -48,10 +49,12 @@ def inventory(root):
         files[name]=digest(p)
     for name in sorted(EXES):
         p=root/name
+        if name.startswith('SoftwareUpdater/') and not p.parent.exists() and not p.parent.is_symlink():continue
         if not p.is_file():raise ValueError(f"Missing application executable: {p}")
         add(p)
     for prefix in PREFIXES:
         folder=root/prefix.rstrip("/")
+        if prefix.startswith("SoftwareUpdater/") and not folder.parent.exists() and not folder.parent.is_symlink():continue
         if not folder.is_dir():raise ValueError(f"Missing runtime folder: {folder}")
         for p in (folder,*[f for f in folder.parents if f!=root and root in f.parents]):
             check_regular(p)

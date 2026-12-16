@@ -8,7 +8,7 @@ AppName=Dashboard Demo
 AppId={{9DC4FE12-C569-49DD-865B-19F4F03236F7}
 AppName=Dashboard
 #endif
-AppVersion=0.9.6
+AppVersion=0.9.7
 AppPublisher=Dynaspede Integrated Systems Pvt Ltd
 #ifdef DemoEdition
 DefaultDirName={localappdata}\Programs\Dynaspede\DashboardDemo
@@ -22,7 +22,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UsePreviousAppDir=yes
-AppMutex=Local\DynaspedeDashboardSimulator,Local\Dynaspede_report_viewer,Local\Dynaspede_data_viewer,Local\Dynaspede_user_manager,Local\Dynaspede_backup_restore
+AppMutex=Local\DynaspedeDashboardSimulator,Local\Dynaspede_report_viewer,Local\Dynaspede_data_viewer,Local\Dynaspede_user_manager,Local\Dynaspede_backup_restore,Local\Dynaspede_software_updater
 CloseApplications=no
 RestartApplications=no
 UninstallDisplayIcon={app}\Dashboard.exe
@@ -55,6 +55,7 @@ Name: "{group}\Backup and Restore"; Filename: "{app}\Dashboard.exe"; Parameters:
 Name: "{userdesktop}\Dashboard Demo"; Filename: "{app}\Dashboard.exe"; AppUserModelID: "{#AppIdentity}"
 Name: "{group}\Demo licence"; Filename: "{app}\Dashboard.exe"; Parameters: "--demo-license"; AppUserModelID: "{#AppIdentity}"
 #else
+Name: "{group}\Software Updater"; Filename: "{app}\SoftwareUpdater\SoftwareUpdater.exe"; AppUserModelID: "{#AppIdentity}.SoftwareUpdater"
 Name: "{userdesktop}\Dashboard"; Filename: "{app}\Dashboard.exe"; AppUserModelID: "{#AppIdentity}"
 #endif
 Name: "{group}\Report Viewer"; Filename: "{app}\ReportViewer\ReportViewer.exe"; AppUserModelID: "{#AppIdentity}.ReportViewer"

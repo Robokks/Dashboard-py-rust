@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 
 SUFFIX={"dashboard":"","report_viewer":".ReportViewer","data_viewer":".DataViewer",
-        "user_manager":".UserManager","backup":".BackupRestore","virtual_plc":".VirtualPLC"}
+        "user_manager":".UserManager","backup":".BackupRestore","virtual_plc":".VirtualPLC","software_updater":".SoftwareUpdater"}
 
 def app_id(kind,demo=False):
     return ("Dynaspede.DashboardDemo" if demo else "Dynaspede.Dashboard")+SUFFIX[kind]

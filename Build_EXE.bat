@@ -47,7 +47,9 @@ echo Building Dashboard...
 call :viewer ReportViewer report_viewer || goto failed
 call :viewer DataViewer data_viewer || goto failed
 call :viewer UserManager user_manager || goto failed
-for %%F in ("dist\Dashboard\Dashboard.exe" "dist\Dashboard\ReportViewer\ReportViewer.exe" "dist\Dashboard\DataViewer\DataViewer.exe" "dist\Dashboard\UserManager\UserManager.exe") do (
+echo Building independent Software Updater...
+"%PY%" -m PyInstaller --noconfirm --onedir --windowed --paths . --icon "frontend\icons\setup.ico" --name SoftwareUpdater --distpath "dist\Dashboard" --add-data "frontend/icons;frontend/icons" --add-data "config;config" "desktop\software_updater.py" || goto failed
+for %%F in ("dist\Dashboard\Dashboard.exe" "dist\Dashboard\ReportViewer\ReportViewer.exe" "dist\Dashboard\DataViewer\DataViewer.exe" "dist\Dashboard\UserManager\UserManager.exe" "dist\Dashboard\SoftwareUpdater\SoftwareUpdater.exe") do (
     if not exist %%F goto failed
 )
 if not exist "dist\Dashboard\icons" mkdir "dist\Dashboard\icons" || goto failed

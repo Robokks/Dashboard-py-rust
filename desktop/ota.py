@@ -1,4 +1,4 @@
-"""Explicit administrator download of a qualified GitHub installer; never auto-execute."""
+"""Explicit user-initiated download of a qualified GitHub installer; never auto-execute."""
 import hashlib
 import json
 import re
@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-CURRENT_VERSION = "0.9.6"
+CURRENT_VERSION = "0.9.7"
 REPOSITORY = "Robokks/Dashboard-py-rust"
 API = "https://api.github.com/repos/" + REPOSITORY + "/releases/latest"
 ASSET = "Dashboard-Setup.exe"

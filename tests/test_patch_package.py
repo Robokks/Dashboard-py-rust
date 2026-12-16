@@ -56,3 +56,14 @@ def test_refuses_removals_and_invalid_paths(tmp_path):
     assert not (tmp_path/"remove.zip").exists()
     for name in ("../Dashboard.exe","_internal/../outside","data/report.csv","_internal/evil:stream","_internal/CON.txt","_internal/dir./a"):
         assert not patch.valid_path(name)
+
+def test_install_new_standalone_updater(tmp_path):
+    old=tmp_path/"old";new=tmp_path/"new";fixture(old);shutil.copytree(old,new)
+    folder=new/"SoftwareUpdater"
+    (folder/"_internal").mkdir(parents=True)
+    (folder/"SoftwareUpdater.exe").write_bytes(b"updater")
+    (folder/"_internal/runtime.dll").write_bytes(b"runtime")
+    out=tmp_path/"patch.zip"
+    assert patch.create(old,new,out)[:2]==(2,0)
+    with zipfile.ZipFile(out) as z:
+        assert set(z.namelist())=={"manifest.json","payload/SoftwareUpdater/SoftwareUpdater.exe","payload/SoftwareUpdater/_internal/runtime.dll"}
