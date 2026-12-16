@@ -43,7 +43,7 @@ def encode(field,value):
         except UnicodeError as exc:
             raise ValueError("Non-ASCII PLC string") from exc
         if len(data)>count:
-            raise ValueError("PLC string exceeds configured byte capacity")
+            raise ValueError(f"PLC string exceeds configured byte capacity at {field['address']}: {len(data)} bytes entered, {count} configured")
         data=data.ljust((count+1)//2*2,b"\0")
         return tuple(int.from_bytes(data[i:i+2],"little" if field["byte_order"]=="low_first" else "big") for i in range(0,len(data),2))
     values=value if count>1 else [value]

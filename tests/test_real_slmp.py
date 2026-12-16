@@ -593,3 +593,44 @@ def test_real32_ack_rejects_overlap_of_second_word():
           dict(sheet="PCWrite",name="Other",address="D903",type="uint16",count=1,source="other")]
     with pytest.raises(ValueError,match="overlaps"):
         RealPLC({"blocks":{},"rows":rows})
+
+
+def test_real_barcode_preflight_keeps_request_and_ack_follows_verified_serial():
+    from desktop.app import Runtime
+    from desktop.operator.workflow import PLCResetCommand,PopupManager
+    async def scenario():
+        r=Runtime.__new__(Runtime)
+        r.lock=asyncio.Lock();r.real=True;r.virtual=True;r.error=None;r.session="qa"
+        r.command_latch=PLCResetCommand();r.pending_ack=None;r.transfer_receipts=[]
+        r.settings=SimpleNamespace(value={"barcode":{"scanner_enabled":True,"scan_order":"serial","profile_download":False,"combined_timestamp":False},"popups":[]})
+        r.sequence_actor="QA";r.sequence_operator=None;r.test=None;r.barcode=None;r.recipe=None
+        r.sim_writes={};r.audit=SimpleNamespace(add=lambda *args:None)
+        r.telegram={"connected":True,"sequence_on":True,"bench_status":1,"faults":[-1],"pc_command":1}
+        r.require_healthy_read=lambda:None;r.fault_feedback_good=lambda:True
+        r.transport=SimpleNamespace(broken=False);r.popup_manager=PopupManager()
+        r.scan_key=None;r.scanner=SimpleNamespace(generation=None)
+        r.sim_plc=RealPLC({"blocks":{"telegram":{"array_address":"D100[1]","word_order":"low_first"}},"rows":[
+            dict(sheet="Telegram",name="Command",index=0,type="uint16",count=1,source="pc_command_no_id"),
+            dict(sheet="PCWrite",name="Serial",address="D7000",type="string",count=8,source="serial"),
+            dict(sheet="PCWrite",name="PC ACK",address="D902",type="real32",count=1,source="pc_ack")]})
+        memory={};calls=[]
+        async def write(addr,payload):
+            calls.append(("write",addr,tuple(payload)));memory[addr]=tuple(payload)
+        async def read(addr,count):
+            calls.append(("read",addr,count));return memory[addr]
+        r.sim_plc.wire=SimpleNamespace(write_block=write,read_block=read)
+        r.command_latch.observe(True,0);r.command_latch.observe(True,1)
+        r.observe_prompts(r.telegram)
+        occurrence=r.barcode_occurrence
+        with pytest.raises(ValueError,match="byte capacity"):
+            await r.action({"action":"barcode","occurrence":occurrence,"serial":"TOO-LONG-123"},"QA")
+        assert r.command_latch.pending(1) and calls==[]
+        r.observe_prompts(r.telegram)
+        assert r.barcode_occurrence==occurrence and "byte capacity" in r.command_error
+        await r.action({"action":"barcode","occurrence":occurrence,"serial":"ABC123"},"QA")
+        assert calls==[("write","D7000",(0x4241,0x3143,0x3332,0)),("read","D7000",4),
+                       ("write","D902",(0,0x3F80)),("read","D902",2)]
+        assert r.command_latch.status=="completed" and r.command_error is None
+        r.observe_prompts(r.telegram)
+        assert r.barcode_occurrence is None
+    asyncio.run(scenario())

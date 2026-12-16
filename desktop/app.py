@@ -287,7 +287,7 @@ class Runtime:
             self.observe_prompts(self.telegram if not self.real or self.control_ready() and self.telegram.get("faults_available") and not self.sim_plc.commissioning_errors(self.settings.value["barcode"],popups=[]) else {})
         return self.telegram
     def observe_prompts(self, telegram):
-        if self.plc_reset_mode() and telegram.get("pc_command")==1 and self.command_latch.status not in ("pending","executing"):
+        if self.plc_reset_mode() and telegram.get("pc_command")==1 and self.command_latch.status not in ("pending","executing","failed"):
             telegram={**telegram,"pc_command":None}
         self.popup_manager.observe(self.settings.value, telegram)
         key = self.key() if self.popup_manager.barcode_active else None
@@ -297,6 +297,7 @@ class Runtime:
                 self.barcode = None
             self.barcode_occurrence = uuid.uuid4().hex if key else None
             self.scan_key = key
+            if key:self.command_error=None
             self.scan_fields = {}
             self.scanner.generation = self.barcode_occurrence
     def require_barcode_occurrence(self, occurrence):
@@ -351,7 +352,7 @@ class Runtime:
                 # A manual action may have completed this request during lock acquisition.
                 if (self.telegram.get("pc_command")!=cmd or self.key()!=key[0]
                         or cmd==1 and self.barcode_occurrence!=key[2]):continue
-                attempts+=1;self.command_retries=attempts;self.command_error=type(exc).__name__
+                attempts+=1;self.command_retries=attempts;self.command_error=str(exc) or type(exc).__name__
                 await asyncio.sleep(min(2,.2*attempts))
     async def monitor(self):
         while True:
@@ -463,6 +464,27 @@ class Runtime:
                     if workflow["combined_timestamp"] and self.test and self.barcode!=component:
                         raise ValueError("An active master record already exists for different component data")
                 plc_reset=self.plc_reset_mode()
+                # Validate payloads before consuming the PLC-reset occurrence.
+                # An undersized string or invalid recipe has no side effects.
+                prepared_recipe=None
+                if name=="barcode" and self.real and self.pending_ack!=request:
+                    events={"serial":component[0]}
+                    if not serial_only:events.update(part=component[1],model=component[2])
+                    try:
+                        self.sim_plc.prepare_events(events)
+                        if not plc_reset or self.plc_reset_ack_mode():
+                            self.sim_plc.prepare_events({"pc_ack":expected})
+                        if workflow["profile_download"]:
+                            recipe_name=choose_recipe(self.settings.value,serial,component[1])
+                            prepared_recipe=await self.selected_recipe(recipe_name,["profile"])
+                            self.sim_plc.prepare(prepared_recipe,["profile"])
+                        self.require_healthy_read()
+                        self.require_barcode_occurrence(scan_occurrence)
+                        if self.key()!=request[0] or self.telegram.get("pc_command")!=expected or not sequence_available(self.telegram):
+                            raise ValueError("Barcode request changed before transfer")
+                    except (ValueError,RuntimeError) as exc:
+                        self.command_error=str(exc) or type(exc).__name__
+                        raise
                 token=self.command_latch.claim(expected) if plc_reset else None
                 try:
                     if self.pending_ack!=request:
@@ -476,7 +498,7 @@ class Runtime:
                             try:
                                 if workflow["profile_download"]:
                                     recipe_name=choose_recipe(self.settings.value,serial,component[1])
-                                    recipe=await self.selected_recipe(recipe_name,["profile"])
+                                    recipe=prepared_recipe if prepared_recipe is not None else await self.selected_recipe(recipe_name,["profile"])
                                     self.transfer_receipts=await self.sim_plc.download(recipe,["profile"],events,before_commit=before)
                                     self.recipe=recipe_name
                                     self.sim_writes["recipe"]=recipe["profile"]
@@ -530,7 +552,9 @@ class Runtime:
                         self.transfer_receipts+=await self.sim_plc.events({"pc_ack":expected},before_commit=before_ack)
                     self.audit.add(actor,name,request[0])
                     if plc_reset:self.command_latch.finish(token,True)
-                except BaseException:
+                    if name=="barcode":self.command_error=None
+                except BaseException as exc:
+                    if name=="barcode":self.command_error=str(exc) or type(exc).__name__
                     if plc_reset:self.command_latch.finish(token,False)
                     raise
             elif name=="clear_popup":

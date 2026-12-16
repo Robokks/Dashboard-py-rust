@@ -101,6 +101,12 @@ function renderBarcode(data, good) {
         if(!workflow.scanner_enabled)$('serial').value=workflow.default_serial;
         (serialOnly?$('serial'):$('part')).focus();
     }
+    if (data.command_latch_status === 'failed') {
+        $('barcodeError').textContent = (data.command_error || 'Barcode transfer failed') + '. Inspect PLC diagnostics; wait for the PLC to clear the request before retrying.';
+        $('submit').disabled = true;
+    } else if (data.command_error) {
+        $('barcodeError').textContent = data.command_error;
+    }
     $('scanStatus').textContent = !workflow.scanner_enabled?'Scanner disabled · configured default serial number':data.barcode_scanner?.connected ? 'Scanner connected' : 'Manual entry / scanner unavailable';
     for (const field of ['part', 'serial']) {
         if (workflow.scanner_enabled&&data.scanned?.[field] && !$(field).value) $(field).value = data.scanned[field];
