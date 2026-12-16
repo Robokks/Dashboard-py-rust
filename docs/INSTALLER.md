@@ -8,3 +8,10 @@ Dashboard, ReportViewer, DataViewer and UserManager have separate launchers; ins
 
 ## Production operator roster
 Shift configuration has a separate Operator configuration tab (up to 1000 unique string IDs and names). Non-admin Dashboard accounts must select a configured operator after password login; an empty roster blocks entry until configured by an authorized user. Admin bypasses the selector. The master log stores the selected production operator name in the existing operator column; the audit includes operator ID, production account and record ID, with the sequence identity latched independently of subsequent logins. Existing historical master records are not migrated. Standalone viewer login does not require production operator selection.
+
+
+## Local Windows EXE build (source checkout)
+Use the repository root `Build_EXE.bat` from Command Prompt on Windows x64. Install Python 3.12 x64, Rust stable (MSVC target), and Visual Studio Build Tools with the C++ linker/Windows SDK first. The script creates an isolated `.build-venv`, installs build dependencies and packages Dashboard and three standalone viewers. Run `Build_EXE.bat installer` to additionally compile the normal installer with Inno Setup 6. It does not publish GitHub releases or touch operational project data. Preserve the complete `dist/Dashboard` folder when copying portable builds; EXEs depend on their adjacent runtime folders. A local build does not replace the CI/installer qualification gates.
+
+## Application icons
+Each of the four PyInstaller entry points embeds its own multi-resolution ICO, and the native windows use the corresponding asset. The setup/uninstall icon is set independently. Backup & Restore uses its own installed shortcut and native dialog icon; the Virtual PLC source workbench has its own window icon. The internal Rust engine is not a separate user-facing application. Regenerate icons with `python packaging/generate_icons.py` (Pillow required), only when changing artwork. Existing installed executables need a new package to change their embedded icon.

@@ -10,10 +10,10 @@ from pathlib import Path
 
 import uvicorn
 from PySide6.QtCore import QUrl,QTimer
-from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QMenu
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings,QWebEngineHttpRequest
 from desktop.native_window import FixedScaleWindow
+from desktop.app_icons import qt_icon,set_windows_identity
 from .service import APPS, ROOT, create_app
 from desktop.configuration.profile import load_profile
 from desktop.recording.report_paths import suggested_destination
@@ -28,12 +28,12 @@ class LocalPage(QWebEnginePage):
         return url.toString()=="about:blank" or (url.scheme()=="http" and url.host()=="127.0.0.1" and url.port()==self.port)
 
 class Window(FixedScaleWindow):
-    def __init__(self,port,title):
+    def __init__(self,port,title,kind=None):
         super().__init__()
         self.browser=QWebEngineProfile(self) # off-the-record, separate cookies
         self.setPage(LocalPage(self.browser,self,port))
         self.install_desktop_scale()
-        self.setWindowIcon(QIcon(str(ROOT/"frontend/dashboard-icon.svg")))
+        self.setWindowIcon(qt_icon(ROOT,kind or next((k for k,v in APPS.items() if title in (k,v[0])),"dashboard")))
         self.setMinimumSize(900,560)
         self.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows,False)
         self.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls,False)
@@ -100,14 +100,15 @@ def main(kind=None):
         folder.mkdir(parents=True,exist_ok=True)
         stream=(folder/(kind+"-startup.log")).open("a",encoding="utf8",buffering=1)
         sys.stdout=sys.stderr=stream
+    set_windows_identity(kind,demo_mode(ROOT))
     qt=QApplication([sys.argv[0]])
+    qt.setWindowIcon(qt_icon(ROOT,kind))
     from desktop.security.license_ui import prepare as prepare_license, monitor as monitor_license
     try:licence=prepare_license(ROOT)
     except Exception as exc:
         QMessageBox.critical(None,"Demo licence",str(exc));return 1
     qt.setApplicationName(title)
     qt.setOrganizationName("Dynaspede")
-    qt.setWindowIcon(QIcon(str(ROOT/"frontend/dashboard-icon.svg")))
     sock=socket.socket()
     worker=server=None
     gate=None;window=None;delegation=None;mutex=None;kernel=None
@@ -140,7 +141,7 @@ def main(kind=None):
         while not server.started and worker.is_alive() and time.monotonic()<deadline:
             qt.processEvents();time.sleep(.025)
         if not server.started:raise RuntimeError("Initialize the project with Dashboard and verify data settings.")
-        window=Window(port,title)
+        window=Window(port,title,kind)
         window.open_session(delegation)
         window.showMaximized()
         licence_timer=monitor_license(qt,licence,window)

@@ -14,3 +14,4 @@ qa-results/
 config/demo-license-public.pem
 *.private.pem
 *.dpapi
+.build-venv/

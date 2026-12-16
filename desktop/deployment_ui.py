@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QVBoxLayout,
     QHBoxLayout, QFormLayout, QLabel, QLineEdit, QPushButton, QComboBox,
     QTabWidget, QWidget, QPlainTextEdit, QMessageBox, QProgressBar)
 from .deployment import create_backup, verify_backup, restore_backup
+from .app_icons import qt_icon,set_windows_identity
 
 class Job(QThread):
     message=Signal(str)
@@ -34,6 +35,7 @@ class Manager(QDialog):
         self.root=Path(root);self.job=None;self.verified=None
         self._on_job_success=None
         self._close_requested=False
+        self.setWindowIcon(qt_icon(root,"backup"))
         self.setWindowTitle("Dashboard | Backup & Restore Manager")
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True)
         self.resize(780,630)
@@ -191,7 +193,10 @@ class Manager(QDialog):
         super().closeEvent(event)
 
 def run(root):
+    from .security.demo_license import demo_mode
+    if QApplication.instance() is None:set_windows_identity("backup",demo_mode(root))
     qt=QApplication.instance() or QApplication([sys.argv[0]])
+    qt.setWindowIcon(qt_icon(root,"backup"))
     qt.setApplicationName("Dashboard Backup & Restore")
     # One manager per Windows user, regardless of selected project.
     window=None

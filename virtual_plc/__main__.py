@@ -2,6 +2,8 @@
 import argparse,json,threading,tkinter as tk
 from tkinter import ttk,filedialog,messagebox
 from pathlib import Path
+import os
+from desktop.app_icons import icon_path,set_windows_identity
 from desktop.profile import load_profile
 from desktop.sim_plc import demo_map
 from desktop.plc_engineering import import_plc_map
@@ -16,6 +18,9 @@ class App:
     def __init__(self,root,profile,port,map_path=None):
         self.root=root;self.profile=profile;self.server=None;self.worker=None
         self.memory=Memory(self.read_map(Path(map_path)) if map_path else demo_map(profile))
+        self.icon=tk.PhotoImage(file=str(ROOT/"frontend/icons/virtual_plc.png"))
+        root.iconphoto(True,self.icon)
+        if os.name=="nt":root.iconbitmap(str(icon_path(ROOT,"virtual_plc")))
         root.title("Virtual PLC — SLMP Test Workbench");root.geometry("1190x790");root.minsize(880,620)
         style=ttk.Style(root);style.theme_use("clam")
         style.configure(".",font=("Segoe UI",10));style.configure("TButton",padding=(10,7))
@@ -182,6 +187,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port",type=int,default=5000);parser.add_argument("--map");parser.add_argument("--profile",default=None)
     args=parser.parse_args()
+    set_windows_identity("virtual_plc")
     root=tk.Tk();App(root,load_profile(ROOT,args.profile),args.port,args.map);root.mainloop()
 
 if __name__=="__main__":main()

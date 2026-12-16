@@ -11,7 +11,6 @@ import time
 from pathlib import Path
 import uvicorn
 from PySide6.QtCore import QProcess, Qt, QUrl, QTimer
-from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox
 from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEnginePage, QWebEngineSettings,QWebEngineScript
 from desktop.native_window import FixedScaleWindow
@@ -19,12 +18,13 @@ from desktop.app import app, ROOT
 from desktop.configuration.profile import load_profile
 from desktop.recording.report_paths import suggested_destination
 from desktop.splash import StartupSplash
+from desktop.app_icons import qt_icon, set_windows_identity
 from desktop.security.native_instance import InstanceGate,project_identity,foreground
 
 
 def dashboard_icon():
     """Neutral seal press symbol, independent of client or company branding."""
-    return QIcon(str(ROOT / "frontend" / "dashboard-icon.svg"))
+    return qt_icon(ROOT,"dashboard")
 
 
 TOOL_WINDOW_SIZES = {
@@ -383,7 +383,9 @@ def main():
         log_root.mkdir(parents=True,exist_ok=True)
         stream=(log_root/"desktop-startup.log").open("a",encoding="utf8",buffering=1)
         sys.stdout=sys.stderr=stream
+    set_windows_identity("dashboard",demo_mode(ROOT))
     qt = QApplication(sys.argv)
+    qt.setWindowIcon(dashboard_icon())
     from desktop.security.license_ui import prepare as prepare_license, monitor as monitor_license
     try:
         licence=prepare_license(ROOT,force="--demo-license" in sys.argv)
