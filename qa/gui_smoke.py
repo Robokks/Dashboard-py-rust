@@ -447,6 +447,16 @@ def main():
                             child.locator("#downloadRecipe").wait_for()
                             assert child.locator("#downloadLog").is_visible()
                             assert child.locator("#dlProfileStatus").inner_text() == "Not sent"
+                            child.locator("#configureSources").click()
+                            child.locator("#sourceDialog").wait_for(state="visible")
+                            child.locator("#source_setup_trip").fill("D:/QA/system-setup.dtlg")
+                            assert child.locator("#separateSetupSources").is_hidden()
+                            assert "Separate files are not required" in child.locator("#combinedSetupHint").inner_text()
+                            assert child.locator("#previewDtlg").is_enabled()
+                            child.locator("#source_setup_trip").fill("")
+                            assert child.locator("#separateSetupSources").is_visible()
+                            assert not child.locator("#separateSetupSources").evaluate("el=>el.open")
+                            child.locator("#cancelSources").click()
                         if name == "users":
                             child.locator("#addUser").click()
                             child.locator("#userEditor").wait_for(state="visible")

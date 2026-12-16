@@ -1,4 +1,5 @@
 import {$,api,node,warn,fill,applyTheme,subscribe} from '../common.js?v=2';
+import {selectedDownloadSources} from './download-source-mode.js';
 applyTheme();window.addEventListener('storage',applyTheme);$('closeTool').onclick=()=>window.close();
 const pairs=[['dlCalibration',['calibration']],['dlSetup',['setup','trip_limits']],['dlProfile',['profile']]];
 const sourceKeys=['calibration','setup_trip','setup','trip_limits','profile'];
@@ -35,12 +36,21 @@ $('recipeName').onchange=update;for(const [id] of pairs)$(id).onchange=()=>{mark
 window.addEventListener('storage',e=>{if(e.key==='profile-catalog-changed')refresh()});
 subscribe(d=>{if(config&&d.barcode_workflow)config.barcode.profile_download=d.barcode_workflow.profile_download;ready=d.read_healthy===true&&d.writes_enabled!==false&&!d.telegram?.sequence_on;$('downloadHealth').textContent=ready?'PLC connected · idle':'Requires healthy idle PLC and enabled writes';$('downloadHealth').dataset.state=ready?'ok':'neutral';enable()},()=>{ready=false;$('downloadHealth').textContent='PLC connection lost';enable()});
 $('downloadRecipe').onclick=async()=>{if(!ready||busy||!config)return;const selected=pairs.filter(([id])=>$(id).checked);if(!selected.length)return;busy=true;enable();reset();$('downloadLog').textContent='';for(const [id,groups] of selected){mark(id,'Transferring');log('Requested '+groups.join(' + '))}try{const d=await api('/api/sim','POST',{action:'download',recipe:$('recipeName').value,groups:selected.flatMap(x=>x[1])});showResults(selected,d.transfer_receipts??[])}catch(e){if(Array.isArray(e.detail?.transfer_receipts))showResults(selected,e.detail.transfer_receipts);else for(const [id] of selected)mark(id,'Not confirmed','error');log(e.message);warn(e)}finally{busy=false;enable();if(refreshPending)await refresh()}};
-$('configureSources').onclick=()=>{$('calibrationPreview').replaceChildren();$('calibrationPreviewStatus').textContent='';$('setupPreview').replaceChildren();$('setupPreviewStatus').textContent='';$('dtlgPreview').replaceChildren();$('dtlgStatus').textContent='';sourceName=$('recipeName').value;if(!sourceName)return;const chosen=sources[sourceName]||{};$('sourceProfile').textContent=sourceName;for(const key of sourceKeys)$('source_'+key).value=chosen[key]||'';$('legacySources').hidden=!chosen.profile;$('sourceError').textContent='';$('sourceDialog').showModal()};
+function updateSetupSourceMode(openLegacy=false){
+    const combined=!!$('source_setup_trip').value.trim(),details=$('separateSetupSources');
+    details.hidden=combined;
+    if(combined)details.open=false;
+    else if(openLegacy)details.open=!!($('source_setup').value.trim()||$('source_trip_limits').value.trim());
+    $('combinedSetupHint').textContent=combined?'Combined file selected — both System Setup and Trip Limits will use this file. Separate files are not required.':'Select a combined LabVIEW datalog containing both groups, or use optional legacy separate files.';
+    $('previewDtlg').disabled=!combined;
+}
+$('source_setup_trip').oninput=()=>{updateSetupSourceMode();$('dtlgPreview').replaceChildren();$('dtlgStatus').textContent=''};
+$('configureSources').onclick=()=>{$('calibrationPreview').replaceChildren();$('calibrationPreviewStatus').textContent='';$('setupPreview').replaceChildren();$('setupPreviewStatus').textContent='';$('dtlgPreview').replaceChildren();$('dtlgStatus').textContent='';sourceName=$('recipeName').value;if(!sourceName)return;const chosen=sources[sourceName]||{};$('sourceProfile').textContent=sourceName;for(const key of sourceKeys)$('source_'+key).value=chosen[key]||'';$('legacySources').hidden=!chosen.profile;$('sourceError').textContent='';updateSetupSourceMode(true);$('sourceDialog').showModal()};
 $('cancelSources').onclick=()=>$('sourceDialog').close();
 $('sourceDialog').addEventListener('close',()=>{sourceName=null;if(refreshPending)refresh()});
 for(const b of document.querySelectorAll('[data-browse]'))b.onclick=()=>{const kind=b.dataset.browse;location.assign('/desktop/download-source-browse?kind='+encodeURIComponent(kind)+'&path='+encodeURIComponent($('source_'+kind).value))};
-window.addEventListener('dashboard-download-source-selected',e=>{if(e.detail?.path&&['calibration','setup_trip','setup','trip_limits'].includes(e.detail.kind)&&$('sourceDialog').open)$('source_'+e.detail.kind).value=e.detail.path});
-$('sourceForm').onsubmit=async e=>{e.preventDefault();if(busy||!sourceName)return;busy=true;$('saveSources').disabled=true;enable();try{const next={...sources,[sourceName]:Object.fromEntries(sourceKeys.map(g=>[g,$('source_'+g).value.trim()]))};if(next[sourceName].setup_trip&&(next[sourceName].setup||next[sourceName].trip_limits))throw Error('Choose combined or separate files; clear the unused paths.');sources=await api('/api/download-sources','PUT',next);$('sourceDialog').close();update()}catch(e){$('sourceError').textContent=e.message}finally{busy=false;$('saveSources').disabled=false;enable();if(refreshPending)await refresh()}};
+window.addEventListener('dashboard-download-source-selected',e=>{if(e.detail?.path&&['calibration','setup_trip','setup','trip_limits'].includes(e.detail.kind)&&$('sourceDialog').open){$('source_'+e.detail.kind).value=e.detail.path;if(e.detail.kind==='setup_trip')$('source_setup_trip').dispatchEvent(new Event('input'))}});
+$('sourceForm').onsubmit=async e=>{e.preventDefault();if(busy||!sourceName)return;busy=true;$('saveSources').disabled=true;enable();try{const next={...sources,[sourceName]:selectedDownloadSources(Object.fromEntries(sourceKeys.map(g=>[g,$('source_'+g).value.trim()])))};sources=await api('/api/download-sources','PUT',next);$('sourceDialog').close();update()}catch(e){$('sourceError').textContent=e.message}finally{busy=false;$('saveSources').disabled=false;enable();if(refreshPending)await refresh()}};
 await refresh();
 $('previewCalibration').onclick=async()=>{
  const button=$('previewCalibration'),out=$('calibrationPreview'),status=$('calibrationPreviewStatus');
@@ -81,6 +91,6 @@ $('previewDtlg').onclick=async()=>{
    for(const label of ['Index','Parameter','Value'])hr.append(node('th',label));head.append(hr);table.append(head);
    const body=node('tbody');for(const item of entries){const tr=node('tr');for(const v of [item.index,item.name,item.value])tr.append(node('td',String(v)));body.append(tr)}table.append(body);out.append(table);
   }
-  status.textContent=d.mapping_error?'Download blocked: '+d.mapping_error:'PLC mapping validated. No PLC writes performed.';
+  status.textContent=d.mapping_error?'Download blocked: '+d.mapping_error:'Both System Setup and Trip Limits validated. No PLC writes performed.';
  }catch(e){status.textContent=e.message}finally{btn.disabled=false}
 };
