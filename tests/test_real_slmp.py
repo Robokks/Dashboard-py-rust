@@ -237,14 +237,13 @@ def test_sml_fault_db_zero_and_minus_one_are_healthy(tmp_path,raw,logical,active
     asyncio.run(scenario())
 
 @pytest.mark.parametrize("kind,words",[("uint16",(1000,)),("int16",(1000,)),("uint32",(1000,0)),("int32",(1000,0)),("real32",(0,0x447A))])
-def test_real_heartbeat_configured_type_and_verified_write(kind,words):
+def test_real_heartbeat_configured_type_and_write_without_readback(kind,words):
     m={"blocks":{},"rows":[dict(sheet="PCWrite",name="PC HeartBeat",address="D900",type=kind,count=1,source="pc_heartbeat")]}
     plc=RealPLC(m);calls=[]
     async def write(addr,payload):
         calls.append((addr,tuple(payload)))
     async def read(addr,count):
-        assert (addr,count)==("D900",len(words))
-        return words
+        raise AssertionError("Heartbeat must not read back")
     plc.wire=SimpleNamespace(write_block=write,read_block=read)
     plc.write_guard=lambda:None
     async def scenario():
@@ -633,4 +632,37 @@ def test_real_barcode_preflight_keeps_request_and_ack_follows_verified_serial():
         assert r.command_latch.status=="completed" and r.command_error is None
         r.observe_prompts(r.telegram)
         assert r.barcode_occurrence is None
+    asyncio.run(scenario())
+
+
+def test_operational_write_history_verifies_serial_ack_and_fault_reset_but_not_heartbeat():
+    m={"blocks":{},"rows":[
+        dict(sheet="PCWrite",name="Heartbeat",address="D900",type="real32",count=1,source="pc_heartbeat"),
+        dict(sheet="PCWrite",name="ACK",address="D902",type="real32",count=1,source="pc_ack"),
+        dict(sheet="PCWrite",name="Serial",address="D7000",type="string",count=8,source="serial"),
+        dict(sheet="PCWrite",name="Reset",address="M850",type="boolean",count=1,source="fault_reset")]}
+    plc=RealPLC(m); calls=[]; memory={}; failures=[]
+    async def write(addr,payload):
+        calls.append(("write",addr));memory[addr]=tuple(payload)
+    async def read(addr,count):
+        calls.append(("read",addr))
+        return memory[addr] if addr!="D902" else (0,0)
+    plc.wire=SimpleNamespace(write_block=write,read_block=read)
+    plc.wire_failure=lambda:failures.append(True)
+    async def scenario():
+        await plc.heartbeat(10)
+        assert calls==[("write","D900")] and not getattr(plc,"write_history",[])
+        await plc.events({"serial":"ABC123"})
+        await plc.events({"fault_reset":True})
+        with pytest.raises(RuntimeError,match="mismatch"):
+            await plc.events({"pc_ack":1})
+        assert calls==[("write","D900"),("write","D7000"),("read","D7000"),
+                       ("write","M850"),("read","M850"),("write","D902"),("read","D902")]
+        serial,reset,ack=plc.write_history
+        assert serial["requested"]=="ABC123" and serial["expected"]==serial["actual"] and serial["verified"]
+        assert reset["expected"]==reset["actual"]==[True] and reset["verified"]
+        assert ack["requested"]==1 and ack["expected"]==[0,0x3F80] and ack["actual"]==[0,0] and not ack["verified"]
+        assert ack["status"]=="mismatch" and failures==[True]
+        for _ in range(55):await plc.events({"serial":"ABC123"})
+        assert len(plc.write_history)==50
     asyncio.run(scenario())

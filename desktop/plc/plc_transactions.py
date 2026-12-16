@@ -135,6 +135,7 @@ async def write_verified(transfers,write_block,read_block,*,receipts=None):
                 if not isinstance(raw,(list,tuple)) or len(raw)!=len(transfer.payload) or any(type(x) is not bool for x in raw):
                     raise ValueError("Invalid bit block readback")
                 received=tuple(raw)
+            if receipt is not None:receipt["actual"]=list(received[:16])
             if received!=transfer.payload:
                 if receipt is not None:
                     mismatches=[{"address":transfer.device+str(transfer.start+j),"expected":expected,"actual":actual}

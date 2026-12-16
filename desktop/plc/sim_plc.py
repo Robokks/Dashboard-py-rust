@@ -4,6 +4,7 @@ Raw input blocks originate in Rust. Writable D/M memory is isolated in Python.
 No network connection or physical device access exists in this adapter.
 """
 from copy import deepcopy
+from datetime import datetime,timezone
 from .tag_editor import compile_map, default_map
 from .plc_blocks import address, BlockPlan, WIDTHS
 from .plc_transactions import plan_writes, write_verified, split_address, DownloadVerificationError
@@ -230,12 +231,21 @@ class SimPLC:
         if field["type"] not in HEARTBEAT_WORD_TYPES or field["count"]!=1 or not field["address"].startswith("D"):
             raise ValueError("PC heartbeat requires scalar D INT16/UINT16/INT32/UINT32/REAL32; update legacy Boolean mapping")
         if type(value) is not int or not 0<=value<=1000:raise ValueError("PC heartbeat must be 0–1000")
-        previous=self.last_transfers
-        try:
-            guard=getattr(self,"heartbeat_guard",None)
-            if guard is None:await self.events({"pc_heartbeat":value})
-            else:await self.execute(self.prepare_events({"pc_heartbeat":value}),guard=guard)
-        finally:self.last_transfers=previous
+        # Heartbeat is the sole write-only periodic operation. SLMP still
+        # validates the write response; no follow-up register readback.
+        operations=self.prepare_events({"pc_heartbeat":value})
+        guard=getattr(self,"heartbeat_guard",None) or self.write_guard
+        if guard:guard()
+        for _,transfers in operations:
+            for transfer in transfers:
+                if guard:guard()
+                if self.wire is not None:
+                    try:await self.wire.write_block(transfer.address,transfer.payload)
+                    except Exception:
+                        if self.wire_failure:self.wire_failure()
+                        raise
+                else:
+                    self.memory.update({(transfer.device,transfer.start+i):v for i,v in enumerate(transfer.payload)})
         return True
 
     async def download(self,recipe,groups,events=None,*,before_commit=None):
@@ -243,7 +253,7 @@ class SimPLC:
         receipts=[{"group":group,"address":t.address,"count":len(t.payload),"verified":False,"status":"not_sent"}
                   for group,transfers in operations for t in transfers]
         try:
-            return await self.execute(operations, before_commit=before_commit, download_receipts=receipts)
+            return await self.execute(operations, before_commit=before_commit, download_receipts=receipts,display_values=events)
         except Exception as exc:
             if self.wire is None:
                 for receipt in receipts:
@@ -252,9 +262,42 @@ class SimPLC:
             raise DownloadVerificationError(str(exc) or type(exc).__name__,receipts) from exc
 
     async def events(self,values,*,before_commit=None):
-        return await self.execute(self.prepare_events(values), before_commit=before_commit)
+        return await self.execute(self.prepare_events(values), before_commit=before_commit,display_values=values)
 
-    async def execute(self,operations,*,before_commit=None,download_receipts=None,guard=None):
+    async def execute(self,operations,*,before_commit=None,download_receipts=None,guard=None,display_values=None):
+        # Keep detailed diagnostic receipts even for individual event writes.
+        # The public success receipt format stays compatible with existing clients.
+        operations=[(group,tuple(transfers)) for group,transfers in operations]
+        details=download_receipts if download_receipts is not None else [
+            {"group":group,"address":t.address,"count":len(t.payload),"verified":False,"status":"not_sent"}
+            for group,transfers in operations for t in transfers]
+        for receipt,t in zip(details,(t for _,transfers in operations for t in transfers)):
+            receipt.update(expected=list(t.payload[:16]),actual=None,
+                           preview_truncated=len(t.payload)>16,
+                           time=datetime.now(timezone.utc).isoformat())
+            value=(display_values or {}).get(receipt["group"])
+            if isinstance(value,(str,int,float,bool)):receipt["requested"]=value if not isinstance(value,str) else value[:100]
+        try:
+            result=await self._execute_verified(operations,before_commit=before_commit,download_receipts=details,guard=guard)
+            if download_receipts is None:
+                result=[{k:r[k] for k in ("group","address","count","verified")} for r in result]
+                self.last_transfers=result
+            return result
+        except BaseException as exc:
+            if self.wire is None:
+                for receipt in details:
+                    if receipt["verified"]:receipt.update(status="not_committed",verified=False)
+            if details and all(r["status"]=="not_sent" for r in details):
+                details[0]["error"]=str(exc) or type(exc).__name__
+                details[0]["status"]="blocked"
+            self.last_transfers=details
+            raise
+        finally:
+            # Bounded in-memory history; no heartbeat entries or disk I/O.
+            history=getattr(self,"write_history",[])
+            self.write_history=(history+deepcopy(details))[-50:]
+
+    async def _execute_verified(self,operations,*,before_commit=None,download_receipts=None,guard=None):
         guard=self.write_guard if guard is None else guard
         if guard:guard()
         if self.wire is not None:
