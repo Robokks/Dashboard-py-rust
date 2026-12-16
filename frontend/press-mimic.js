@@ -48,7 +48,7 @@ export function createPressMimic(doc,config){
             // Schematic travel only, not a measured cylinder stroke.
             const travel=state==='up'?28:0;
             lift.setAttribute('transform','translate(0 '+(-travel)+')');
-            liftRod.setAttribute('y',169-travel);
+            liftRod.setAttribute('y',197-travel);
             liftRod.setAttribute('height',4+travel);
             lift.dataset.confirmedPosition=state;
         }

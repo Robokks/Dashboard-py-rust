@@ -103,6 +103,13 @@ def main():
                     assert page.locator("#resultParameters").is_hidden()
                     assert page.locator("#rigTitle").inner_text() == "Bearing Press Test Rig"
                     assert page.locator("#pressMimic").is_visible()
+                    # Shaft ends must be on the workpiece axis in both fixture positions.
+                    geometry=page.locator("#pressMimic").evaluate("""svg => {
+                        const center=id=>{const e=svg.querySelector('#'+id);return Number(e.getAttribute('y'))+Number(e.getAttribute('height'))/2};
+                        return {body:center('workpieceBody'),left:center('fixtureLeftPort'),right:center('fixtureRightPort'),ram:center('lhRod')};
+                    }""")
+                    assert geometry["body"]==geometry["left"]==geometry["right"]
+                    assert geometry["left"]-28==geometry["ram"]
                     assert not page.locator("#legacyMimic").is_visible()
                     assert page.locator("#metrics .card").count() == 5
                     assert page.locator("body").evaluate("(el)=>el.classList.contains('light')")
