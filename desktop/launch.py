@@ -145,9 +145,17 @@ class DesktopWindow(FixedScaleWindow):
             QMessageBox.warning(self,"Access denied","Software update requires a production administrator.")
             return
         from desktop.ota_ui import UpdateDialog
+        existing=getattr(self,"_update_dialog",None)
+        if existing is not None:
+            existing.showNormal();existing.raise_();existing.activateWindow()
+            return
         dialog=UpdateDialog(self)
-        dialog.exec()
-        dialog.deleteLater()
+        self._update_dialog=dialog
+        def closed(_result):
+            self._update_dialog=None
+            dialog.deleteLater()
+        dialog.finished.connect(closed)
+        dialog.show()
 
     def open_deployment_manager(self):
         runtime=getattr(app.state,"runtime",None)
@@ -306,6 +314,8 @@ class DesktopWindow(FixedScaleWindow):
             if runtime and (runtime.telegram.get("sequence_on") or runtime.logger.status()["state"]=="recording"):
                 QMessageBox.warning(self,"Test active","Finish the active test and logging before exiting.")
                 event.ignore();return
+            update_dialog=getattr(self,"_update_dialog",None)
+            if update_dialog is not None:update_dialog.close()
             self.popup_video.clear()
             for child in list(self.children_windows):
                 child.close()

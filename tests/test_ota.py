@@ -35,3 +35,24 @@ def test_download_integrity(tmp_path, monkeypatch):
     monkeypatch.setattr(ota,"urlopen",lambda *args,**kwargs:io.BytesIO(b"corrupted"))
     with pytest.raises(ValueError):ota.download(ota.select_release(release()))
     assert not folder.exists()
+
+def test_stream_cancel_removes_partial(tmp_path,monkeypatch):
+    folder=tmp_path/"cancelled"
+    folder.mkdir()
+    monkeypatch.setattr(ota.tempfile,"mkdtemp",lambda **kwargs:str(folder))
+    stream=ota.VerifiedDownload(ota.select_release(release()))
+    stream.write(b"inst")
+    assert stream.pending.exists()
+    stream.cancel()
+    assert not folder.exists()
+
+def test_stream_rejects_oversize_and_bad_digest(tmp_path,monkeypatch):
+    folder=tmp_path/"oversize"
+    folder.mkdir()
+    monkeypatch.setattr(ota.tempfile,"mkdtemp",lambda **kwargs:str(folder))
+    stream=ota.VerifiedDownload(ota.select_release(release()))
+    with pytest.raises(ValueError,match="larger"):stream.write(b"installer-plus-extra")
+    stream.cancel()
+    assert not folder.exists()
+    with pytest.raises(ValueError,match="Invalid download source"):
+        ota.VerifiedDownload({**ota.select_release(release()),"digest":"wrong"})
