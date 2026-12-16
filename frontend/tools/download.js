@@ -63,6 +63,13 @@ $('previewCalibration').onclick=async()=>{
   for(const k of ['Index','Parameter','A (poly)','B (poly)','C (poly)','M (linear)','C (linear)','ABS','Invert'])hr.append(node('th',k));
   head.append(hr);table.append(head);
   const body=node('tbody');for(const row of data.rows){const tr=node('tr');for(const k of keys)tr.append(node('td',String(row[k])));body.append(tr)}table.append(body);out.append(table);
+  if(!data.mapping_error&&data.bindings.length){
+   out.append(node('h4','Effective PLC download values'));
+   const mapped=node('table');mapped.className='engineering-table';
+   const mh=node('thead'),mr=node('tr');
+   for(const label of ['PLC binding','Address','XLS source','Values (channel order)'])mr.append(node('th',label));mh.append(mr);mapped.append(mh);
+   const mb=node('tbody');for(const b of data.bindings){const tr=node('tr');for(const v of [b.source,b.address,b.xls_source||b.source,(b.values||[]).join(', ')])tr.append(node('td',String(v)));mb.append(tr)}mapped.append(mb);out.append(mapped);
+  }
   status.textContent=data.rows.length+' channels parsed. '+(data.mapping_error?'PLC mapping not ready: '+data.mapping_error:'PLC mapping validated; '+data.bindings.length+' configured tags. No PLC writes performed.');
  }catch(e){status.textContent=e.message}finally{button.disabled=false}
 };

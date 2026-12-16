@@ -1,6 +1,6 @@
 """Read LabVIEW tab-delimited calibration exports with an XLS extension.
 Column positions are intentional: the source repeats the SENSITIVITY heading.
-Never infer PLC addresses or reinterpret the supplied calibration numbers.
+Never infer PLC addresses. Use the configured coefficient mapping.
 """
 import csv
 import math
@@ -59,10 +59,16 @@ def read(path):
 def mapped_values(rows,mapping):
     """Explicit Source bindings: full arrays or A<n>.<field> scalars.
     The configured tag map determines integer/Boolean storage of flags.
+    If neither linear field has a PLC binding, the polynomial B/C destinations
+    receive XLS M/offset, while A retains its XLS polynomial value.
     No implicit padding, truncation, coefficient recomputation or default values.
     """
     fields=[r for r in mapping["rows"] if r["sheet"]=="Calibration"]
     if not fields:raise ValueError("No configured Calibration PLC tags")
+    linear_keys={"linear_m","linear_offset"}
+    configured_keys={(field["source"] or field["name"]).rsplit(".",1)[-1] for field in fields}
+    shared_coefficients=not (configured_keys & linear_keys)
+    effective_fields={"polynomial_b":"linear_m","polynomial_c":"linear_offset"} if shared_coefficients else {}
     result={};bindings=[];covered=set()
     for field in fields:
         source=field["source"] or field["name"]
@@ -71,12 +77,12 @@ def mapped_values(rows,mapping):
             idx=int(scalar[1]);key=scalar[2]
             if idx>=len(rows) or key not in COLUMNS or field["count"]!=1:
                 raise ValueError("Invalid scalar calibration source "+source)
-            values=[rows[idx][key]]
+            values=[rows[idx][effective_fields.get(key,key)]]
             channels=[idx]
         else:
             key=source
             if key not in COLUMNS:raise ValueError("Unmapped calibration source "+source+"; use explicit XLS field names")
-            values=[r[key] for r in rows]
+            values=[r[effective_fields.get(key,key)] for r in rows]
             channels=list(range(len(rows)))
             if field["count"]!=len(values):raise ValueError(f"{source}: file has {len(values)} channels, PLC tag count is {field['count']}")
         for channel in channels:
@@ -93,8 +99,11 @@ def mapped_values(rows,mapping):
         value=values[0] if field["count"]==1 else values
         if source in result and result[source]!=value:raise ValueError("Conflicting source binding "+source)
         result[source]=value
-        bindings.append({"source":source,"tag":field["name"],"address":field["address"],"type":kind,"count":field["count"]})
-    missing={(i,k) for i in range(len(rows)) for k in COLUMNS}-covered
+        xls_key=effective_fields.get(key,key)
+        xls_source=f"A{idx}.{xls_key}" if scalar else xls_key
+        bindings.append({"source":source,"xls_source":xls_source,"values":values,"tag":field["name"],"address":field["address"],"type":kind,"count":field["count"]})
+    required=set(COLUMNS)-linear_keys if shared_coefficients else set(COLUMNS)
+    missing={(i,k) for i in range(len(rows)) for k in required}-covered
     if missing:
         raise ValueError("Missing calibration bindings: "+", ".join(f"A{i}.{k}" for i,k in sorted(missing)[:12]))
     return result,bindings

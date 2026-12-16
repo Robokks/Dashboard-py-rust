@@ -59,3 +59,46 @@ def test_reject_bad_legacy_data():
     with pytest.raises(ValueError,match="contiguous"):parse(data.replace(b"A9\t",b"A11\t"))
     with pytest.raises(ValueError,match="non-finite"):parse(data.replace(b"0.003617",b"NaN"))
     with pytest.raises(ValueError,match="header"):parse(b"unrelated\ttext\n")
+
+
+def test_shared_polynomial_registers_use_linear_xls_coefficients(tmp_path):
+    import struct
+    rows=parse(fixture().replace(b"0.000000\t1.000000\t0.000000",b"0.125000\t8.000000\t9.000000"))
+    fields=[
+        *[{"sheet":"Calibration","name":key,"source":key,"address":f"D{2260+20*i}","type":"real32","count":10}
+          for i,key in enumerate(("polynomial_a","polynomial_b","polynomial_c"))],
+        {"sheet":"Calibration","name":"Invert","source":"invert","address":"M100","type":"boolean","count":10},
+        {"sheet":"Calibration","name":"Absolute","source":"absolute","address":"D2400","type":"uint16","count":10}]
+    mapping={"rows":fields}
+    values,bindings=mapped_values(rows,mapping)
+    assert set(values)=={"polynomial_a","polynomial_b","polynomial_c","invert","absolute"}
+    assert values["polynomial_a"]==[.125]*10
+    assert values["polynomial_b"]==[.003617]*10
+    assert values["polynomial_c"]==[0.]*9+[1.]
+    assert values["invert"]==[True]+[False]*8+[True]
+    assert values["absolute"]==[1]+[0]*8+[1]
+    assert [b["xls_source"] for b in bindings[:3]]==["polynomial_a","linear_m","linear_offset"]
+    assert bindings[1]["values"]==values["polynomial_b"]
+    # Check wire encoding at the configured PLC addresses, not hypothetical M/C registers.
+    transfers=plan_writes(fields,{r["name"]:values[r["source"]] for r in fields})
+    memory={t.device+str(t.start+i):word for t in transfers for i,word in enumerate(t.payload)}
+    def real_at(addr):
+        return struct.unpack("<f",struct.pack("<HH",memory[f"D{addr}"],memory[f"D{addr+1}"]))[0]
+    assert real_at(2260)==.125
+    assert real_at(2280)==pytest.approx(.003617)
+    assert real_at(2318)==1.
+    file=tmp_path/"T01.xls";file.write_bytes(fixture().replace(b"0.000000\t1.000000\t0.000000",b"0.125000\t8.000000\t9.000000"))
+    assert retrieve({},{"calibration":str(file)},["calibration"],mapping)["calibration"]==values
+    # An incomplete dedicated linear map must not silently switch mode.
+    partial=fields+[{"sheet":"Calibration","name":"Gain","source":"linear_m","address":"D2200","type":"real32","count":10}]
+    with pytest.raises(ValueError,match="linear_offset"):mapped_values(rows,{"rows":partial})
+    with pytest.raises(ValueError,match="polynomial_c"):mapped_values(rows,{"rows":[f for f in fields if f["source"]!="polynomial_c"]})
+    with pytest.raises(ValueError,match="count"):mapped_values(rows,{"rows":[{**fields[0],"count":9},*fields[1:]]})
+    # Equivalent scalar bindings retain channel order and distinct offsets.
+    scalar_fields=[{**f,"name":f"A{i}.{f['source']}","source":f"A{i}.{f['source']}","count":1} for f in fields for i in range(10)]
+    scalar,trace=mapped_values(rows,{"rows":scalar_fields})
+    assert scalar["A9.polynomial_c"]==1.
+    assert scalar["A0.polynomial_c"]==0.
+    assert scalar["A9.polynomial_b"]==.003617
+    assert scalar["A0.polynomial_a"]==.125
+    assert next(b for b in trace if b["source"]=="A9.polynomial_c")["xls_source"]=="A9.linear_offset"
