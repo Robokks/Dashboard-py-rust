@@ -530,24 +530,20 @@ def main():
                        !document.getElementById('clientLogo').hidden &&
                        document.getElementById('clientBrandText').hidden"""),
                        "SML Mahindra logo must replace the top-left text")
-            # The current seal-press profile maps both load words. Check that
-            # the readout matches the authoritative mapped telegram, not an
-            # old expectation that all load channels are unmapped.
-            load_keys = ("lh_servo_press_load", "rh_servo_press_load")
-            state = qa_request(view, "/api/state")
-            assert set(load_keys) <= state["telegram"]["mapped_tags"].keys(), "Default press load tags must be mapped"
-            def load_readouts_match():
-                telegram = qa_request(view, "/api/state")["telegram"]
-                expected = {key: telegram.get(key) for key in load_keys}
-                if any(value is None for value in expected.values()):
-                    return False
+            # Torque cards must consume only the actual named feedback; the
+            # default simulator does not assign these site-specific registers.
+            torque_keys=("T0_LH SERVO TORQUE","T0_RH SERVO TORQUE")
+            def torque_readouts_match():
+                telegram=qa_request(view,"/api/state")["telegram"]
+                mapped=telegram.get("mapped_tags",{})
+                expected={key:mapped.get(key,telegram.get(key,"UNMAPPED")) for key in torque_keys}
                 return evaluate(view, """Object.entries(%s).every(([key,value]) => {
-                    const card = document.querySelector('[data-key="' + key + '"]');
-                    const shown = card?.querySelector('.number')?.textContent;
-                    const text = Number.isInteger(value) ? String(value) : value.toFixed(2);
-                    return card?.lastElementChild.textContent === 'N' && shown === text;
+                    const card=document.querySelector('[data-key="' + key + '"]');
+                    const text=typeof value==='number'?(Number.isInteger(value)?String(value):value.toFixed(2)):value==='UNMAPPED'?'UNMAPPED':'INVALID';
+                    return card?.querySelector('.number')?.textContent===text;
                 })""" % json.dumps(expected))
-            wait_until(load_readouts_match, "Mapped servo load readouts must match live telegram values in N")
+            wait_until(torque_readouts_match,"Servo torque readouts must match exact live tags or explicitly show UNMAPPED")
+            assert evaluate(view,"!document.querySelector('#metrics [data-key=lh_servo_press_load], #metrics [data-key=rh_servo_press_load]')")
             assert evaluate(view, """document.querySelector('#pressTower [data-lamp="idle"]')
                        .getAttribute('aria-current') === 'true'"""), "Idle telegram must light Machine Idle"
             assert evaluate(view, "document.querySelector('#metrics [data-key=elapsed_ms]') === null")

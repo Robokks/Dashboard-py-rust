@@ -128,6 +128,16 @@
       "id": "rh_servo_velocity",
       "label": "RH servo velocity",
       "unit": "mm/s"
+    },
+    {
+      "id": "T0_LH SERVO TORQUE",
+      "label": "LH Servo Torque",
+      "unit": ""
+    },
+    {
+      "id": "T0_RH SERVO TORQUE",
+      "label": "RH Servo Torque",
+      "unit": ""
     }
   ],
   "details": [
@@ -206,9 +216,9 @@
   ],
   "overview": [
     "lh_servo_position",
-    "lh_servo_press_load",
+    "T0_LH SERVO TORQUE",
     "rh_servo_position",
-    "rh_servo_press_load",
+    "T0_RH SERVO TORQUE",
     "cycle_time_ms"
   ],
   "overview_io": {

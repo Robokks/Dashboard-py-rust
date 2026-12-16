@@ -14,6 +14,24 @@ def profile_source(root: Path, name: str) -> Path:
     return restored if restored.is_file() else root / "config" / "profiles" / (name + ".json")
 
 
+def apply_seal_press_torque_overview(profile):
+    """Upgrade only the SML overview cards, including restored profile definitions."""
+    if profile.get("id")!="seal-press-demo":return
+    replacements={
+        "lh_servo_press_load":{"id":"T0_LH SERVO TORQUE","label":"LH Servo Torque","unit":""},
+        "rh_servo_press_load":{"id":"T0_RH SERVO TORQUE","label":"RH Servo Torque","unit":""},
+    }
+    overview=profile.get("overview")
+    if not isinstance(overview,list):return
+    known={tag["id"] for tag in profile["tags"]}
+    for old,tag in replacements.items():
+        if old in overview:
+            if tag["id"] not in known:
+                profile["tags"].append(dict(tag))
+                known.add(tag["id"])
+            profile["overview"]=[tag["id"] if key==old else key for key in profile["overview"]]
+
+
 def load_profile(root: Path, name: str | None = None) -> dict:
     """Validate the profile before any engine or data store starts."""
     name = name or os.getenv("DASHBOARD_PROFILE", "seal-press-demo")
@@ -33,6 +51,7 @@ def load_profile(root: Path, name: str | None = None) -> dict:
                 or not isinstance(logo["alt"], str) or not logo["alt"].strip()):
             raise ValueError("Invalid client logo")
     tags = profile["tags"]
+    apply_seal_press_torque_overview(profile)
     ids = {t["id"] for t in tags}
     if len(ids) != len(tags) or not all(isinstance(t["id"],str) and isinstance(t["label"],str) and isinstance(t["unit"],str) for t in tags):
         raise ValueError("Invalid or duplicate tag")

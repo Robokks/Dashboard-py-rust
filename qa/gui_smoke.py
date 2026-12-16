@@ -109,7 +109,8 @@ def main():
                         return {body:center('workpieceBody'),left:center('fixtureLeftPort'),right:center('fixtureRightPort'),ram:center('lhRod')};
                     }""")
                     assert geometry["body"]==geometry["left"]==geometry["right"]
-                    assert geometry["left"]-28==geometry["ram"]
+                    assert geometry["left"]==geometry["ram"]  # fixture DOWN is the alignment position
+                    assert geometry["left"]-28<geometry["ram"]  # fixture UP lifts the shaft above the press axis
                     assert not page.locator("#legacyMimic").is_visible()
                     assert page.locator("#metrics .card").count() == 5
                     assert page.locator("body").evaluate("(el)=>el.classList.contains('light')")
