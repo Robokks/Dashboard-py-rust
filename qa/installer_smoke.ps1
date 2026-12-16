@@ -23,8 +23,12 @@ function Test-Candidate([string]$name) {
 }
 Install-Candidate
 Test-Candidate 'installed-first'
-$updater = Start-Process -FilePath (Join-Path $install 'SoftwareUpdater/SoftwareUpdater.exe') -ArgumentList '--self-test' -Wait -PassThru
-if ($updater.ExitCode -ne 0) { throw 'Standalone updater self-test failed' }
+$updaterPath = Join-Path $install 'SoftwareUpdater/SoftwareUpdater.exe'
+if (!(Test-Path -LiteralPath $updaterPath)) { throw 'Standalone updater executable missing' }
+if ($env:DASHBOARD_SKIP_GUI -ne 'true') {
+    $updater = Start-Process -FilePath $updaterPath -ArgumentList '--self-test' -Wait -PassThru
+    if ($updater.ExitCode -ne 0) { throw 'Standalone updater self-test failed' }
+}
 Install-Candidate
 Test-Candidate 'installed-upgrade'
 if ((Get-Content $sentinel -Raw).Trim() -ne '{"preserve":true}') { throw 'Project data changed during upgrade' }
