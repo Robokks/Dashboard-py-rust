@@ -59,7 +59,42 @@ function values(id,data){const body=document.createDocumentFragment();for(const 
 function card(name,state,number,detail,kind){const box=node('article');box.className='card engine-card';const label=node('span',state);label.className='diag-status';label.dataset.state=kind;const n=node('strong',number);n.className='engine-number';box.append(node('span',name),label,n,node('small',detail));return box}
 function meter(name,pct){const b=node('div');b.className='resource-meter';const title=node('div');title.append(node('span',name),node('strong',Number.isFinite(pct)?num(pct,1)+'%':'—'));const track=node('div');track.className='meter-track';const fill=node('div');fill.style.width=(Number.isFinite(pct)?Math.min(100,Math.max(0,pct)):0)+'%';track.append(fill);b.append(title,track);return b}
 function chart(){if(view!=='overview')return;const c=$('timingChart'),w=c.clientWidth,h=c.clientHeight;if(!w||!h)return;const dpi=window.devicePixelRatio||1;c.width=Math.round(w*dpi);c.height=Math.round(h*dpi);const ctx=c.getContext('2d');ctx.scale(dpi,dpi);const css=getComputedStyle(document.body),left=48,right=w-12,top=12,bottom=h-25;const max=Math.ceil(Math.max(10,...history.flat().filter(Number.isFinite))/10)*10;ctx.font='11px Segoe UI';ctx.fillStyle=css.getPropertyValue('--muted');ctx.strokeStyle=css.getPropertyValue('--line');ctx.textAlign='right';for(let i=0;i<=4;i++){const y=bottom-(bottom-top)*i/4;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillText(num(max*i/4,1),left-7,y+4)}ctx.textAlign='left';ctx.fillText('ms',3,10);ctx.fillText('−60 s',left,bottom+17);ctx.textAlign='right';ctx.fillText('Now',right,bottom+17);for(let s=0;s<3;s++){ctx.beginPath();ctx.strokeStyle=['#2589ce','#d97706','#8795a5'][s];ctx.lineWidth=s===2?1:2;ctx.setLineDash(s===2?[5,4]:[]);let active=false;history.forEach((a,i)=>{const v=a[s];if(!Number.isFinite(v)){active=false;return}const x=right-(history.length-1-i)*(right-left)/59,y=bottom-Math.max(0,v)/max*(bottom-top);if(active)ctx.lineTo(x,y);else ctx.moveTo(x,y);active=true});ctx.stroke()}ctx.setLineDash([])}
-let scannerBaseline=null;
+let scannerBaseline=null,lastModelScan=null,modelRequest=0;
+const wordPreview=words=>Array.isArray(words)?words.map(v=>typeof v==='boolean'?(v?'TRUE':'FALSE'):'0x'+Number(v).toString(16).toUpperCase().padStart(4,'0')).join(' '):'—';
+function clearModelPreview(){
+    modelRequest++;
+    $('modelVerifyStatus').textContent='WAITING FOR VERIFICATION';$('modelVerifyStatus').dataset.state='neutral';
+    $('modelVerifyMessage').textContent='';values('modelVerifyDetails',[]);rows('modelVerifyFields',[]);
+}
+async function verifyModel(serial){
+    const request=++modelRequest;
+    $('modelVerifyStatus').textContent='CHECKING';$('modelVerifyStatus').dataset.state='neutral';
+    $('modelVerifyMessage').textContent='';values('modelVerifyDetails',[]);rows('modelVerifyFields',[]);
+    try{
+        const p=await api('/api/diagnostics/barcode-model?serial='+encodeURIComponent(serial));
+        if(request!==modelRequest)return;
+        const status=$('modelVerifyStatus'),matched=p.status==='matched';
+        status.textContent=matched?(p.enabled?'MATCHED — PREVIEW':'MATCHED — AUTO DOWNLOAD DISABLED'):p.status.replaceAll('_',' ').toUpperCase();
+        status.dataset.state=matched?(p.enabled?'ok':'neutral'):'error';
+        values('modelVerifyDetails',[
+            ['Test serial',p.serial],['Extracted master key',p.master_key],['Serial extraction',p.serial_length?'Start '+p.serial_start+' / length '+p.serial_length:'Full serial'],
+            ['Matched model',p.model],['Configured model number',p.model_no],['Saved drive program',p.program],['Numeric drive program',p.program_value],
+            ['Model PLC address',p.mapping?.model_no?.address],['Drive program PLC address',p.mapping?.drive_program_no?.address],['Automatic model download',p.enabled?'Enabled':'Disabled']]);
+        $('modelVerifyMessage').textContent=p.message+(p.enabled?'':' · Automatic transfer is disabled; this is only a hypothetical preview.');
+        rows('modelVerifyFields',(p.fields??[]).map(f=>[f.source,f.address,f.value,wordPreview(f.words)]));
+    }catch(e){
+        if(request!==modelRequest)return;
+        $('modelVerifyStatus').textContent='VERIFICATION UNAVAILABLE';$('modelVerifyStatus').dataset.state='error';$('modelVerifyMessage').textContent=e.message;
+    }
+}
+function renderModelHistory(d){
+    const entries=(d.write_verification_history??[]).filter(r=>['serial','model_no','drive_program_no'].includes(r.group)||(r.group==='pc_ack'&&r.requested===1)).slice(-16).reverse();
+    rows('modelVerifyHistory',entries.map(r=>[r.time?new Date(r.time).toLocaleString():'—',r.group,r.address,r.requested,wordPreview(r.expected)+(r.preview_truncated?' …':''),wordPreview(r.actual)+(r.preview_truncated?' …':''),(r.verified?'VERIFIED':(r.status??'not verified').replaceAll('_',' ').toUpperCase())+(r.error?' · '+r.error:'')]));
+}
+$('modelVerifyRun').onclick=()=>verifyModel($('modelVerifySerial').value.trim());
+$('modelVerifySerial').oninput=clearModelPreview;
+$('modelVerifySerial').onkeydown=e=>{if(e.key==='Enter'&&!$('modelVerifyRun').disabled){e.preventDefault();$('modelVerifyRun').click()}};
+
 function renderScanner(){
     const d=latest||{},b=d.barcode_scanner||{},status=$('scannerHealth');
     const connected=online&&b.connected===true;
@@ -72,21 +107,25 @@ function renderScanner(){
     const usable=online&&!paused&&!running&&connected&&b.enabled!==false;
     $('scannerHint').textContent=!online?'Display stream disconnected.':paused?'Resume the display to check the scanner.':running?'Production sequence or barcode request active. Do not scan the test sample.':!d.read_healthy?'PLC offline. Scanner-only test is available; physically ensure the machine is stopped before scanning.':'Scan the sample barcode while the machine is idle. No diagnostic scan is sent to the PLC.';
     $('scannerNewTest').disabled=!usable;
+    $('modelVerifyRun').disabled=!online||paused||running;
+    $('modelVerifySerial').disabled=!online||paused||running;
+    renderModelHistory(d);
     values('scannerConnection',[['COM port',b.port],['Baud rate',b.baud],['Parity',b.parity],['Stop bits',b.stopbits],['Data bits',b.bytesize],['DTR',connected?(b.dtr_applied===true?'Asserted':b.dtr_applied===false?'Deasserted':'Not applied'):(b.dtr?'Enabled · port closed':'Disabled · port closed')],['RTS',connected?(b.rts_applied===true?'Asserted':b.rts_applied===false?'Deasserted':'Not applied'):(b.rts?'Enabled · port closed':'Disabled · port closed')]]);
     values('scannerStats',[['Received bytes',b.rx_bytes],['Valid frames',b.scan_count],['Idle test scans',b.idle_scan_count],['Invalid frames',b.invalid_frames],['Queue drops',b.dropped],['Last byte',fmt(b.last_rx_at)]]);
     if(scannerBaseline===null||b.idle_scan_count<scannerBaseline)scannerBaseline=b.idle_scan_count??0;
     const fresh=(b.idle_scan_count??0)>scannerBaseline&&!!b.last_idle_scan;
     $('scannerValue').textContent=fresh?b.last_idle_scan:'No new test barcode received';
+    if(usable&&fresh&&lastModelScan!==b.idle_scan_count){lastModelScan=b.idle_scan_count;$('modelVerifySerial').value=b.last_idle_scan;verifyModel(b.last_idle_scan)}
     $('scannerTime').textContent=fresh?'Received: '+fmt(b.last_idle_scan_at)+' · '+(b.last_idle_framing||'Unknown framing'):'Expected: 123456789012';
     $('scannerRawAscii').textContent=online&&!running?(b.raw_idle_ascii||'No bytes received'):'Unavailable during production or disconnected display';
     $('scannerRawHex').textContent=online&&!running?(b.raw_idle_hex||'—'):'—';
     const result=$('scannerResult');
     const pass=fresh&&b.last_idle_scan==='123456789012';
-    result.textContent=!usable?'TEST NOT READY':!fresh?'WAITING FOR SCAN':pass?(b.last_idle_framing==='CR/LF'?'PASS — SAMPLE MATCH':'PASS — SAMPLE MATCH (NO CR/LF)'):'RECEIVED — SAMPLE MISMATCH';
-    result.dataset.state=usable&&fresh?(pass?'ok':'error'):'neutral';
-    $('scannerError').textContent=b.error||(fresh&&b.last_idle_framing!=='CR/LF'?'Scanner data is readable. Configure a CR or LF suffix for production scans.':'');
+    result.textContent=!usable?'TEST NOT READY':!fresh?'WAITING FOR SCAN':pass?(b.last_idle_framing==='CR/LF'?'PASS — SAMPLE MATCH':'PASS — SAMPLE MATCH (NO CR/LF)'):'RECEIVED — CUSTOM BARCODE';
+    result.dataset.state=usable&&fresh?'ok':'neutral';
+    $('scannerError').textContent=b.error||(fresh&&b.last_idle_framing!=='CR/LF'?'Scanner data received using supported idle-gap framing.':'');
 }
-$('scannerNewTest').onclick=()=>{scannerBaseline=latest?.barcode_scanner?.idle_scan_count??0;renderScanner()};
+$('scannerNewTest').onclick=()=>{scannerBaseline=latest?.barcode_scanner?.idle_scan_count??0;lastModelScan=null;$('modelVerifySerial').value='';clearModelPreview();renderScanner()};
 function render(){if(view==='barcodeScanner'){renderScanner();return}if(view==='telegramData'){renderTelegram();return}if(!latest)return;const d=latest,m=d.probes?.metrics??{},r=d.resources??{},l=d.logger??{},b=d.barcode_scanner??{},s=d.telegram??{};if(view==='overview'){
 $('engineCards').replaceChildren(card('PLC engine',plcHealth(d),num(d.poll_interval_ms,1)+' ms','Actual polling interval',d.read_healthy?'ok':d.tcp_connected?'neutral':'error'),card('Database',d.database_error?'Error':m.Database?.count?'Observed':'Idle',num(m.Database?.mean_ms)+' ms','Mean execution',d.database_error?'error':'neutral'),card('Display','Streaming',num(m.Display?.mean_ms)+' ms','Mean stream execution','ok'),card('Datalogger',l.error?'Error':l.state??'Waiting',num(l.written,0),'Samples written',l.error?'error':l.state==='recording'?'ok':'neutral'));
 $('meters').replaceChildren(meter('CPU usage',r.system_cpu),meter('RAM usage',r.system_ram),meter('Disk usage',r.disk_total>0&&Number.isFinite(r.disk_free)?100*(1-r.disk_free/r.disk_total):null));
@@ -105,7 +144,7 @@ if(!receipts.length){const tr=node('tr'),td=node('td','No operational writes rec
 }else if(view==='telegramData'){renderTelegram()
 }else if(view==='trace')rows('events',(d.probes?.events??[]).slice(-50).reverse().map(e=>[e.engine,e.point,num(e.ms),e.error??'Completed',e.tracking_id]))}
 function connection(){const el=$('connectionState');el.textContent=!online?'Connection lost · stale data':paused?'Paused · snapshot':'Live stream';el.dataset.state=!online?'error':paused?'neutral':'ok'}
-for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>{view=b.dataset.view;for(const x of document.querySelectorAll('[data-view]'))x.setAttribute('aria-current',String(x===b));for(const id of ['overview','communication','telegramData','barcodeScanner','trace','rawTCP'])$(id).hidden=id!==view;raw.visible(view==='rawTCP');if(view==='telegramData')loadTelegramMap();if(view==='barcodeScanner')scannerBaseline=latest?.barcode_scanner?.idle_scan_count??0;render()};
+for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>{view=b.dataset.view;for(const x of document.querySelectorAll('[data-view]'))x.setAttribute('aria-current',String(x===b));for(const id of ['overview','communication','telegramData','barcodeScanner','trace','rawTCP'])$(id).hidden=id!==view;raw.visible(view==='rawTCP');if(view==='telegramData')loadTelegramMap();if(view==='barcodeScanner'){scannerBaseline=latest?.barcode_scanner?.idle_scan_count??0;lastModelScan=null;$('modelVerifySerial').value='';clearModelPreview()}render()};
 $('filter').oninput=render;$('telegramGroup').onchange=render;$('telegramFormat').onchange=render;
 $('pauseDiag').onclick=()=>{paused=!paused;$('pauseDiag').textContent=paused?'Resume display':'Pause display';$('pauseDiag').setAttribute('aria-pressed',String(paused));if(!paused){history.length=0;last=0}connection();render()};
 window.addEventListener('storage',()=>{applyTheme();chart()});window.addEventListener('resize',chart);

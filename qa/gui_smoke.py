@@ -408,6 +408,11 @@ def main():
                             child.wait_for_function("document.getElementById('scannerHealth').textContent.includes('COM PORT NOT CONFIGURED')")
                             assert child.locator("#scannerResult").inner_text()=="TEST NOT READY"
                             assert child.locator("#scannerNewTest").is_disabled()
+                            child.locator("#modelVerifySerial").fill("QA123")
+                            child.locator("#modelVerifyRun").click()
+                            child.wait_for_function("!['CHECKING','WAITING FOR VERIFICATION'].includes(document.getElementById('modelVerifyStatus').textContent)")
+                            assert child.locator("#modelVerifyFields").count()==1
+                            assert child.locator("#modelVerifyHistory").count()==1
                             child.screenshot(path=str(output / "diagnostics-barcode.png"))
                             child.locator('[data-view="communication"]').click()
                             assert child.locator("#groupQuality").is_visible()

@@ -1050,6 +1050,17 @@ async def logout(request:Request,response:Response):
 @app.get("/api/state")
 async def state(user=Depends(require("view"))):return app.state.runtime.state()
 
+@app.get("/api/diagnostics/barcode-model")
+async def barcode_model_diagnostic(serial:str,user=Depends(require("view"))):
+    """Read-only model lookup and payload preview. No scanner queue or PLC I/O."""
+    r=app.state.runtime
+    try:
+        return model_catalog.diagnostic_preview(r.models.read(),serial,r.settings.value["barcode"],
+            r.sim_plc.mapping,r.sim_plc.prepare_events,
+            ack_required=not r.plc_reset_mode() or r.plc_reset_ack_mode())
+    except (ValueError,RuntimeError,OSError,KeyError) as exc:
+        raise HTTPException(409,str(exc)) from exc
+
 @app.get("/api/diagnostics/telegram-map")
 async def telegram_diagnostic_map(user=Depends(require("view"))):
     """Describe the running acquisition map, not an unsaved editor draft."""

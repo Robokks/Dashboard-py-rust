@@ -131,3 +131,35 @@ def test_recipe_alias_and_legacy_profile_excludes_selected_model_fields():
     operations=plc.prepare({"profile":{"model_no":99,"prg_no":98,"other":7}},["profile"],events=events)+plc.prepare_events(events)
     assert [(group,transfer.address) for group,transfers in operations for transfer in transfers]==[("profile","D4004"),("model_no","D4000"),("drive_program_no","D4002")]
     assert [transfer.payload for _,transfers in operations for transfer in transfers]==[(0,0x40e0),(0,0x4130),(0,0x4040)]
+
+
+def test_diagnostic_model_preview_uses_production_match_and_never_writes():
+    from desktop.configuration.model_catalog import diagnostic_preview
+    from desktop.plc.real_slmp import RealPLC
+    from types import SimpleNamespace
+    mapping={"blocks":{"telegram":{"array_address":"D100[1]","word_order":"low_first"}},"rows":[
+        dict(sheet="PCWrite",name="Serial",address="D7000",type="string",count=8,source="serial"),
+        dict(sheet="Recipe",name="Model",address="D4000",type="real32",count=1,source="model_no"),
+        dict(sheet="Recipe",name="Program",address="D4002",type="real32",count=1,source="prg_no"),
+        dict(sheet="PCWrite",name="ACK",address="D902",type="real32",count=1,source="pc_ack")]}
+    plc=RealPLC(mapping)
+    def forbidden(*args):raise AssertionError("Diagnostic must not access PLC")
+    plc.wire=SimpleNamespace(write_block=forbidden,read_block=forbidden)
+    value={"models":[{**row(),"preferred":"Test 11"}],"write_to_plc":True,"selected":None}
+    barcode={"serial_start":2,"serial_length":2}
+    preview=lambda serial,config=value,**kw:diagnostic_preview(config,serial,barcode,mapping,plc.prepare_events,**kw)
+    p=preview("XXAB1")
+    assert p["status"]=="matched" and p["master_key"]=="AB"
+    assert p["model"]=="Model A" and p["model_no"]==11 and p["program"]=="Test 11" and p["program_value"]==3
+    assert [(f["source"],f["address"],f["value"]) for f in p["fields"]]==[("serial","D7000","XXAB1"),("model_no","D4000",11),("drive_program_no","D4002",3),("pc_ack","D902",1)]
+    assert p["fields"][2]["words"]==[0,0x4040]
+    assert preview("XXAB1",ack_required=False)["fields"][-1]["source"]=="drive_program_no"
+    rejected=preview("XXZZ1")
+    assert rejected["status"]=="rejected" and rejected["master_key"]=="ZZ"
+    assert [(f["source"],f["value"]) for f in rejected["fields"]]==[("serial","XXZZ1"),("model_no",-1)]
+    assert rejected["fields"][-1]["words"]==[0,0xbf80]
+    missing=preview("XXAB1",{**value,"models":[row()]})
+    assert missing["status"]=="rejected" and missing["model"]=="Model A" and missing["program"] is None
+    assert preview("XXAB1",{**value,"write_to_plc":False})["enabled"] is False
+    assert preview("XXAB123456789")["status"]=="mapping_error"
+    assert not getattr(plc,"write_history",[]) and plc.memory=={}

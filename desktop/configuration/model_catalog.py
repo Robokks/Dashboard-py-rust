@@ -61,20 +61,27 @@ class BarcodeRejected(ValueError):
     """A valid scanned serial has no usable model/program selection."""
 
 
-def match_serial(value,serial,barcode=None):
-    if not value["write_to_plc"]:return None
-    # Reuse the existing barcode master serial_start/serial_length semantics.
+def master_key(serial,barcode=None):
+    # Shared serial extraction for production and diagnostic preview.
     barcode=barcode or {}
     start=barcode.get("serial_start",0);length=barcode.get("serial_length",0)
     if length:
         if len(serial)<start+length:raise BarcodeRejected("Serial too short for barcode master extraction")
-        key=serial[start:start+length]
-    else:key=serial
-    matches=[item for item in value["models"] if item["pattern"].casefold()==key.casefold()]
+        return serial[start:start+length]
+    return serial
+
+
+def model_for_key(models,key):
+    matches=[item for item in models if item["pattern"].casefold()==key.casefold()]
     if len(matches)!=1:raise BarcodeRejected("No model matches barcode master key "+key if not matches else "Barcode master key matches multiple models")
-    model=matches[0]
+    return matches[0]
+
+
+def match_serial(value,serial,barcode=None):
+    if not value["write_to_plc"]:return None
+    model=model_for_key(value["models"],master_key(serial,barcode))
     if model["preferred"] is None:raise BarcodeRejected("Select a drive program for model "+model["name"]+" before scanning")
-    return selection(matches,model["name"],model["preferred"])
+    return selection([model],model["name"],model["preferred"])
 
 def plc_values(selected,mapping):
     require_bindings(mapping)
@@ -154,3 +161,40 @@ def legacy_profile_required(mapping,events):
     owned=recipe_owned_sources(mapping,events)
     fields={r["source"] or r["name"] for r in mapping["rows"] if r["sheet"]=="Recipe"}
     return not owned or bool(fields-owned)
+
+
+def diagnostic_preview(value,serial,barcode,mapping,prepare_events,*,ack_required=True):
+    """Pure verification only: encode expected operations, never execute them."""
+    result={"serial":serial,"master_key":None,"enabled":value["write_to_plc"],
+            "model":None,"model_no":None,"program":None,"program_value":None,
+            "status":"waiting","message":"","fields":[],"mapping":bindings(mapping),
+            "serial_start":barcode.get("serial_start",0),"serial_length":barcode.get("serial_length",0),
+            "ack_required":ack_required}
+    if not isinstance(serial,str) or not serial.strip() or len(serial)>100 or any(ord(x)<32 or ord(x)==127 for x in serial):
+        result.update(status="invalid",message="Enter or scan a valid serial (1–100 characters)")
+        return result
+    serial=serial.strip();result["serial"]=serial
+    selected=None
+    try:
+        key=master_key(serial,barcode);result["master_key"]=key
+        model=model_for_key(value["models"],key)
+        result.update(model=model["name"],model_no=model["model_no"])
+        selected=match_serial({**value,"write_to_plc":True},serial,barcode)
+        result.update(program=selected["program"],program_value=selected["program_value"],
+                      status="matched",message="Model and saved drive program matched")
+    except BarcodeRejected as exc:
+        result.update(status="rejected",message=str(exc))
+    events={"serial":serial}
+    if selected:events.update({MODEL_BINDING:selected["model_no"],PROGRAM_BINDING:selected["program_value"]})
+    else:events[MODEL_BINDING]=-1
+    if selected and ack_required:events["pc_ack"]=1
+    try:
+        require_bindings(mapping)
+        operations=prepare_events(events)
+        if {group for group,_ in operations}!=set(events):raise ValueError("Missing serial, model/program or acknowledgement mapping")
+        for group,transfers in operations:
+            for transfer in transfers:
+                result["fields"].append({"source":group,"address":transfer.address,"value":events[group],"words":list(transfer.payload)})
+    except (ValueError,RuntimeError) as exc:
+        result.update(status="mapping_error",message=str(exc),fields=[])
+    return result
