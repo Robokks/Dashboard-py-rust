@@ -771,3 +771,29 @@ def test_stopped_sequence_retains_master_until_final_datalog(monkeypatch):
         await r.finalize_stopped_sequence(r.telegram,False)
         assert finished==["ABORT"]
     asyncio.run(scenario())
+
+
+def test_display_identity_clears_once_only_on_sequence_on_step_zero():
+    from desktop.app import Runtime
+    r=Runtime.__new__(Runtime);r.read_healthy=lambda:True
+    r.test={"id":"active-report","serial":"AB123","repeat_no":4}
+    r.set_component_identity(("AB123","","Model A"),{"model_no":11})
+    r.update_identity_master(r.test)
+    assert r.component_identity["serial"]=="AB123" and r.component_identity["repeat_no"]==4
+    r.observe_identity_reset({"connected":True,"sequence_on":True,"step":130})
+    r.observe_identity_reset({"connected":True,"sequence_on":False,"step":0})
+    assert r.component_identity["model_no"]==11 and r.test["id"]=="active-report"
+    r.observe_identity_reset({"connected":True,"sequence_on":True,"step":0})
+    assert r.component_identity=={} and r.test["id"]=="active-report"
+    r.update_identity_master(r.test)
+    assert r.component_identity=={}
+    r.set_component_identity(("CD987","","Model B"),{"model_no":22})
+    r.observe_identity_reset({"connected":True,"sequence_on":True,"step":0})
+    assert r.component_identity["serial"]=="CD987"
+    r.observe_identity_reset({"connected":True,"sequence_on":True,"step":1})
+    r.read_healthy=lambda:False
+    r.observe_identity_reset({"connected":True,"sequence_on":True,"step":0})
+    assert r.component_identity["serial"]=="CD987"
+    r.read_healthy=lambda:True
+    r.observe_identity_reset({"connected":True,"sequence_on":True,"step":0})
+    assert not r.component_identity and r.test["id"]=="active-report"
