@@ -60,7 +60,13 @@ def read_workbook(data, wanted):
     raise ValueError("Select an Excel .xls or .xlsx workbook")
 
 def select_sheets(names,wanted):
-    matches=[n for n in names if normal(n)==normal(wanted)]
+    aliases={"SystemSetup":{"systemsetup"},
+             "TripLimits":{"triplimits"},"Recipe":{"recipe","profilerecipe","profile"},
+             "PCWrite":{"pcwrite","plcwrite"},"DI":{"di","digitalinputs","digitalinputsdi"},
+             "DO":{"do","digitaloutputs","digitaloutputsdo"},"AI":{"ai","analoginputs","analoginputsai"},
+             "AO":{"ao","analogoutputs","analogoutputsao"},"Fault":{"fault","faults","faultarray"}}
+    keys=aliases.get(wanted,{normal(wanted).replace("_","")})
+    matches=[n for n in names if normal(n).replace("_","") in keys]
     if len(matches)!=1:
         others=[n for n in names if normal(n)!="readblocks"]
         if len(others)==1:matches=others
