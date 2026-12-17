@@ -75,7 +75,7 @@ class Runtime:
     def datalog_available(self,telegram):
         """Final report requests may arrive during fault/abort or after sequence-off."""
         return (telegram.get("connected") is True and telegram.get("pc_command")==6
-                and telegram.get("bench_status") in (0,1,2) and telegram.get("sequence_on") in (True,False) and bool(self.test)
+                and telegram.get("bench_status") in (0,1,2) and telegram.get("sequence_on") in (True,False)
                 and not (getattr(self,"sequence_end_deadline",None) is not None and telegram.get("sequence_on") is True))
 
     def datalog_block_reason(self, telegram):
@@ -90,10 +90,7 @@ class Runtime:
             if status=="completed":return None
             if status=="failed":return self.command_error or "Data log failed; inspect the event trace before retrying"
             if status=="waiting_zero":
-                return ("Data log blocked: no active master record; PLC command was not armed (waiting for zero)"
-                        if not self.test else "Data log blocked: PLC command was not armed (waiting for zero)")
-        if not self.test:return "Data log blocked: no active master record; complete barcode and timestamp registration"
-        if not self.sequence_actor:return "Data log blocked: no production operator associated with this sequence"
+                return "Data log blocked: PLC command was not armed (waiting for zero)"
         if not self.datalog_available(telegram):return "Data log blocked: sequence state is unavailable or belongs to a new cycle"
         return None
 
@@ -405,7 +402,7 @@ class Runtime:
                     continue
             elif isinstance(self.command_error,str) and self.command_error.startswith("Data log blocked:"):
                 self.command_error=None
-            if not self.auto_commands or not self.sequence_actor or not self.writes_enabled():continue
+            if not self.auto_commands or not self.writes_enabled() or (cmd!=6 and not self.sequence_actor):continue
             if cmd==6:
                 if not self.datalog_available(s):continue
             elif not s.get("connected") or not s.get("sequence_on") or s.get("bench_status") in (2,3):continue
@@ -423,11 +420,11 @@ class Runtime:
                 if workflow["scan_order"]=="part_serial" and not self.scan_fields.get("part"):continue
                 action={"action":"barcode","occurrence":self.barcode_occurrence,**self.scan_fields}
             elif cmd==2 and self.barcode:action={"action":"timestamp"}
-            elif cmd==6 and self.test:action={"action":"datalog"}
+            elif cmd==6:action={"action":"datalog"}
             else:continue
             if cmd==1:action["scan_attempt"]=key[4]
             try:
-                await self.action(action,self.sequence_actor)
+                await self.action(action,self.sequence_actor or "system")
                 self.command_error=None
             except model_catalog.BarcodeRejected:
                 continue  # rejected serial already verified; await a fresh scan or manual entry
@@ -694,9 +691,7 @@ class Runtime:
                             else:
                                 await self.register_timestamp(actor,token=token,operator=operator)
                         else:
-                            if not self.test:raise ValueError("Master record required")
-                            report_data=self.sim_plc.report(s)
-                            await self.db(self.store.report,self.key(),self.test["id"],{**s,"report_data":report_data,"report_sources":press_reports.capture(report_data,getattr(self.sim_plc,"mapping",{}))})
+                            await self.save_datalog_report(request[0],s,actor,operator=operator)
                         # Preparation and DB commit are complete. ACK retries must not
                         # repeat the download, scanner transfer or report commit.
                         if not plc_reset:self.pending_ack=request
@@ -778,6 +773,27 @@ class Runtime:
                     self.test=None;self.barcode=None;self.pending_ack=None;self.sequence_end_deadline=None
                 if name=="fault":self.barcode=None;self.pending_ack=None
             else:raise ValueError("Unsupported simulator action")
+    async def save_datalog_report(self,key,snapshot,actor,*,operator=None):
+        """Save actual report values; an unidentified cycle gets its own closed master."""
+        report_data=self.sim_plc.report(snapshot)
+        if self.real and not report_data:raise ValueError("Report tags not mapped; data log not saved")
+        payload={**snapshot,"report_data":report_data,"report_sources":press_reports.capture(report_data,getattr(self.sim_plc,"mapping",{}))}
+        master=self.test
+        if master is not None:
+            await self.db(self.store.report,key,master["id"],payload)
+            return
+        # Keep the dummy separate from the active component and the regular TDMS
+        # logger. A stable synthetic serial + registration key deduplicates retries.
+        dummy_serial="DUMMY-"+uuid.uuid5(uuid.NAMESPACE_URL,key).hex
+        master=await self.register_master(key+":dummy-master",(dummy_serial,"UNASSIGNED","UNASSIGNED"),actor,operator=operator)
+        payload["master_log_type"]="dummy"
+        payload["master_log_reason"]="No active master record at data-log request"
+        await self.db(self.store.report,key,master["id"],payload)
+        # Finish only this synthetic master, without clearing live identity or
+        # touching any actual component's master. ACK remains in action().
+        await self.db(self.finish_test_record,master["id"])
+        self.audit.add(actor,"dummy data log saved",{"record_id":master["id"],"serial":dummy_serial,"request":key})
+
     async def register_master(self,key,component,actor,*,operator=None):
         selected=self.sequence_operator or ({**operator,"account":actor} if operator else self.operator_context if self.operator_context and self.operator_context.get("account")==actor else None)
         name=selected["name"] if selected else self.sequence_actor or actor
