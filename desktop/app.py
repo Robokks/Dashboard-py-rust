@@ -140,6 +140,7 @@ class Runtime:
         self.display_config=DisplayConfig(folder("display"),self.profile,parameter_catalog(self.profile,self.sim_plc.mapping,real=self.real))
         self.sim_plc.write_guard=self.require_healthy_read
         self.sim_plc.heartbeat_guard=self.require_communication_write
+        if self.real:self.sim_plc.ack_consumed_verifier=self.verify_consumed_ack
         if self.virtual:
             port=connection["slmp"]["port"]
             self.transport=RealTransport(connection["slmp"]["ip"],port,connection["timeout_ms"]/1000) if self.real else VirtualTransport("127.0.0.1",port,connection["timeout_ms"]/1000)
@@ -705,7 +706,9 @@ class Runtime:
                         # operation; a failed/ambiguous ACK never replays the operation.
                         before_ack=lambda: self.require_plc_command_occurrence(token,expected)
                         before_ack()
-                        self.transfer_receipts+=await self.sim_plc.events({"pc_ack":expected},before_commit=before_ack)
+                        self.ack_handshake=(token,expected)
+                        try:self.transfer_receipts+=await self.sim_plc.events({"pc_ack":expected},before_commit=before_ack)
+                        finally:self.ack_handshake=None
                     self.audit.add(actor,name,request[0])
                     if plc_reset:self.command_latch.finish(token,True)
                     if name=="barcode":self.command_error=None;self.barcode_rejection=None
@@ -842,6 +845,31 @@ class Runtime:
         manager.response = response
         self.audit.add(actor, "popup_response", {**response, "id": action["id"],
                        "occurrence": manager.occurrence, "serial": self.barcode[0] if self.barcode else ""})
+
+    async def verify_consumed_ack(self,transfer,received):
+        """Confirm a fast PLC-owned ACK reset, not just a raw mismatch."""
+        context=getattr(self,"ack_handshake",None)
+        if not self.real or not self.plc_reset_ack_mode() or context is None:return False
+        token,expected=context
+        # A successful write response precedes this callback. The configured
+        # ACK may be REAL32 (-1.0/0.0) or UINT16 (65535/0).
+        reset=tuple(received) in ((0,0),(0,0xBF80),(0,),(0xFFFF,))
+        if not reset:return False
+        fresh=await self.exchange({"action":"poll","dt_ms":self.profile["poll_ms"]})
+        if not self.control_ready() or not self.writes_enabled() or not self.fault_feedback_good():return False
+        next_command=fresh.get("pc_command")
+        if next_command==0:return True
+        # A PLC can consume ACK and reach the next logging command within a
+        # single PC poll. Only allow forward barcode/timestamp -> data-log
+        # progression, or barcode -> timestamp, with this just-written ACK.
+        if (expected,next_command) not in ((1,2),(1,6),(2,6)):return False
+        if not self.command_available(fresh,next_command):return False
+        if next_command!=6 and any(x!=-1 for x in fresh.get("faults",[])):return False
+        if not self.command_latch.pending(next_command):
+            if self.command_latch.status!="waiting_zero":return False
+            self.command_latch.observe(True,0)
+            self.command_latch.observe(True,next_command)
+        return True
 
     async def ack(self,command,request_id,scan_occurrence=None):
         """Retry only ACK, never the committed database operation."""
