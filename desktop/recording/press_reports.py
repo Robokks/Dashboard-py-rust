@@ -31,12 +31,13 @@ def timestamp(v):
 def number(v):
     return v if type(v) in (int,float) and math.isfinite(v) else None
 def result(v):
-    # Explicit text or configured report convention 1=OK, 0=NOT OK.
-    if type(v) in (bool,int,float) and v in (0,1):return "OK" if v==1 else "NOT OK"
+    # Physical PLC report convention: 0=Not tested, 1=OK, 2=NOT OK.
+    if type(v) in (bool,int,float) and v in (0,1,2):return {0:"Not tested",1:"OK",2:"NOT OK"}[v]
     if isinstance(v,str):
         s=norm(v)
         if s in ("ok","pass","passed"):return "OK"
         if s in ("not_ok","nok","fail","failed"):return "NOT OK"
+        if s in ("not_tested","untested"):return "Not tested"
     return "Not available"
 def capture(data,mapping):
     return {r.get("source") or r["name"]:data[r["name"]] for r in mapping.get("rows",[]) if r.get("sheet")=="Report" and r["name"] in data}

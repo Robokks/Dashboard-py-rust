@@ -20,7 +20,7 @@ def test_nlp_filters_actions():
     with pytest.raises(ValueError):p.filters({"sql":"DROP TABLE master"})
 
 def test_inspection_missing_result_and_source_mapping():
-    d={"general":{"started":"2026-12-08T19:00:00+00:00","ended":"2026-12-08T19:00:30+00:00","serial":"001"},"report":[{"lh_servo_position":999,"report_data":{"LH measured":12.5},"report_sources":{"lh_press_position":12.5,"lh_result":1,"rh_result":0}}]}
+    d={"general":{"started":"2026-12-08T19:00:00+00:00","ended":"2026-12-08T19:00:30+00:00","serial":"001"},"report":[{"lh_servo_position":999,"report_data":{"LH measured":12.5},"report_sources":{"lh_press_position":12.5,"lh_result":1,"rh_result":2}}]}
     r=p.inspection(d)
     assert r["started"].startswith("2026-12-09T00:30")
     assert r["cycle_seconds"]==30
@@ -30,12 +30,26 @@ def test_inspection_missing_result_and_source_mapping():
     assert p.inspection(d)["overall_result"]=="Incomplete"
     assert p.capture({"LH measured":12.5},{"rows":[{"sheet":"Report","name":"LH measured","source":"lh_press_position"}]})=={"lh_press_position":12.5}
 
+@pytest.mark.parametrize("code,expected",[(0,"Not tested"),(1,"OK"),(2,"NOT OK"),(0.0,"Not tested"),(1.0,"OK"),(2.0,"NOT OK"),(3,"Not available"),(None,"Not available"),("Not tested","Not tested")])
+def test_plc_result_codes(code,expected):
+    detail={"general":{"started":"2026-12-08T19:00:00+00:00","ended":"2026-12-08T19:00:30+00:00"},
+            "report":[{"report_sources":{"overall_result":code,"lh_result":code,"rh_result":code,"lh_press_load_result":code}}]}
+    row=p.inspection(detail)
+    assert row["overall_result"]==row["lh_result"]==row["rh_result"]==expected
+    assert row["parameter_evidence"]["lh_press_load"]["feedback"]==expected
+    assert row["datalog_received"]
+    if expected=="Not tested":
+        assert p.counts([row])["not_tested"]==1
+        assert p.counts([row])["nok"]==0
+    if expected=="NOT OK":
+        assert p.counts([row])["nok"]==1
+
 def test_spc_summary_excel_pdf(tmp_path):
     store=Store(tmp_path/"sim.sqlite")
     try:
         for i,v in enumerate((10.,11.,12.,11.)):
             row=store.register("test"+str(i),"BP"+str(i),"P","M","operator1","B")
-            store.report("report"+str(i),row["id"],{"report_sources":{"lh_press_position":v,"rh_press_position":v+.5,"lh_press_load":1000+v,"rh_press_load":1001+v,"lh_result":1,"rh_result":int(i!=3),"overall_result":int(i!=3)}})
+            store.report("report"+str(i),row["id"],{"report_sources":{"lh_press_position":v,"rh_press_position":v+.5,"lh_press_load":1000+v,"rh_press_load":1001+v,"lh_result":1,"rh_result":1 if i!=3 else 2,"overall_result":1 if i!=3 else 2}})
             store.end(row["id"])
         rows=p.query(store,{"model":"m","shift":"b"})
         assert len(rows)==4
