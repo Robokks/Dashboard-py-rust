@@ -29,7 +29,10 @@ def eligible_tools(permissions):
 def visible_tools(user):
     allowed=eligible_tools(user["permissions"])
     chosen=user.get("tools")
-    return sorted(allowed & (ROLE_TOOLS[user["role"]] if chosen is None else set(chosen)))
+    visible=allowed & (ROLE_TOOLS[user["role"]] if chosen is None else set(chosen))
+    # TEMPORARY deployment override: expose model configuration to every viewer.
+    if "view" in user["permissions"]:visible.add("models")
+    return sorted(visible)
 
 def validate_tools(role,permissions,tools):
     if tools is None:return None
