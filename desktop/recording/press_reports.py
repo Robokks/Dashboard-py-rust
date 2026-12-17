@@ -5,6 +5,7 @@ import re
 import math
 import statistics
 from ..configuration.shifts import IST
+from ..plc.report_bindings import report_binding
 
 METRICS={
     "lh_press_position":("LH press position","mm"),
@@ -20,6 +21,8 @@ ALIASES={
     "lh_result":("lh_result","lh_press_result","lh_bearing_result","lh_ok_nok"),
     "rh_result":("rh_result","rh_press_result","rh_bearing_result","rh_ok_nok"),
     "overall_result":("overall_result","test_result","press_result","overall_ok_nok"),
+    "lh_position_result":("lh_position_result","lh_pressing_distance_result","lh_press_distance_result","lh_distance_result"),
+    "rh_position_result":("rh_position_result","rh_pressing_distance_result","rh_press_distance_result","rh_distance_result"),
 }
 def norm(v):
     return re.sub(r"[^a-z0-9]+","_",str(v).lower()).strip("_")
@@ -40,15 +43,42 @@ def result(v):
         if s in ("not_tested","untested"):return "Not tested"
     return "Not available"
 def capture(data,mapping):
-    return {r.get("source") or r["name"]:data[r["name"]] for r in mapping.get("rows",[]) if r.get("sheet")=="Report" and r["name"] in data}
+    out={}
+    for r in mapping.get("rows",[]):
+        if r.get("sheet")!="Report" or r["name"] not in data:continue
+        source=r.get("source") or r["name"]
+        if not r.get("source") or norm(source)==norm(r["name"]):
+            if norm(source) not in ("lh_press_position_result","rh_press_position_result","lh_press_load_result","rh_press_load_result"):
+                source=report_binding(r["name"]) or source
+        out[source]=data[r["name"]]
+    return out
+
+def combined_result(pressing,position):
+    if "NOT OK" in (pressing,position):return "NOT OK"
+    if "Not tested" in (pressing,position):return "Not tested"
+    if pressing==position=="OK":return "OK"
+    return "Not available"
 def inspection(detail):
     g=detail["general"];start=timestamp(g.get("started"));end=timestamp(g.get("ended"))
     rows=detail.get("report",[]);last=rows[-1] if rows else {}
     values={norm(k):v for k,v in (last.get("report_sources") or last.get("report_data") or {}).items()}
+    # Accept legacy raw spreadsheet names only as a fallback to explicit bindings.
+    known=dict(values)
+    for k,v in values.items():
+        if k in ("lh_press_position_result","rh_press_position_result","lh_press_load_result","rh_press_load_result"):continue
+        canonical=report_binding(k)
+        if canonical:known.setdefault(canonical,v)
     def get(k):
-        return next((values[a] for a in ALIASES[k] if a in values),None)
+        return next((known[a] for a in ALIASES[k] if a in known),None)
+    def has(k):return any(a in known for a in ALIASES[k])
     out={k:number(get(k)) for k in METRICS}
     out.update({k:result(get(k)) for k in ("lh_result","rh_result","overall_result")})
+    # Older reports with no distance result retain their original side result.
+    # For the nine-tag format, a missing/invalid position result cannot imply OK.
+    separate=has("lh_position_result") or has("rh_position_result")
+    if separate:
+        for side in ("lh","rh"):
+            out[side+"_result"]=combined_result(result(get(side+"_result")),result(get(side+"_position_result")))
     # Use only values and limit/result evidence saved with this test. Never
     # infer a parameter-specific failure from an overall or side result.
     out["parameter_evidence"]={}
@@ -57,6 +87,9 @@ def inspection(detail):
         def recorded(suffixes):
             return next((values[a+"_"+suffix] for a in aliases for suffix in suffixes if a+"_"+suffix in values),None)
         feedback=result(recorded(("result","ok_nok","status")))
+        if separate and feedback=="Not available":
+            side=key[:2]
+            feedback=result(get(side+"_position_result" if key.endswith("_position") else side+"_result"))
         lower=number(recorded(("lsl","lower_limit","min_limit")))
         upper=number(recorded(("usl","upper_limit","max_limit")))
         if lower is not None and upper is not None and lower>upper:lower=upper=None

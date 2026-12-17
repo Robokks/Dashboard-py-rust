@@ -35,6 +35,7 @@ from .configuration.display_config import DisplayConfig, parameter_catalog
 from .plc.io_diagnostics import IODiagnostics
 from .plc.tag_workbook import import_tags, export_tags, validate_tags
 from .plc.tag_editor import MappingDraft
+from .plc.tag_group_workbook import export_group, import_group
 from .configuration.download_sources import load_sources, save_sources, retrieve
 from .configuration import recipe_profiles
 from .plc.plc_engineering import load_connection, save_connection, export_plc_map, import_plc_map
@@ -1881,8 +1882,21 @@ async def apply_simulator_mapping(user=Depends(require("configure"))):
         return {"ok":True}
 
 @app.get("/api/tags/workbook")
-async def tags_export(mode:str="simulator",user=Depends(require("configure"))):
+async def tags_export(mode:str="simulator",group:str|None=None,user=Depends(require("configure"))):
     r=app.state.runtime
+    if group is not None:
+        if mode=="hardware" and user["role"]!="Admin":raise HTTPException(403,"Administrator required")
+        try:
+            if mode=="slmp":
+                draft=MappingDraft(r.layout.folder("plc")/"slmp-map-draft.json",r.profile)
+                value=draft.load() if draft.path.exists() else demo_map(r.profile)
+            elif mode=="hardware":
+                value=MappingDraft(r.layout.folder("plc")/"real-active-map.json",r.profile,partial=True).load()
+            elif mode=="simulator":value=r.settings.value["tags"]
+            else:raise ValueError("Unknown workbook mode")
+            content=await asyncio.to_thread(export_group,value,mode,group)
+        except (ValueError,TypeError,KeyError) as exc:raise HTTPException(400,str(exc))
+        return Response(content,media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":"attachment; filename=PLC_"+group+"_Tags.xlsx"})
     if mode=="slmp":
         draft=MappingDraft(r.layout.folder("plc")/"slmp-map-draft.json",r.profile)
         content=await asyncio.to_thread(export_plc_map,draft.load() if draft.path.exists() else demo_map(r.profile))
@@ -1894,6 +1908,25 @@ async def tags_export(mode:str="simulator",user=Depends(require("configure"))):
         content=await asyncio.to_thread(export_tags,r.settings.value["tags"]);name="PLC_Tags.xlsx"
     else:raise HTTPException(400,"Unknown workbook mode")
     return Response(content,media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":"attachment; filename="+name})
+
+@app.post("/api/tags/workbook/group-preview")
+async def preview_tag_group(request:Request,mode:str,group:str,user=Depends(require("configure"))):
+    """Validate a single group in the current editor draft; never save or touch PLC."""
+    import base64,json
+    if mode=="hardware" and user["role"]!="Admin":raise HTTPException(403,"Administrator required")
+    data=bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data)>12*1024*1024:raise HTTPException(413,"Workbook or editor draft too large")
+    try:
+        a=json.loads(data)
+        if set(a)!={"file","value","strategy"}:raise ValueError("Invalid group import request")
+        decoded=base64.b64decode(a["file"],validate=True)
+        result=await asyncio.to_thread(import_group,decoded,mode,group,a["value"],a["strategy"])
+        if mode=="hardware":RealPLC(result["value"])
+    except (ValueError,TypeError,KeyError,OverflowError) as exc:raise HTTPException(400,str(exc))
+    except Exception:raise HTTPException(400,"Invalid tag workbook")
+    return result
 
 @app.put("/api/tags/workbook")
 async def tags_import(request:Request,mode:str="simulator",user=Depends(require("configure"))):

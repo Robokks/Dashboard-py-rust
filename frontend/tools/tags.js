@@ -24,7 +24,7 @@ function field(row,key,kind='text'){
   el.setAttribute('aria-label',key==='count'?'Array count':key==='type'?'Data type':key==='index'?(digital()?'Local bit index':'Local word index'):key);
   if(kind==='select'){for(const t of (mode==='simulator'?simTypes:digital()?['boolean']:(block()||analog())?slmpTypes.filter(t=>!['boolean','string'].includes(t)):slmpTypes))el.append(new Option(t,t));}
   else {el.type=kind;if(kind==='number'){el.min=key==='index'?0:1;el.max=key==='index'&&digital()?15359:10000;}}
-  el.value=row[key]??'';el.oninput=()=>{row[key]=kind==='number'?(el.value===''?null:Number(el.value)):el.value;changed()};return el;
+  el.disabled=busy;el.value=row[key]??'';el.oninput=()=>{row[key]=kind==='number'?(el.value===''?null:Number(el.value)):el.value;changed()};return el;
 }
 function render(){
   $('demoTags').hidden=mode!=='slmp';$('demoTags').disabled=busy;
@@ -32,7 +32,7 @@ function render(){
   $('tagGroups').replaceChildren();
   for(const [id,label] of groups.filter(([id])=>mode!=='simulator'||!['TripLimits','DI','DO','AI','AO'].includes(id))){
     const b=node('button',label);b.dataset.group=id;b.setAttribute('aria-current',id===group?'true':'false');
-    b.onclick=()=>{group=id;render()};$('tagGroups').append(b);
+    b.disabled=busy;b.onclick=()=>{if(busy)return;group=id;$('groupFile').value='';render()};$('tagGroups').append(b);
   }
   $('groupTitle').textContent=groups.find(([id])=>id===group)[1];
   $('mappingNote').textContent=mode==='simulator'?'Virtual simulator address namespace: SIM.*. Count = 1 for a scalar; greater than 1 for an array.':mode==='hardware'?'Actual PLC map. Add only the groups and addresses you need. Save, then restart to acquire them.':'Virtual SLMP draft. Demo addresses are synthetic and never used automatically for real PLC.';
@@ -51,7 +51,7 @@ function render(){
     $('arrayLengthLabel').textContent=digital()?'Array capacity (Boolean values)':'Array length (16-bit words)';
     arr.placeholder=digital()?(group==='DI'?'X0[32] or M100[64]':'Y0[32] or M100[64]'):'D1600[200]';
     const showLength=()=>{const info=digital()?digitalArrayInfo(arr.value):null;const match=/^D[0-9]{1,7}\[([1-9][0-9]{0,2})\]$/.exec(arr.value);$('arrayLength').value=digital()?(info?.capacity??'Invalid array'):(match&&Number(match[1])<=960?match[1]:'Invalid array')};
-    arr.value=b?.array_address??'';order.value=b?.word_order??'low_first';showLength();
+    arr.value=b?.array_address??'';order.value=b?.word_order??'low_first';arr.disabled=busy;order.disabled=busy;showLength();
     arr.oninput=()=>{if(digital()){if(!arr.value&&!rows().some(r=>r.sheet===group))delete currentMap().blocks[group.toLowerCase()];else currentMap().blocks[group.toLowerCase()]={array_address:arr.value}}else if(analog()){if(!arr.value&&!rows().some(r=>r.sheet===group))delete currentMap().blocks[group.toLowerCase()];else currentMap().blocks[group.toLowerCase()]={array_address:arr.value,word_order:order.value}}else if(!arr.value&&!rows().some(r=>r.sheet===group)&&mode==='hardware')delete currentMap().blocks[group.toLowerCase()];else currentMap().blocks[group.toLowerCase()]={array_address:arr.value,word_order:order.value};showLength();changed()};
     order.oninput=()=>{if(!digital()&&block()){block().word_order=order.value;changed()}};
   }
@@ -59,10 +59,12 @@ function render(){
   $('tagRows').replaceChildren();
   list.forEach((r,i)=>{const tr=node('tr');tr.append(node('td',i+1));
     for(const [key,type] of [['name','text'],[useArray?'index':'address',useArray?'number':'text'],['type','select'],['count','number'],['source','text']]){const td=node('td');td.append(field(r,key,type));tr.append(td)}
-    const td=node('td'),del=node('button','Remove');del.setAttribute('aria-label','Remove row '+(i+1));del.onclick=()=>{rows().splice(rows().indexOf(r),1);changed();render()};td.append(del);tr.append(td);$('tagRows').append(tr);
+    const td=node('td'),del=node('button','Remove');del.setAttribute('aria-label','Remove row '+(i+1));del.disabled=busy;del.onclick=()=>{rows().splice(rows().indexOf(r),1);changed();render()};td.append(del);tr.append(td);$('tagRows').append(tr);
   });
   $('tagEmpty').hidden=list.length>0;$('tagSummary').textContent=rows().length+' tags'+(dirty?' • Unsaved changes':mode!=='simulator'&&state.slmp_saved===false?' • Demo preview — not saved':' • Saved');
   $('workbookActions').hidden=false;$('saveTags').disabled=busy||!dirty;$('addTag').disabled=busy;
+  for(const id of ['exportGroup','groupFile','groupImportMode','importGroup','exportTags','tagFile','importTags'])$(id).disabled=busy;
+  $('groupImportNote').textContent='Import/Export: '+$('groupTitle').textContent+' only. Review imported rows, then Save configuration.';
 }
 async function load(){const initial=state===null;state=await api('/api/tags/editor');if(initial){mode=state.real?'hardware':state.active_mode==='virtual_slmp'?'slmp':'simulator';$('mappingMode').value=mode}dirty=false;render()}
 async function allowDiscard(){
@@ -86,6 +88,22 @@ $('convertDigital').onclick=()=>{
 };
 $('saveTags').onclick=async()=>{busy=true;$('saveTags').disabled=true;$('addTag').disabled=true;$('mappingMode').disabled=true;try{await api('/api/tags/editor','PUT',{mode,value:mode==='simulator'?state.simulator:currentMap()});await load();$('error').textContent=mode==='hardware'?'Real PLC tags saved. Restart to acquire the updated map.':'Configuration saved'}catch(e){warn(e)}finally{busy=false;$('mappingMode').disabled=false;render()}};
 $('applySimulator').onclick=async()=>{if(dirty||busy)return;busy=true;render();try{await api('/api/tags/apply-simulator','POST',{});await load();$('error').textContent='Array mapping applied to simulator'}catch(e){warn(e)}finally{busy=false;render()}};
+$('exportGroup').onclick=()=>{if(busy)return;if(dirty){warn('Save configuration before exporting');return}download('/api/tags/workbook?mode='+encodeURIComponent(mode)+'&group='+encodeURIComponent(group))};
+$('importGroup').onclick=async()=>{
+  if(busy)return;
+  const f=$('groupFile').files[0];if(!f){warn('Select an Excel file for this tab');return}
+  if(f.size>4*1024*1024){warn('Workbook exceeds 4 MB');return}
+  const selectedMode=mode,selectedGroup=group,strategy=$('groupImportMode').value;
+  busy=true;$('mappingMode').disabled=true;render();
+  try{
+    const file=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(Error('Cannot read Excel file'));reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.readAsDataURL(f)});
+    const result=await api('/api/tags/workbook/group-preview?mode='+encodeURIComponent(selectedMode)+'&group='+encodeURIComponent(selectedGroup),'POST',{file,value:selectedMode==='simulator'?state.simulator:currentMap(),strategy});
+    if(mode!==selectedMode||group!==selectedGroup)throw Error('Tab changed. Import cancelled.');
+    if(mode==='simulator')state.simulator=result.value;else state[mode]=result.value;
+    changed();$('groupFile').value='';$('error').textContent=result.imported+' imported tags; '+result.total+' total in '+group+'. Review the preview and save configuration. Other tabs unchanged.';
+  }catch(e){warn(e)}
+  finally{busy=false;$('mappingMode').disabled=false;render()}
+};
 $('exportTags').onclick=()=>{if(dirty){warn('Save configuration before exporting');return}download('/api/tags/workbook?mode='+mode)};
 $('importTags').onclick=async()=>{try{if(busy||!(await allowDiscard()))return;const f=$('tagFile').files[0];if(!f)throw Error('Select workbook');if(!window.confirm('Replace the saved '+mode.toUpperCase()+' mapping with this workbook?'))return;const r=await fetch('/api/tags/workbook?mode='+mode,{method:'PUT',body:f});if(!r.ok)throw Error((await r.json()).detail);await load();$('error').textContent='Workbook imported'}catch(e){warn(e)}};
 try{await load()}catch(e){warn(e)}
