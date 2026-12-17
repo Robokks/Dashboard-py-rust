@@ -78,6 +78,25 @@ class Runtime:
                 and telegram.get("bench_status") in (0,1,2) and telegram.get("sequence_on") in (True,False) and bool(self.test)
                 and not (getattr(self,"sequence_end_deadline",None) is not None and telegram.get("sequence_on") is True))
 
+    def datalog_block_reason(self, telegram):
+        """Explain an unserviced command 6 without changing its ACK policy."""
+        if telegram.get("pc_command")!=6:return None
+        if not self.auto_commands:return "Data log blocked: automatic command service disabled"
+        if not self.writes_enabled():return "Data log blocked: PLC writes not enabled"
+        if not self.read_healthy():return "Data log blocked: fresh PLC feedback unavailable"
+        if self.real and not self.fault_feedback_good():return "Data log blocked: fresh fault feedback unavailable"
+        if self.plc_reset_mode():
+            status=self.command_latch.status
+            if status=="completed":return None
+            if status=="failed":return self.command_error or "Data log failed; inspect the event trace before retrying"
+            if status=="waiting_zero":
+                return ("Data log blocked: no active master record; PLC command was not armed (waiting for zero)"
+                        if not self.test else "Data log blocked: PLC command was not armed (waiting for zero)")
+        if not self.test:return "Data log blocked: no active master record; complete barcode and timestamp registration"
+        if not self.sequence_actor:return "Data log blocked: no production operator associated with this sequence"
+        if not self.datalog_available(telegram):return "Data log blocked: sequence state is unavailable or belongs to a new cycle"
+        return None
+
     def command_available(self,telegram,command):
         return self.datalog_available(telegram) if command==6 else sequence_available(telegram)
 
@@ -377,9 +396,16 @@ class Runtime:
         prior=None;attempts=0
         while True:
             await asyncio.sleep(.1)
-            if not self.auto_commands or not self.sequence_actor or not self.writes_enabled():continue
             s=self.telegram
             cmd=s.get("pc_command",0)
+            if cmd==6:
+                reason=self.datalog_block_reason(s)
+                if reason:
+                    self.command_error=reason
+                    continue
+            elif isinstance(self.command_error,str) and self.command_error.startswith("Data log blocked:"):
+                self.command_error=None
+            if not self.auto_commands or not self.sequence_actor or not self.writes_enabled():continue
             if cmd==6:
                 if not self.datalog_available(s):continue
             elif not s.get("connected") or not s.get("sequence_on") or s.get("bench_status") in (2,3):continue
