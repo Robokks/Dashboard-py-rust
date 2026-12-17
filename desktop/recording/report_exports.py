@@ -132,7 +132,7 @@ def inspection_sheet(book,r,demo):
     section(13,"BEARING PRESS INSPECTION RESULTS")
     ws.row_dimensions[14].height=23
     for c1,c2,h in ((1,4,"Parameter"),(5,6,"LH"),(7,8,"RH")):merged(ws,14,c1,c2,h,bg=LIGHT,fg=NAVY,bold=True,center=c1>1)
-    for ri,label,lk,rk in ((15,"Press position (mm)","lh_press_position","rh_press_position"),(16,"Press load (N)","lh_press_load","rh_press_load"),(17,"PLC feedback","lh_result","rh_result")):
+    for ri,label,lk,rk in ((15,"Press position (mm)","lh_press_position","rh_press_position"),(16,"Load (N)","lh_press_load","rh_press_load"),(17,"Result","lh_result","rh_result")):
         ws.row_dimensions[ri].height=29
         merged(ws,ri,1,4,label,bold=True)
         for c1,c2,k in ((5,6,lk),(7,8,rk)):
@@ -143,7 +143,7 @@ def inspection_sheet(book,r,demo):
     merged(ws,19,1,4,"OVERALL TEST RESULT",bg=LIGHT,fg=NAVY,bold=True,size=12)
     bg,fg=status_style(r.get("overall_result"));merged(ws,19,5,8,shown(r.get("overall_result")),bg=bg,fg=fg,bold=True,size=17,center=True)
     ws.row_dimensions[21].height=25
-    merged(ws,21,1,8,r.get("status_detail","Recorded PLC result feedback")+" • IST",bg="FFFFFF",fg=MUTED,size=10,center=True)
+    merged(ws,21,1,8,r.get("status_detail","Recorded test result")+" • IST",bg="FFFFFF",fg=MUTED,size=10,center=True)
     ws.print_area="A1:H21";ws.freeze_panes=None;ws.print_title_rows=None
     return ws
 
@@ -170,16 +170,16 @@ def export_excel(rows,mode,filters):
                 ws.print_area=f"A1:S{max(ws.max_row,38)}"
         if s["failure"]:
             a=s["failure"]
-            fill_sheet(book,"Failure breakdown",["Parameter","Measurements","Assessed","PLC NOT OK","Outside recorded limits"],[[m[k] for k in ("label","recorded","assessed","confirmed","outside")] for m in a["parameters"]],demo)
-            fill_sheet(book,"Failure evidence",["Serial","Start (IST)","Shift","Parameter","Actual","Unit","Lower limit","Upper limit","Recorded PLC feedback","Limit result","Evidence","Overall"],[[r["serial"],date_label(r["started"]),r["shift"],r["parameter"],r["value"],r["unit"],r["lower"],r["upper"],r["feedback"],r["limit_result"],r["evidence_note"],r["overall"]] for r in a["events"]],demo)
+            fill_sheet(book,"Failure breakdown",["Parameter","Measurements","Assessed","NOT OK","Outside recorded limits"],[[m[k] for k in ("label","recorded","assessed","confirmed","outside")] for m in a["parameters"]],demo)
+            fill_sheet(book,"Failure evidence",["Serial","Start (IST)","Shift","Parameter","Actual","Unit","Lower limit","Upper limit","Recorded result","Limit result","Evidence","Overall"],[[r["serial"],date_label(r["started"]),r["shift"],r["parameter"],r["value"],r["unit"],r["lower"],r["upper"],r["feedback"],r["limit_result"],r["evidence_note"],r["overall"]] for r in a["events"]],demo)
             fill_sheet(book,"Cause not recorded",["Serial","Start (IST)","Shift","Failed side","Reason"],[[r["serial"],date_label(r["started"]),r["shift"],r["side"],r["reason"]] for r in a["unidentified"]],demo)
             days=sorted({p["date"] for m in a["parameters"] for p in m["daily"]})
             daily=[(day,sum(p["confirmed"] for m in a["parameters"] for p in m["daily"] if p["date"]==day),sum(p["outside"] for m in a["parameters"] for p in m["daily"] if p["date"]==day)) for day in days]
-            ws=fill_sheet(book,"Daily failure trend",["Date","PLC parameter NOT OK","Outside recorded limits"],daily,demo)
+            ws=fill_sheet(book,"Daily failure trend",["Date","Parameter NOT OK","Outside recorded limits"],daily,demo)
             if days and filters.get("presentation")!="table":
                 chart=LineChart();chart.title="Daily parameter failure events";chart.y_axis.title="Events";chart.add_data(Reference(ws,min_col=2,max_col=3,min_row=5,max_row=ws.max_row),titles_from_data=True);chart.set_categories(Reference(ws,min_col=1,min_row=6,max_row=ws.max_row));ws.add_chart(chart,"E5");ws.print_area=f"A1:M{max(ws.max_row,22)}"
             for m in a["parameters"]:
-                ws=fill_sheet(book,"Trend "+m["key"],["Serial","Start (IST)","Actual ("+m["unit"]+")","Recorded LSL","Recorded USL","PLC NOT OK actual","Outside limits actual"],[[p["serial"],date_label(p["started"]),p["value"],p["lower"],p["upper"],p["value"] if p["feedback"]=="NOT OK" else None,p["value"] if p["outside"] else None] for p in m["points"]],demo)
+                ws=fill_sheet(book,"Trend "+m["key"],["Serial","Start (IST)","Actual ("+m["unit"]+")","Recorded LSL","Recorded USL","NOT OK actual","Outside limits actual"],[[p["serial"],date_label(p["started"]),p["value"],p["lower"],p["upper"],p["value"] if p["feedback"]=="NOT OK" else None,p["value"] if p["outside"] else None] for p in m["points"]],demo)
                 if m["points"] and filters.get("presentation")!="table":
                     chart=LineChart();chart.title=m["label"]+" - final measurements";chart.y_axis.title=m["unit"];chart.add_data(Reference(ws,min_col=3,max_col=7,min_row=5,max_row=ws.max_row),titles_from_data=True);chart.set_categories(Reference(ws,min_col=1,min_row=6,max_row=ws.max_row))
                     for series,col in zip(chart.series,("347DB7","B8860B","B8860B","C2413A","D89122")):series.graphicalProperties.line.solidFill=col
@@ -255,7 +255,7 @@ def failure_plot(m):
         if fail or outside or len(points)==1:
             col="#C2413A" if fail else "#B8860B" if outside else "#347DB7"
             d.add(Rect(x(i)-2,y(p["value"])-2,4,4,strokeColor=None,fillColor=colors.HexColor(col)))
-    d.add(String(58,9,"Blue: actual | Red: PLC NOT OK | Amber: recorded limits / violations | Chronological final measurements ("+m["unit"]+")",fontSize=8))
+    d.add(String(58,9,"Blue: actual | Red: NOT OK | Amber: recorded limits / violations | Chronological final measurements ("+m["unit"]+")",fontSize=8))
     return d
 
 def failure_daily_plot(a):
@@ -270,7 +270,7 @@ def failure_daily_plot(a):
         if len(coords)>1:d.add(PolyLine(coords,strokeColor=colors.HexColor(col),strokeWidth=1.5))
         else:d.add(Rect(coords[0][0]-2,coords[0][1]-2,4,4,strokeColor=None,fillColor=colors.HexColor(col)))
     d.add(String(58,12,days[0],fontSize=8));d.add(String(610,12,days[-1],fontSize=8))
-    d.add(String(58,145,"Daily parameter events - red: PLC NOT OK | amber: outside recorded limits",fontSize=10))
+    d.add(String(58,145,"Daily parameter events - red: NOT OK | amber: outside recorded limits",fontSize=10))
     return d
 
 def export_pdf(rows,mode,filters):
@@ -317,12 +317,12 @@ def export_pdf(rows,mode,filters):
         g.setStyle(TableStyle([("BACKGROUND",(0,0),(0,-1),colors.HexColor("#"+LIGHT)),("BACKGROUND",(2,0),(2,-1),colors.HexColor("#"+LIGHT)),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("GRID",(0,0),(-1,-1),.4,colors.HexColor("#"+LINE)),("TOPPADDING",(0,0),(-1,-1),10),("BOTTOMPADDING",(0,0),(-1,-1),10),("LEFTPADDING",(0,0),(-1,-1),8)]))
         story.extend([g,Spacer(1,20)])
         section("BEARING PRESS INSPECTION RESULTS")
-        table(["Parameter","LH","RH"],[["Press position (mm)",r["lh_press_position"],r["rh_press_position"]],["Press load (N)",r["lh_press_load"],r["rh_press_load"]],["PLC feedback",r["lh_result"],r["rh_result"]]],[width*.44,width*.28,width*.28])
+        table(["Parameter","LH","RH"],[["Press position (mm)",r["lh_press_position"],r["rh_press_position"]],["Load (N)",r["lh_press_load"],r["rh_press_load"]],["Result",r["lh_result"],r["rh_result"]]],[width*.44,width*.28,width*.28])
         bg,fg=status_style(r.get("overall_result"))
         large=ParagraphStyle("Overall",parent=body,fontName="Helvetica-Bold",fontSize=19,leading=23,textColor=colors.HexColor("#"+fg),alignment=TA_CENTER)
         overall=Table([[para("OVERALL TEST RESULT",label_style),para(r.get("overall_result"),large)]],colWidths=[width*.52,width*.48],hAlign="LEFT")
         overall.setStyle(TableStyle([("BACKGROUND",(0,0),(0,0),colors.HexColor("#"+LIGHT)),("BACKGROUND",(1,0),(1,0),colors.HexColor("#"+bg)),("BOX",(0,0),(-1,-1),.6,colors.HexColor("#"+LINE)),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("TOPPADDING",(0,0),(-1,-1),13),("BOTTOMPADDING",(0,0),(-1,-1),13),("LEFTPADDING",(0,0),(-1,-1),10)]))
-        story.extend([Spacer(1,8),overall,Spacer(1,14),para(r.get("status_detail","Recorded PLC result feedback")+". All times are shown in IST.",small)])
+        story.extend([Spacer(1,8),overall,Spacer(1,14),para(r.get("status_detail","Recorded test result")+". All times are shown in IST.",small)])
     if mode in ("summary","spc"):
         s=summary(rows,{k:v for k,v in filters.items() if k!='demo_data'});c=s["counts"]
         selection=", ".join(f"{k.replace('_',' ').title()}: {v}" for k,v in filters.items() if k!="demo_data") or "All matching tests"
@@ -365,16 +365,16 @@ def export_pdf(rows,mode,filters):
         if s["failure"]:
             a=s["failure"];story.append(PageBreak());section("FAILURE ANALYSIS")
             story.append(para(a["note"],small))
-            table(["Overall NOT OK","PLC parameter failures","Recorded-limit violations","Cause not recorded"],[[a["overall_nok"],sum(m["confirmed"] for m in a["parameters"]),sum(m["outside"] for m in a["parameters"]),len(a["unidentified"])]])
+            table(["Overall NOT OK","Parameter failures","Recorded-limit violations","Cause not recorded"],[[a["overall_nok"],sum(m["confirmed"] for m in a["parameters"]),sum(m["outside"] for m in a["parameters"]),len(a["unidentified"])]])
             if filters.get("presentation")!="graph":
-                table(["Parameter","Measurements","Assessed","PLC NOT OK","Outside recorded limits"],[[m[k] for k in ("label","recorded","assessed","confirmed","outside")] for m in a["parameters"]])
+                table(["Parameter","Measurements","Assessed","NOT OK","Outside recorded limits"],[[m[k] for k in ("label","recorded","assessed","confirmed","outside")] for m in a["parameters"]])
             if filters.get("presentation")!="table":
                 story.append(failure_daily_plot(a))
                 for m in a["parameters"]:
                     section(m["label"].upper()+" - FINAL MEASUREMENT TREND");story.append(failure_plot(m))
             if filters.get("presentation")!="graph":
                 section("RECORDED PARAMETER FAILURE EVIDENCE")
-                table(["Serial","Start (IST)","Parameter","Actual","Unit","Lower","Upper","Recorded PLC feedback","Limit result","Evidence"],[[r["serial"],date_label(r["started"]),r["parameter"],r["value"],r["unit"],r["lower"],r["upper"],r["feedback"],r["limit_result"],r["evidence_note"]] for r in a["events"]])
+                table(["Serial","Start (IST)","Parameter","Actual","Unit","Lower","Upper","Recorded result","Limit result","Evidence"],[[r["serial"],date_label(r["started"]),r["parameter"],r["value"],r["unit"],r["lower"],r["upper"],r["feedback"],r["limit_result"],r["evidence_note"]] for r in a["events"]])
                 if a["unidentified"]:
                     section("OVERALL NOT OK - PARAMETER CAUSE NOT RECORDED")
                     table(["Serial","Start (IST)","Shift","Failed side","Reason"],[[r["serial"],date_label(r["started"]),r["shift"],r["side"],r["reason"]] for r in a["unidentified"]])

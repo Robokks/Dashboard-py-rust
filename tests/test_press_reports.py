@@ -115,6 +115,9 @@ def test_branded_inspection_export():
     assert ws["C7"].value=="DEMO-0015"
     assert ws["E15"].value==rows[0]["lh_press_position"]
     assert ws["E19"].value==rows[0]["overall_result"]
+    assert ws["A15"].value=="Press position (mm)"
+    assert ws["A16"].value=="Load (N)"
+    assert ws["A17"].value=="Result"
     assert ws.page_setup.orientation=="portrait"
     assert ws["A4"].value.startswith("DEMO DATA")
     assert e.LOGO.is_file()
@@ -359,7 +362,7 @@ def test_real_feedback_mismatch_remains_visible():
     a=p.failure_analysis([r],"lh_press_position")
     ev=a["events"][0]
     assert ev["feedback"]=="OK" and ev["limit_result"]=="NOT OK"
-    assert ev["evidence_note"]=="PLC OK conflicts with recorded limits"
+    assert ev["evidence_note"]=="Recorded OK conflicts with recorded limits"
     assert a["overall_nok"]==0
 
 

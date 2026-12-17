@@ -464,7 +464,7 @@ def failure_analysis(rows,metric=None):
             if feedback=="NOT OK":confirmed+=1;daily[day]["confirmed"]+=1
             if out:outside+=1;daily[day]["outside"]+=1
             if actual is not None:points.append({"serial":r.get("serial"),"id":r.get("id"),"started":r.get("started"),"value":actual,"feedback":feedback,"outside":out,"lower":ev.get("lower"),"upper":ev.get("upper")})
-            if feedback=="NOT OK" or out:events.append({"id":r.get("id"),"serial":r.get("serial"),"started":r.get("started"),"shift":r.get("shift"),"parameter":label,"value":actual,"unit":unit,"lower":ev.get("lower"),"upper":ev.get("upper"),"feedback":feedback,"outside":out,"limit_result":"NOT OK" if out else "OK" if has_limit and ev.get("lower") is not None and ev.get("upper") is not None else "Not available","evidence_note":"PLC OK conflicts with recorded limits" if out and feedback=="OK" else "Outside recorded limits" if out else "PLC parameter NOT OK","overall":r.get("overall_result")})
+            if feedback=="NOT OK" or out:events.append({"id":r.get("id"),"serial":r.get("serial"),"started":r.get("started"),"shift":r.get("shift"),"parameter":label,"value":actual,"unit":unit,"lower":ev.get("lower"),"upper":ev.get("upper"),"feedback":feedback,"outside":out,"limit_result":"NOT OK" if out else "OK" if has_limit and ev.get("lower") is not None and ev.get("upper") is not None else "Not available","evidence_note":"Recorded OK conflicts with recorded limits" if out and feedback=="OK" else "Outside recorded limits" if out else "Parameter NOT OK","overall":r.get("overall_result")})
         parameters.append({"key":key,"label":label,"unit":unit,"confirmed":confirmed,"outside":outside,"assessed":assessed,"recorded":len(points),"points":points,"daily":[{"date":d,**v} for d,v in sorted(daily.items())]})
     for r in ordered:
         if r.get("overall_result")!="NOT OK":continue
@@ -473,7 +473,7 @@ def failure_analysis(rows,metric=None):
             sides=[side.upper() for side in ("lh","rh") if r.get(side+"_result")=="NOT OK"]
             unidentified.append({"id":r.get("id"),"serial":r.get("serial"),"started":r.get("started"),"shift":r.get("shift"),"side":", ".join(sides) or "Not available","reason":"Parameter cause not recorded"})
     return {"parameters":parameters,"events":events,"unidentified":unidentified,"overall_nok":sum(r.get("overall_result")=="NOT OK" for r in rows),
-            "note":"Counts are parameter events, not unique failed tests. PLC feedback is the original recorded result. Limit result is independently calculated from recorded limits. A PLC OK outside limits is a mismatch, not a confirmed pass. Trend uses recorded final measurements, not within-cycle samples."}
+            "note":"Counts are parameter events, not unique failed tests. The recorded result is the original test result. Limit result is independently calculated from recorded limits. A Recorded OK outside limits is a mismatch, not a confirmed pass. Trend uses recorded final measurements, not within-cycle samples."}
 
 def quality_trend(rows,f):
     # Count the full selected population, not merely passed/failed rows.
