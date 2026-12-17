@@ -116,7 +116,7 @@ class DownloadVerificationError(RuntimeError):
         super().__init__(message)
         self.receipts=receipts
 
-async def write_verified(transfers,write_block,read_block,*,receipts=None):
+async def write_verified(transfers,write_block,read_block,*,receipts=None,verify_consumed=None):
     """Execute one prevalidated operation with raw readback per block.
 
     Stop on failure; no automatic replay, ACK or rollback. Caller owns session,
@@ -137,6 +137,11 @@ async def write_verified(transfers,write_block,read_block,*,receipts=None):
                 received=tuple(raw)
             if receipt is not None:receipt["actual"]=list(received[:16])
             if received!=transfer.payload:
+                # Only the command owner may confirm consumption of a handshake
+                # register. Preserve the actual readback; never synthesize a match.
+                if verify_consumed is not None and await verify_consumed(transfer,received):
+                    if receipt is not None:receipt.update(status="verified_consumed",verified=True,verification="PLC consumed and reset ACK")
+                    continue
                 if receipt is not None:
                     mismatches=[{"address":transfer.device+str(transfer.start+j),"expected":expected,"actual":actual}
                                 for j,(expected,actual) in enumerate(zip(transfer.payload,received)) if expected!=actual]
