@@ -319,7 +319,9 @@ class SimPLC:
             offset=0
             for group,transfers in operations:
                 block_receipts=None if download_receipts is None else download_receipts[offset:offset+len(transfers)]
-                try:await write_verified(transfers,wire_write,self.wire.read_block,receipts=block_receipts)
+                # Exact readback remains mandatory for every non-ACK write.
+                verifier=getattr(self,"ack_consumed_verifier",None) if group=="pc_ack" else None
+                try:await write_verified(transfers,wire_write,self.wire.read_block,receipts=block_receipts,verify_consumed=verifier)
                 except Exception:
                     if self.wire_failure:self.wire_failure()
                     raise
