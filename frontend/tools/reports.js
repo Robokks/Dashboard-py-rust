@@ -4,7 +4,7 @@ applyTheme();window.addEventListener('storage',applyTheme);$('closeTool').onclic
 let rows=[],selected=null,mode='reports',activeFilters={},summaryData=null,request=0,busy=false,demo=false,advancedFilters={},summaryReturn=null,detailPage=0;
 let filterTimer=null,filterPending=false,filterError=false,queryAbort=null,assistantBusy=false,choices={};
 const keys={from_date:'fromDate',to_date:'toDate',model:'reportModel',serial:'search',shift:'reportShift',operator:'reportOperator',result:'reportResult',repeat_no:'repeatNumber',group_by:'groupBy',metric:'metric',lsl:'lsl',usl:'usl',presentation:'presentation'};
-const general=[['serial','Serial number'],['model','Model number'],['started','Test start (IST)'],['ended','Test end (IST)'],['shift','Shift'],['operator','Operator name'],['repeat_no','Repeat number'],['part','Part number'],['cycle_seconds','Duration (s)']];
+const general=[['serial','Serial number'],['model','Model number'],['started','Test start (IST)'],['ended','Test end (IST)'],['shift','Shift'],['operator','Operator name'],['repeat_no','Repeat number'],['cycle_seconds','Duration (s)']];
 const shown=v=>v===null||v===undefined||v===''?'Not available':typeof v==='number'?Number(v.toFixed(3)).toLocaleString('en-IN',{maximumFractionDigits:3}):String(v).replace(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:\+05:30)?$/, '$1 $2');
 const state=v=>v==='OK'?'report-ok':v==='NOT OK'?'report-nok':'';
 function cell(v){const td=node('td',shown(v));td.className=state(v);return td}
@@ -30,7 +30,7 @@ s.append(svgEl('rect',{x:50,y:26,width:375,height:150,fill:'none',stroke:'#8794a
 if(points.length>1)s.append(svgEl('polyline',{points:points.map((p,i)=>x(i)+','+y(p.value)).join(' '),stroke:'#3b82c4','stroke-width':1.5,fill:'none'}));
 points.forEach((p,i)=>{if(points.length>300&&i%Math.ceil(points.length/300)!==0&&!(m.ucl!==null&&(p.value>m.ucl||p.value<m.lcl)))return;const dot=svgEl('circle',{cx:x(i),cy:y(p.value),r:2.5,fill:m.ucl!==null&&(p.value>m.ucl||p.value<m.lcl)?'#d84f4f':'#3b82c4'});dot.append(svgEl('title',{},p.serial+' · '+shown(p.started)+' · '+shown(p.value)+' '+m.unit));s.append(dot)});s.append(svgEl('text',{x:50,y:193,fill:'currentColor','font-size':10},'Chronological test sequence · '+m.n+' values'));d.append(s);legend(d,['Mean '+shown(m.mean),'LCL '+shown(m.lcl),'UCL '+shown(m.ucl),'Outside limits '+shown(m.out_of_control)]);return d}
 
-const detailFields=['serial','model','part','started','ended','shift','operator','repeat_no','cycle_seconds','lh_press_position','rh_press_position','lh_press_load','rh_press_load','lh_result','rh_result','overall_result'];
+const detailFields=['serial','model','started','ended','shift','operator','repeat_no','cycle_seconds','lh_press_position','rh_press_position','lh_press_load','rh_press_load','lh_result','rh_result','overall_result'];
 function renderDetailTable(){
     const term=$('detailSearch').value.trim().toLocaleLowerCase();const matching=term?rows.filter(r=>detailFields.some(k=>[String(r[k]??''),shown(r[k])].some(v=>v.toLocaleLowerCase().includes(term)))):rows;
     const size=Number($('detailPageSize').value)||25,total=matching.length,pages=Math.max(1,Math.ceil(total/size));
@@ -40,7 +40,7 @@ function renderDetailTable(){
         const action=node('td'),btn=node('button','View report');btn.className='quiet';btn.type='button';btn.disabled=busy;btn.setAttribute('aria-label','View report '+r.serial+' repeat '+r.repeat_no);btn.onclick=()=>openIndividual(r.id);
         action.append(btn);line.append(action);return line;
     }));
-    if(!total){const line=node('tr'),empty=node('td','No matching test records');empty.colSpan=18;line.append(empty);body.append(line)}
+    if(!total){const line=node('tr'),empty=node('td','No matching test records');empty.colSpan=detailFields.length+2;line.append(empty);body.append(line)}
     $('detailCount').textContent=(total?((start+1)+'–'+(start+visible.length)+' of '+total+' records'):'0 records')+(term?' · '+rows.length+' in summary':'');
     $('detailPageLabel').textContent='Page '+(detailPage+1)+' of '+pages;
     $('detailPrev').disabled=detailPage===0;$('detailNext').disabled=detailPage>=pages-1;

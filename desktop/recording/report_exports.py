@@ -19,7 +19,7 @@ from reportlab.lib.enums import TA_CENTER
 from reportlab.graphics.shapes import Drawing,Rect,String,Line,PolyLine
 from .press_reports import METRICS,summary
 
-GENERAL=[("serial","Serial number"),("model","Model number"),("part","Part number"),("started","Test start (IST)"),("ended","Test end (IST)"),("shift","Shift"),("operator","Operator name"),("repeat_no","Repeat number"),("cycle_seconds","Duration (s)")]
+GENERAL=[("serial","Serial number"),("model","Model number"),("started","Test start (IST)"),("ended","Test end (IST)"),("shift","Shift"),("operator","Operator name"),("repeat_no","Repeat number"),("cycle_seconds","Duration (s)")]
 HEADERS=[label for _,label in GENERAL]+[label+" ("+unit+")" for label,unit in METRICS.values()]+["LH result","RH result","Overall result"]
 KEYS=[k for k,_ in GENERAL]+list(METRICS)+["lh_result","rh_result","overall_result"]
 LOGO=Path(__file__).resolve().parents[2]/"frontend"/"sml-mahindra.png"
@@ -118,8 +118,7 @@ def inspection_sheet(book,r,demo):
     pairs=[(("Serial number","serial"),("Model number","model")),
            (("Test start (IST)","started"),("Test end (IST)","ended")),
            (("Shift","shift"),("Operator name","operator")),
-           (("Part number","part"),("Repeat number","repeat_no")),
-           (("Duration (s)","cycle_seconds"),None)]
+           (("Repeat number","repeat_no"),("Duration (s)","cycle_seconds"))]
     for ri,pair in enumerate(pairs,7):
         ws.row_dimensions[ri].height=33 if ri==8 else 28
         for side,item in enumerate(pair):
@@ -305,8 +304,7 @@ def export_pdf(rows,mode,filters):
         pairs=[(("Serial number","serial"),("Model number","model")),
                (("Test start (IST)","started"),("Test end (IST)","ended")),
                (("Shift","shift"),("Operator name","operator")),
-               (("Part number","part"),("Repeat number","repeat_no")),
-               (("Duration (s)","cycle_seconds"),None)]
+               (("Repeat number","repeat_no"),("Duration (s)","cycle_seconds"))]
         for pair in pairs:
             line=[]
             for item in pair:
@@ -382,10 +380,10 @@ def export_pdf(rows,mode,filters):
             # Separate A4 landscape tables with matching record numbers.
             story.append(PageBreak())
             section("DETAILED TEST RECORDS - GENERAL INFORMATION")
-            general_keys=("serial","model","part","started","ended","shift","operator","repeat_no","cycle_seconds")
-            table(["No.","Serial","Model","Part","Start (IST)","End (IST)","Shift","Operator","Repeat","Duration (s)"],
+            general_keys=tuple(k for k,_ in GENERAL)
+            table(["No.","Serial","Model","Start (IST)","End (IST)","Shift","Operator","Repeat","Duration (s)"],
                   [[i,*[value_for(k,r.get(k)) for k in general_keys]] for i,r in enumerate(rows,1)],
-                  [width*x for x in (.045,.105,.11,.075,.135,.135,.05,.125,.07,.15)])
+                  [width*x for x in (.045,.12,.12,.145,.145,.06,.14,.075,.15)])
             story.append(PageBreak())
             section("DETAILED TEST RECORDS - BEARING PRESS RESULTS")
             table(["No.","Serial","Repeat","LH position (mm)","RH position (mm)","LH load (N)","RH load (N)","LH result","RH result","Overall"],
