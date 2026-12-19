@@ -65,6 +65,7 @@ class Runtime:
         self.component_identity={};self.identity_zero_active=False
         self.cycle_component=None;self.cycle_master=None;self.cycle_operator=None;self.cycle_actor=None
         self.cycle_reset_pending=False;self.cycle_generation=0;self.last_result_report=None;self.cycle_interrupted=False
+        self.dashboard_result_report=None;self.dashboard_result_epoch=0;self.dashboard_timestamp_key=None
         self.profile=load_profile(ROOT)
         self.backend=os.getenv("DASHBOARD_DB_BACKEND","sqlite").lower()
     async def db(self,fn,*args):
@@ -339,6 +340,18 @@ class Runtime:
             self.cycle_reset_pending=bool(getattr(self,"virtual",False))
         self.identity_zero_active=zero
 
+    def reset_dashboard_result(self,request_key):
+        """Clear the operator result panel once per timestamp occurrence."""
+        if getattr(self,"dashboard_timestamp_key",None)==request_key:return
+        self.dashboard_timestamp_key=request_key
+        self.dashboard_result_epoch=getattr(self,"dashboard_result_epoch",0)+1
+        self.dashboard_result_report=None
+
+    def observe_dashboard_timestamp(self,telegram):
+        # Read-only presentation action; no PLC ACK or machine-control changes.
+        if self.read_healthy() and telegram.get("connected") and telegram.get("pc_command")==2:
+            self.reset_dashboard_result(("timestamp",self.key()))
+
     def observe_command_latch(self):
         if self.plc_reset_mode():
             command=self.telegram.get("pc_command")
@@ -363,6 +376,7 @@ class Runtime:
             elif action["action"]=="poll":self.last_good_read=monotonic();self.error=None
             self.observe_command_latch()
             self.observe_identity_reset(self.telegram)
+            self.observe_dashboard_timestamp(self.telegram)
             if self.fault_feedback_good():
                 self.acknowledged_faults.intersection_update(set(self.telegram.get("faults",[]))-{-1})
             self.observe_prompts(self.telegram if not self.real or self.control_ready() and self.telegram.get("faults_available") and not self.sim_plc.commissioning_errors(self.settings.value["barcode"],popups=[]) else {})
@@ -711,6 +725,7 @@ class Runtime:
                             self.sim_writes.update(events)
                             if matched_model:self.audit.add(actor,"barcode model/program verified",matched_model)
                             if workflow["combined_timestamp"]:
+                                self.reset_dashboard_result(("combined",request[0]))
                                 registered=await self.register_master(request[0],component,actor,operator=operator)
                                 if getattr(self,"cycle_generation",0)!=cycle_generation or self.key()!=request[0] or not sequence_available(self.telegram) or self.telegram.get("pc_command")!=1:
                                     await self.db(self.store.end,registered["id"])
@@ -724,6 +739,7 @@ class Runtime:
                                     self.transfer_receipts+=await self.sim_plc.events({"timestamp":registered["id"]},before_commit=before)
                                     self.sim_writes["timestamp"]=registered["id"]
                         elif name=="timestamp":
+                            self.reset_dashboard_result(("timestamp",request[0]))
                             if not self.barcode:raise ValueError("Barcode not completed")
                             if workflow["combined_timestamp"]:
                                 if not (self.test or getattr(self,"cycle_master",None)):raise ValueError("Combined barcode registration not completed")
@@ -827,6 +843,7 @@ class Runtime:
         tags=self.report_tag_metadata()
         payload={**snapshot,"report_data":report_data,"report_sources":sources,"report_tags":tags}
         generation=getattr(self,"cycle_generation",0)
+        display_epoch=getattr(self,"dashboard_result_epoch",0)
         component=getattr(self,"cycle_component",None)
         master=getattr(self,"cycle_master",None) or self.test
         if getattr(self,"cycle_reset_pending",False):raise ValueError("Cycle changed before report commit")
@@ -854,6 +871,10 @@ class Runtime:
             self.last_result_report={"request":key,"serial":master.get("serial"),"record_id":master["id"],
                 "repeat_no":master.get("repeat_no"),"type":payload["master_log_type"],
                 "saved_at":datetime.now().astimezone().isoformat(),"values":self.result_monitor_values(sources),"raw":report_data,"tags":tags}
+            # A timestamp received during the DB operation must not let an old
+            # report repopulate a newly cleared operator display.
+            if display_epoch==getattr(self,"dashboard_result_epoch",0) and generation==getattr(self,"cycle_generation",0):
+                self.dashboard_result_report=self.last_result_report
         self.audit.add(actor,"data log saved",{"record_id":master["id"],"serial":master.get("serial"),"request":key,"type":payload["master_log_type"]})
 
     @staticmethod
@@ -881,7 +902,8 @@ class Runtime:
                 "association":"Serial master" if master else "Verified serial; master pending" if component else "No verified serial",
                 "command":self.telegram.get("pc_command"),"ack":self.telegram.get("pc_ack"),
                 "command_status":self.command_latch.status if self.plc_reset_mode() else None,
-                "error":self.command_error,"last_saved":getattr(self,"last_result_report",None)}
+                "error":self.command_error,"last_saved":getattr(self,"last_result_report",None),
+                "dashboard_saved":getattr(self,"dashboard_result_report",None)}
 
     async def register_master(self,key,component,actor,*,operator=None):
         selected=self.sequence_operator or ({**operator,"account":actor} if operator else self.operator_context if self.operator_context and self.operator_context.get("account")==actor else None)

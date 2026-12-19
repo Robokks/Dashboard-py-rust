@@ -79,4 +79,40 @@ class ResultCycleTests(unittest.IsolatedAsyncioTestCase):
         await r.save_datalog_report("reject",{},"operator")
         self.assertTrue(r.last_result_report["serial"].startswith("DUMMY-"))
 
+
+    async def test_dashboard_latched_until_timestamp(self):
+        r=self.make_runtime();self.verified(r)
+        await r.save_datalog_report("report1",{},"operator")
+        self.assertEqual(r.dashboard_result_report["values"]["lh_press_position"],12.5)
+        r.key=lambda:"timestamp2"
+        r.observe_dashboard_timestamp({"connected":True,"pc_command":2})
+        self.assertIsNone(r.dashboard_result_report)
+        self.assertEqual(r.last_result_report["request"],"report1")
+        await r.save_datalog_report("report1",{},"operator")
+        self.assertIsNone(r.dashboard_result_report)
+        await r.save_datalog_report("report2",{},"operator")
+        self.assertEqual(r.dashboard_result_report["request"],"report2")
+        r.observe_dashboard_timestamp({"connected":True,"pc_command":2})
+        self.assertEqual(r.dashboard_result_report["request"],"report2")
+
+    async def test_timestamp_race_does_not_repopulate_dashboard(self):
+        r=self.make_runtime();self.verified(r)
+        original=r.db
+        async def db(fn,*args):
+            result=await original(fn,*args)
+            if fn==r.store.report:r.reset_dashboard_result(("timestamp","new"))
+            return result
+        r.db=db
+        await r.save_datalog_report("report1",{},"operator")
+        self.assertIsNone(r.dashboard_result_report)
+        self.assertEqual(r.last_result_report["request"],"report1")
+
+    async def test_failed_database_save_does_not_publish_dashboard_result(self):
+        r=self.make_runtime();self.verified(r)
+        def fail(*args):raise RuntimeError("database failed")
+        r.store.report=fail
+        with self.assertRaisesRegex(RuntimeError,"database failed"):
+            await r.save_datalog_report("report1",{},"operator")
+        self.assertIsNone(getattr(r,"dashboard_result_report",None))
+
 if __name__=="__main__":unittest.main()
