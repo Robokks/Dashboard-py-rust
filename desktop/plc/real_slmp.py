@@ -8,6 +8,7 @@ from .plc_blocks import address,WIDTHS
 from .plc_transactions import split_address
 from .slmp import SLMP3E
 from .group_quality import GroupAcquisition,compile_groups
+from .digital_acquisition import format_device_address
 
 REQUIRED={"sequence_on","bench_status","machine_mode","step","heartbeat","pc_command","pc_ack","request_id","popup_id","interlock_id"}
 EVENTS={"pc_heartbeat","pc_ack","serial","part","model","timestamp","fault_reset"}
@@ -149,12 +150,21 @@ class RealTransport:
             for g,rows in {**plc.digital_cache,**plc.analog_cache}.items():
                 if status[g]["quality"]!="good":
                     for row in rows:row.update(value=None,raw=None,quality=status[g]["quality"])
+            digital_raw={g:{format_device_address(dev,start+i):cache.get((dev,start+i))
+                           if status[g]["quality"]=="good" else None for i in range(count)}
+                         for g,(dev,start,count) in plan.digital.arrays.items()}
             return {**{k:None for k in SIGNALS|CONTROL.keys()},**values,
                     "connected":connected,"plc_ready_flag":values.get("connected"),"control_values_valid":control_valid,
                     "tcp_connected":getattr(self.client,"connected",True),"data_available":any(s["quality"]=="good" for s in status.values()),
                     "faults_available":status["Fault"]["quality"]=="good","faults":fault_values,
                     "plc_fault_values":raw_fault_values,
                     "revision":self.revision,"telegram_words":words,"fault_words":faults,
+                    "telegram_start":plan.telegram.start if plan.telegram else None,
+                    "telegram_count":plan.telegram.count if plan.telegram else 0,
+                    "telegram_values":decoded,"log_telegram_valid":bool(words),
+                    "fault_start":plan.fault.start if plan.fault else None,
+                    "fault_count":plan.fault.count if plan.fault else 0,
+                    "digital_raw":digital_raw,
                     "plc_bench_status_code":raw_bench,"plc_machine_mode_code":raw_mode,
                     "mapped_tags":{**values,**decoded},"digital_io":plc.digital_cache,"analog_io":plc.analog_cache,
                     "io":{**plc.digital_cache,**plc.analog_cache}}

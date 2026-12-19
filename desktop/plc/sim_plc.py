@@ -7,6 +7,7 @@ from copy import deepcopy
 from ..configuration import model_catalog
 from datetime import datetime,timezone
 from .tag_editor import compile_map, default_map
+from .digital_acquisition import format_device_address
 from .plc_blocks import address, BlockPlan, WIDTHS
 from .plc_transactions import plan_writes, write_verified, split_address, DownloadVerificationError
 
@@ -170,7 +171,14 @@ class SimPLC:
         cache.update({("D",1500+i):v for i,v in enumerate(snapshot["fault_words"])})
         self.analog_cache=self.plan.analog.decode(cache,bool(snapshot.get("connected")))
         # An unassigned process signal is unavailable, not a fabricated zero.
-        return {**snapshot,**{name:None for name in SIGNALS},**decoded,"mapped_tags":decoded,"digital_io":self.digital_cache,"analog_io":self.analog_cache,"io":{**self.digital_cache,**self.analog_cache}}
+        digital_raw={g:{format_device_address(dev,start+i):cache.get((dev,start+i))
+                       if snapshot.get("connected") else None for i in range(count)}
+                     for g,(dev,start,count) in self.plan.digital.arrays.items()}
+        return {**snapshot,**{name:None for name in SIGNALS},**decoded,
+                "telegram_start":"D1600","telegram_count":len(raw),
+                "telegram_values":{k:v for k,v in decoded.items() if k!="faults"},
+                "fault_start":"D1500","fault_count":len(snapshot["fault_words"]),
+                "digital_raw":digital_raw,"mapped_tags":decoded,"digital_io":self.digital_cache,"analog_io":self.analog_cache,"io":{**self.digital_cache,**self.analog_cache}}
 
     def set_digital(self,request):
         if request=={"reset":True}:

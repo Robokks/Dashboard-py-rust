@@ -59,12 +59,21 @@ def recover_logs(root,channels,write_samples):
             if kind=="regular":
                 # Reuse deterministic recovered names only; original segments are untouched.
                 part=0;path=None
-                for metadata,batch in journal_batches(journal,channels):
+                stored_channels=state.get("channels",list(channels))
+                if (not isinstance(stored_channels,list) or not stored_channels or
+                    any(not isinstance(k,str) or not k or k=="timestamp" for k in stored_channels)
+                    or len(set(stored_channels))!=len(stored_channels)):
+                    raise ValueError("Invalid recovery channel schema")
+                dynamic="channels" in state
+                def write_batch(path,batch,mode):
+                    if dynamic:write_samples(path,batch,mode,tuple(stored_channels))
+                    else:write_samples(path,batch,mode)
+                for metadata,batch in journal_batches(journal,stored_channels):
                     test=metadata.get("test") or test
-                    if path is None or path.stat().st_size+len(batch)*1024>max_mb*1024**2:
+                    if path is None or path.stat().st_size+len(batch)*max(1024,8*(len(stored_channels)+1))>max_mb*1024**2:
                         part+=1;path=folder/f"Recovered_Part{part:03d}.tdms"
-                        write_samples(path,batch,"w");paths.append(path.name)
-                    else:write_samples(path,batch,"a")
+                        write_batch(path,batch,"w");paths.append(path.name)
+                    else:write_batch(path,batch,"a")
                 if not paths:raise ValueError("No committed samples available")
             elif kind=="critical":
                 name=state.get("filename","Critical.tdms")

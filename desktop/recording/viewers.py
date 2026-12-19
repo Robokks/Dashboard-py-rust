@@ -8,18 +8,30 @@ from nptdms import TdmsFile
 from openpyxl import Workbook
 from reportlab.pdfgen import canvas
 
+def manifest_paths(root):
+    root=Path(root)
+    yield from root.glob("*/*/*/*/manifest.json")
+    yield from root.glob("*/[0-9][0-9][0-9][0-9].critical.json")
+
 def manifests(root):
     out=[]
-    for p in Path(root).glob("*/*/*/*/manifest.json"):
+    for p in manifest_paths(root):
         try:
             d=json.loads(p.read_text(encoding="utf8"))
-            d["date"]=p.parent.parent.name;d["archived"]=p.relative_to(Path(root)).parts[0]=="Regular_Archive";out.append(d)
+            d["date"]=d.get("date",p.parent.parent.name);d["archived"]=p.relative_to(Path(root)).parts[0]=="Regular_Archive";out.append(d)
         except (OSError,ValueError):continue
     return sorted(out,key=lambda x:x["date"],reverse=True)
 
 def tdms_view(root,ident,channels,start,count):
     if not 0<=start or not 1<=count<=100000:raise ValueError("Invalid sample range")
-    files=[p for p in Path(root).glob("*/*/*/*/manifest.json") if p.parent.name==ident]
+    files=[]
+    for p in manifest_paths(root):
+        if p.name=="manifest.json":
+            if p.parent.name==ident:files.append(p)
+        elif p.is_file():
+            try:
+                if json.loads(p.read_text(encoding="utf8")).get("id")==ident:files.append(p)
+            except (OSError,ValueError):continue
     if len(files)!=1:raise ValueError("Unknown file ID")
     p=files[0];meta=json.loads(p.read_text(encoding="utf8"))
     rows=[];names=None;remaining=count;skip=start

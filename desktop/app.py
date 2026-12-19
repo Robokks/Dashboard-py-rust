@@ -574,13 +574,14 @@ class Runtime:
                             self.db_error=type(e).__name__;self.fault_gap=True
                 else:self.fault_gap=True
                 self.collect_barcode_scans()
-                if not self.real or (self.read_healthy() and s.get("sequence_on") is not None):
-                    self.logger.submit(s,self.test)
+                # Logging is read-only; retain valid Telegram data even when another group fails.
+                self.logger.submit(s,self.test)
                 self.error=None
             except asyncio.CancelledError:raise
             except Exception as e:
                 self.fault_gap=True
                 self.error=str(e);self.invalidate_read()
+                self.logger.submit({"sequence_on":None,"connected":False,"log_telegram_valid":False},self.test)
                 self.observe_prompts({})
                 if self.transport.broken:
                     await asyncio.sleep(.5)

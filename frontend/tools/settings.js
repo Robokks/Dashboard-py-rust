@@ -107,7 +107,7 @@ function renderSettings(value) {
     if (section === 'logging') {
         $('configFields').replaceChildren();
         addGroup($('configFields'), 'Regular logging', 'regular', loggingFields, 'Scheduled recording during the test.');
-        addGroup($('configFields'), 'Critical logging', 'critical', loggingFields, 'Buffered recording around critical events.');
+        addGroup($('configFields'), 'Critical logging', 'critical', loggingFields, 'One yearly rolling file: sequence ON through the configured post-trigger duration; retains the last hour.');
     } else if (section === 'barcode') {
         $('barcodeFields').replaceChildren();
         addGroup($('barcodeFields'), 'Test identification workflow', 'barcode', workflowFields, 'Disable scanner for a fixed serial number. Choose serial-only to omit part and model. Combined mode commits the master log before barcode ACK.');
