@@ -1160,3 +1160,30 @@ dialog#barcode.barcode-dialog{width:min(900px,94vw);max-width:94vw;max-height:92
 @media(max-width:600px){.barcode-heading,.barcode-fields,.barcode-footer{padding:16px}.barcode-fields{gap:12px}#barcode #submit{width:100%}}
 
 #barcodeRejected{padding:14px 18px;border:1px solid #c56b39;border-radius:8px;background:color-mix(in srgb,#e68b47 15%,var(--panel));color:var(--fg);font-size:18px;font-weight:700;overflow-wrap:anywhere}#barcodeError{overflow-wrap:anywhere}#barcodeRejected[hidden]{display:none}
+
+/* Final report registers, below DI feedback. Read-only, independent from machine status. */
+.operator #main .press-results { flex: 0 0 auto; min-width: 0; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.operator #main .press-results[hidden] { display: none; }
+.press-results .panel-heading { gap: 6px; margin-bottom: 8px; }
+.press-results .panel-heading h3 { font-size: 15px; }
+.press-result-quality { font-size: 10px; font-weight: 650; color: var(--muted); text-align: right; }
+.press-result-quality[data-state="good"] { color: #25855b; }
+body:not(.light) .press-result-quality[data-state="good"] { color: #86dca7; }
+.press-result-table { table-layout: fixed; width: 100%; border-collapse: collapse; }
+.press-result-table th, .press-result-table td { padding: 8px 5px; border-bottom: 1px solid var(--line); text-align: center; overflow-wrap: anywhere; }
+.press-result-table th:first-child { width: 44%; text-align: left; font-size: 12px; }
+.press-result-table thead th { background: var(--raised); font-size: 12px; font-weight: 700; }
+.press-result-table td { font-size: clamp(14px,1.1vw,20px); font-weight: 650; font-variant-numeric: tabular-nums; }
+.press-result-table td[data-state="unavailable"] { color: var(--muted); font-size: 12px; }
+.press-result-badge { display: inline-block; min-width: 68px; border-radius: 5px; padding: 4px 7px; font-size: 12px; font-weight: 750; text-align: center; background: var(--raised); color: var(--fg); }
+.press-result-badge[data-state="ok"] { background: #d9f3e5; color: #145f36; }
+.press-result-badge[data-state="nok"] { background: #ffe0e0; color: #9b1c1c; }
+.press-result-badge[data-state="unavailable"] { color: var(--muted); }
+.press-result-overall { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 9px 6px; background: var(--raised); margin-top: 6px; border-radius: 5px; font-size: 13px; }
+.press-result-overall .press-result-badge { min-width: 96px; font-size: 15px; }
+.operator #main .result-with-io:has(.press-results:not([hidden])) .overview-io { min-height: 110px; }
+@media (max-height: 800px) {
+  .operator #main .press-results { margin-top: 6px; padding-top: 6px; }
+  .press-result-table th,.press-result-table td { padding: 4px 3px; }
+  .press-result-overall { padding: 5px; }
+}

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dashboard</title><link rel="icon" type="image/svg+xml" href="/assets/dashboard-icon.svg"><link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/instruction-popup.css?v=12"></head><body class="operator">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dashboard</title><link rel="icon" type="image/svg+xml" href="/assets/dashboard-icon.svg"><link rel="stylesheet" href="/assets/style.css?v=43"><link rel="stylesheet" href="/assets/instruction-popup.css?v=12"></head><body class="operator">
 <header class="app-header">
   <div class="brand client">
     <img id="clientLogo" class="client-logo" alt="" hidden>
@@ -86,6 +86,18 @@
     <h3 id="overviewIOTitle">Machine I/O</h3>
     <div id="overviewIOGroups" class="overview-io-groups" tabindex="0" role="region" aria-label="Digital outputs and inputs"></div>
   </section>
+  <section id="pressResults" class="press-results" aria-labelledby="pressResultsTitle" hidden>
+    <div class="panel-heading"><h3 id="pressResultsTitle">Press Results</h3><span id="pressResultQuality" class="press-result-quality" data-state="unavailable">AWAITING DATA</span></div>
+    <table class="press-result-table" aria-label="LH and RH press results">
+      <thead><tr><th scope="col">Parameter</th><th scope="col">LH Press</th><th scope="col">RH Press</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Press distance (mm)</th><td data-report-key="lh_press_position">—</td><td data-report-key="rh_press_position">—</td></tr>
+        <tr><th scope="row">Press load (N)</th><td data-report-key="lh_press_load">—</td><td data-report-key="rh_press_load">—</td></tr>
+        <tr><th scope="row">Result</th><td><span class="press-result-badge" data-report-key="lh_result">—</span></td><td><span class="press-result-badge" data-report-key="rh_result">—</span></td></tr>
+      </tbody>
+    </table>
+    <div class="press-result-overall"><strong>Overall result</strong><span class="press-result-badge" data-report-key="overall_result">—</span></div>
+  </section>
 </div></div><div class="machine-status" aria-label="Machine and interlock status">
   <span class="status-label" id="machineStatusLabel">MACHINE STATUS</span>
   <div id="status" class="status" aria-labelledby="machineStatusLabel">WAITING</div>
@@ -115,4 +127,4 @@
     <div id="popupButtons"></div>
   </footer>
 </dialog>
-<script type="module" src="/assets/dashboard.js?v=42"></script></body></html>
+<script type="module" src="/assets/dashboard.js?v=43"></script></body></html>
