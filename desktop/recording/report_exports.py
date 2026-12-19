@@ -118,7 +118,7 @@ def inspection_sheet(book,r,demo):
     pairs=[(("Serial number","serial"),("Model number","model")),
            (("Test start (IST)","started"),("Test end (IST)","ended")),
            (("Shift","shift"),("Operator name","operator")),
-           (("Repeat number","repeat_no"),("Duration (s)","cycle_seconds"))]
+           (("Duration (s)","cycle_seconds"),None)]
     for ri,pair in enumerate(pairs,7):
         ws.row_dimensions[ri].height=33 if ri==8 else 28
         for side,item in enumerate(pair):
@@ -194,8 +194,11 @@ def export_excel(rows,mode,filters):
                 chart=LineChart();chart.title=m["label"]+" - preliminary I chart";chart.y_axis.title=m["unit"];chart.add_data(Reference(ws,min_col=3,max_col=8,min_row=5,max_row=ws.max_row),titles_from_data=True);chart.set_categories(Reference(ws,min_col=1,min_row=6,max_row=ws.max_row));ws.add_chart(chart,"J5");ws.print_area=f"A1:R{max(ws.max_row,22)}"
     elif len(rows)==1:
         inspection_sheet(book,rows[0],demo)
-    fill_sheet(book,"Test records",HEADERS,[[value_for(k,r.get(k)) for k in KEYS] for r in rows],demo)
-    fill_sheet(book,"Selection",["Filter","Value"],[[k.replace("_"," ").title(),v] for k,v in filters.items()] or [["Scope","All matching tests"]],demo)
+    # Repeat remains available for selection and traceability, but is not printed
+    # anywhere in individual report workbooks.
+    columns=[(k,h) for k,h in zip(KEYS,HEADERS) if mode!="reports" or k!="repeat_no"]
+    fill_sheet(book,"Test records",[h for k,h in columns],[[value_for(k,r.get(k)) for k,h in columns] for r in rows],demo)
+    fill_sheet(book,"Selection",["Filter","Value"],[[k.replace("_"," ").title(),v] for k,v in filters.items() if mode!="reports" or k!="repeat_no"] or [["Scope","All matching tests"]],demo)
     stream=BytesIO();book.save(stream);return stream.getvalue()
 
 def pdf_chart(m):
@@ -304,7 +307,7 @@ def export_pdf(rows,mode,filters):
         pairs=[(("Serial number","serial"),("Model number","model")),
                (("Test start (IST)","started"),("Test end (IST)","ended")),
                (("Shift","shift"),("Operator name","operator")),
-               (("Repeat number","repeat_no"),("Duration (s)","cycle_seconds"))]
+               (("Duration (s)","cycle_seconds"),None)]
         for pair in pairs:
             line=[]
             for item in pair:
