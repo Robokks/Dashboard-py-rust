@@ -1,0 +1,7 @@
+syntax = "proto3";
+package dashboard.v1;
+
+// Versioned migration envelope: exact serde JSON preserves 64-bit counters.
+// The action and snapshot JSON contracts are shared with the diagnostic JSONL IPC.
+message Envelope { bytes payload = 1; }
+service DashboardCore { rpc Exchange(Envelope) returns (Envelope); }

@@ -1,0 +1,338 @@
+{
+  "schema_version": 1,
+  "company": "DYNASPEDE",
+  "client": "CLIENT / DEMO LAB",
+  "poll_ms": 50,
+  "screen_ms": 100,
+  "tags": [
+    {
+      "id": "speed",
+      "label": "Speed",
+      "unit": "rpm"
+    },
+    {
+      "id": "torque",
+      "label": "Torque",
+      "unit": "Nm"
+    },
+    {
+      "id": "power",
+      "label": "Power",
+      "unit": "kW"
+    },
+    {
+      "id": "pressure",
+      "label": "Pressure",
+      "unit": "bar"
+    },
+    {
+      "id": "temperature",
+      "label": "Temperature",
+      "unit": "°C"
+    },
+    {
+      "id": "elapsed_ms",
+      "label": "Test runtime",
+      "unit": "ms"
+    },
+    {
+      "id": "rig_runtime_ms",
+      "label": "Rig runtime",
+      "unit": "ms"
+    },
+    {
+      "id": "cycle_time_ms",
+      "label": "Cycle time",
+      "unit": "ms"
+    },
+    {
+      "id": "step",
+      "label": "Step",
+      "unit": ""
+    },
+    {
+      "id": "heartbeat",
+      "label": "Heartbeat",
+      "unit": ""
+    },
+    {
+      "id": "pc_command",
+      "label": "PC request",
+      "unit": ""
+    },
+    {
+      "id": "pc_ack",
+      "label": "PC ACK",
+      "unit": ""
+    },
+    {
+      "id": "request_id",
+      "label": "Request ID",
+      "unit": ""
+    },
+    {
+      "id": "popup_id",
+      "label": "Popup ID",
+      "unit": ""
+    },
+    {
+      "id": "interlock_id",
+      "label": "Interlock",
+      "unit": ""
+    },
+    {
+      "id": "bench_status",
+      "label": "Bench status",
+      "unit": ""
+    },
+    {
+      "id": "machine_mode",
+      "label": "Mode",
+      "unit": ""
+    },
+    {
+      "id": "revision",
+      "label": "Revision",
+      "unit": ""
+    }
+  ],
+  "details": [
+    [
+      "serial",
+      "Serial",
+      ""
+    ],
+    [
+      "repeat_no",
+      "Repeat",
+      ""
+    ],
+    [
+      "model",
+      "Model",
+      ""
+    ],
+    [
+      "part",
+      "Part",
+      ""
+    ],
+    [
+      "rig_runtime_ms",
+      "Rig runtime",
+      "ms"
+    ],
+    [
+      "cycle_time_ms",
+      "Cycle time",
+      "ms"
+    ]
+  ],
+  "digital": [
+    "speed",
+    "torque",
+    "power",
+    "pressure",
+    "temperature",
+    "elapsed_ms",
+    "rig_runtime_ms",
+    "cycle_time_ms",
+    "step",
+    "heartbeat",
+    "pc_command",
+    "pc_ack",
+    "request_id",
+    "popup_id",
+    "interlock_id",
+    "bench_status",
+    "machine_mode",
+    "revision"
+  ],
+  "steps": {
+    "2": "Waiting for component",
+    "12": "Test in progress"
+  },
+  "faults": {
+    "205": {
+      "name": "Simulated drive overload",
+      "cause": "Simulated fault injection",
+      "remedy": "Clear simulator fault from test panel."
+    }
+  },
+  "interlocks": {
+    "101": "Guard interlock (simulated)"
+  },
+  "id": "transmission-demo",
+  "title": "Transmission Test Rig",
+  "mimic": [
+    "Input drive",
+    "Transmission",
+    "Load drive"
+  ],
+  "overview": [
+    "speed",
+    "torque",
+    "power",
+    "pressure"
+  ],
+  "results": [
+    "speed",
+    "torque",
+    "power",
+    "pc_ack"
+  ],
+  "trend": [
+    {
+      "tag": "speed",
+      "max": 2000,
+      "color": "#38bdf8"
+    },
+    {
+      "tag": "torque",
+      "max": 500,
+      "color": "#42d9a0"
+    }
+  ],
+  "plc_read_blocks": {
+    "telegram": {
+      "start": "D1600",
+      "count": 200,
+      "word_order": "low_first",
+      "fields": [
+        {
+          "name": "lh_servo_position",
+          "address": "D1600",
+          "type": "real32"
+        },
+        {
+          "name": "lh_servo_velocity",
+          "address": "D1604",
+          "type": "real32"
+        },
+        {
+          "name": "rh_servo_position",
+          "address": "D1608",
+          "type": "real32"
+        },
+        {
+          "name": "rh_servo_velocity",
+          "address": "D1612",
+          "type": "real32"
+        },
+        {
+          "name": "speed",
+          "address": "D1620",
+          "type": "real32"
+        },
+        {
+          "name": "torque",
+          "address": "D1622",
+          "type": "real32"
+        },
+        {
+          "name": "pressure",
+          "address": "D1624",
+          "type": "real32"
+        },
+        {
+          "name": "temperature",
+          "address": "D1626",
+          "type": "real32"
+        },
+        {
+          "name": "power",
+          "address": "D1628",
+          "type": "real32"
+        },
+        {
+          "name": "sequence_on",
+          "address": "D1630",
+          "type": "uint16"
+        },
+        {
+          "name": "bench_status",
+          "address": "D1631",
+          "type": "uint16"
+        },
+        {
+          "name": "machine_mode",
+          "address": "D1632",
+          "type": "uint16"
+        },
+        {
+          "name": "heartbeat",
+          "address": "D1633",
+          "type": "uint16"
+        },
+        {
+          "name": "step",
+          "address": "D1634",
+          "type": "uint16"
+        },
+        {
+          "name": "interlock_id",
+          "address": "D1635",
+          "type": "uint16"
+        },
+        {
+          "name": "popup_id",
+          "address": "D1636",
+          "type": "uint16"
+        },
+        {
+          "name": "pc_command",
+          "address": "D1637",
+          "type": "uint16"
+        },
+        {
+          "name": "pc_ack",
+          "address": "D1638",
+          "type": "uint16"
+        },
+        {
+          "name": "connected",
+          "address": "D1639",
+          "type": "uint16"
+        },
+        {
+          "name": "revision",
+          "address": "D1640",
+          "type": "uint64"
+        },
+        {
+          "name": "request_id",
+          "address": "D1644",
+          "type": "uint64"
+        },
+        {
+          "name": "elapsed_ms",
+          "address": "D1648",
+          "type": "uint64"
+        },
+        {
+          "name": "rig_runtime_ms",
+          "address": "D1652",
+          "type": "uint64"
+        },
+        {
+          "name": "cycle_time_ms",
+          "address": "D1656",
+          "type": "uint64"
+        }
+      ]
+    },
+    "fault": {
+      "start": "D1500",
+      "count": 50,
+      "word_order": "low_first",
+      "fields": [
+        {
+          "name": "faults",
+          "address": "D1500",
+          "type": "int16",
+          "count": 50
+        }
+      ]
+    }
+  }
+}

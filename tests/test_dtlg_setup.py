@@ -1,0 +1,44 @@
+import struct
+import pytest
+from desktop.configuration.dtlg_setup import decode,selected,mapped_values,issues
+from desktop.configuration.download_sources import retrieve
+from desktop.plc.plc_transactions import plan_writes
+
+# Type descriptors only, from the qualified schema. Synthetic record values.
+PREFIX=bytes.fromhex("44544c470800800500000001000003820000002500104030ffffffff06537472696e6700001c40400001ffffffff00000f504152414d45544552204e414d4553000e4021096f6b5f6e6f74204f6b001240400001ffffffff0002044441544100001c40500002000100031153797374656d2053657475702d426f6f6c000e400a096f6b5f6e6f74204f6b001240400001ffffffff0005044441544100001c40500002000100061053797374656d2053657475702d496e7400000e4009096f6b5f6e6f74204f6b001240400001ffffffff0008044441544100001c40500002000100091153797374656d2053657475702d5265616c000e4007096f6b5f6e6f74204f6b001240400001ffffffff000b044441544100001c405000020001000c1153797374656d2053657475702d44696e74001240400001ffffffff000005554e495453001040400001ffffffff0008024f4300001040400001ffffffff0008034d494e001040400001ffffffff0005034d4158001440400001ffffffff0005062044454c415900000e4005096f6b5f6e6f74204f6b001240400001ffffffff0013044f43203200004640400002ffffffffffffffff0002342020202020204f432020202020202020202020202020202020204d494e20202020202020202020202020202020204d415820202000001240400001ffffffff0008054d494e2032001240400001ffffffff0005054d41582032001640400001ffffffff0005082044454c4159203200001240400001ffffffff0013044f43203300004840400002ffffffffffffffff0002362020202020204f432020202020202020202020202020202020204d494e20202020202020202020202020202020204d4158202020203200002e4050000d0001000e000f001000110012001400150016001700180019001a0c4661756c74204c696d69747300001040400001ffffffff0013024f430000244050000400010012001c0015144469676974616c5f4661756c74204c696d69747300001c4050000400010010001100170d4d696e5f4d61782056616c7565001040400001ffffffff0000034d494e001240210d4641554c5420434845434b2040001640500002001f00200b53797374656d5f42697473000e4006084c616e676175676500001c405000010022124c616e67756167652053656c656374696f6e00001e4050000900040007000a000d001b001d001e002100230444617461000001002400000582")
+def arr(fmt,values=()):
+    return struct.pack(">I",len(values))+b"".join(struct.pack(">"+fmt,v) for v in values)
+def names(*values):
+    return struct.pack(">I",len(values))+b"".join(struct.pack(">I",len(s))+s.encode() for s in values)
+def record(bad=False):
+    data=PREFIX.ljust(1410,b"\0")
+    data+=names("Bypass","Mode")+arr("B",[0,1])
+    data+=names("Integer","Spare")+arr("d",[10,2])
+    data+=names("Delay","Spare")+arr("f",[12,1.5])
+    data+=names()+arr("I",[123])
+    data+=names("Load1","Load2")+names()+arr("f")+arr("f",[1,0,0])+arr("d",[0 if bad else 5,2])+arr("d",[0,0,2])+arr("B")+bytes(8)+arr("f")+arr("d")+arr("d")+arr("B")+bytes(8)
+    data+=names()+arr("d")+arr("B")+bytes(8)
+    data+=names()+arr("f")+arr("d")+arr("d")
+    data+=names()+bytes(1)+bytes(2)
+    return data
+def test_binary_schema_and_six_arrays(tmp_path):
+    raw=record()
+    assert decode(raw)["System Setup-Dint"]["DATA"]==[123]
+    arrays=selected(raw)
+    assert set(arrays)=={"misc_bool","misc_real","misc_int","fault_min","fault_max","fault_delay"}
+    assert len(arrays["fault_min"])==3 and len(arrays["fault_max"])==2
+    assert not issues(arrays)
+    fields=[{"sheet":sheet,"name":key,"source":key,"type":kind,"address":addr,"count":len(arrays[key])}
+            for sheet,key,kind,addr in [("SystemSetup","misc_bool","boolean","M100"),("SystemSetup","misc_int","int16","D1000"),("SystemSetup","misc_real","real32","D1010"),("TripLimits","fault_min","real32","D1100"),("TripLimits","fault_max","real32","D1110"),("TripLimits","fault_delay","real32","D1120")]]
+    mapping={"rows":fields}
+    expected=mapped_values(arrays,mapping)
+    assert expected["setup"]["misc_int"]==[10,2]
+    assert expected["trip_limits"]["fault_max"]==[5,2]
+    for group,sheet in [("setup","SystemSetup"),("trip_limits","TripLimits")]:
+        assert plan_writes([r for r in fields if r["sheet"]==sheet],expected[group])
+    path=tmp_path/"data";path.write_bytes(raw)
+    assert retrieve({},{"setup_trip":str(path)},["setup","trip_limits"],mapping)==expected
+    with pytest.raises(ValueError,match="differs"):mapped_values(arrays,{"rows":[*fields[:-1],{**fields[-1],"count":10}]})
+    with pytest.raises(ValueError,match="exceeds MAX"):mapped_values(selected(record(True)),mapping)
+    for invalid in (raw[:-1],raw+b"x",raw[:25]+b"\0"+raw[26:]):
+        with pytest.raises(ValueError):decode(invalid)
