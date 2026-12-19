@@ -438,8 +438,8 @@ def test_cascading_choices_from_matching_master_data():
     empty=p.demo_rows({**f,"model":model,"serial":"does-not-exist"},with_choices=True)
     assert empty["rows"]==[] and empty["choices"]["serial"]==narrowed["choices"]["serial"]
 
-@pytest.mark.parametrize("load,position,expected",[(1,1,"OK"),(1,2,"NOT OK"),(2,1,"NOT OK"),(2,2,"NOT OK"),(0,1,"Not tested"),(1,0,"Not tested"),(0,0,"Not tested"),(0,2,"NOT OK"),(2,0,"NOT OK"),(1,None,"Not available"),(1,3,"Not available")])
-def test_combined_nine_tag_side_results(load,position,expected):
+@pytest.mark.parametrize("load,position,expected",[(1,1,"OK"),(1,2,"OK"),(2,1,"NOT OK"),(2,2,"NOT OK"),(0,1,"Not tested"),(1,0,"OK"),(0,0,"Not tested"),(0,2,"Not tested"),(2,0,"NOT OK"),(1,None,"OK"),(1,3,"OK"),(None,1,"Not available"),(3,1,"Not available")])
+def test_direct_side_results_ignore_position_result(load,position,expected):
     d={"general":{"started":"2026-12-08T19:00:00+00:00","ended":"2026-12-08T19:00:30+00:00"},
        "report":[{"report_sources":{"overall_result":2,"lh_result":load,"lh_position_result":position,"rh_result":1,"rh_position_result":1,
            "lh_press_position":120.0,"rh_press_position":119.9,"lh_press_load":12000,"rh_press_load":12100}}]}
@@ -453,4 +453,16 @@ def test_legacy_report_raw_name_fallback():
     d={"general":{"started":"2026-12-08T19:00:00+00:00","ended":"2026-12-08T19:00:30+00:00"},
        "report":[{"report_sources":{"RP_OVERALL RESULT":1,"RP_LH PRSSING LOAD":12000,"RP_LH PRESSING RESULT":1,"RP_LH PRESSING DISTANCE RESULT":2,"RP_RH PRESSING RESULT":1,"RP_RH PRESSING DISTANCE RESULT":1}}]}
     row=p.inspection(d)
-    assert row["lh_press_load"]==12000 and row["lh_result"]=="NOT OK" and row["rh_result"]=="OK"
+    assert row["lh_press_load"]==12000 and row["lh_result"]=="OK" and row["rh_result"]=="OK"
+
+
+def test_no_position_result_required_and_no_side_inference():
+    d={"general":{"started":"2026-12-08T19:00:00+00:00","ended":"2026-12-08T19:00:30+00:00"},
+       "report":[{"report_sources":{"overall_result":1,"lh_result":1,"rh_result":2,"lh_press_position":120,"rh_press_position":119}}]}
+    row=p.inspection(d)
+    assert (row["lh_result"],row["rh_result"],row["overall_result"])==("OK","NOT OK","OK")
+    d["report"][0]["report_sources"].pop("lh_result")
+    d["report"][0]["report_sources"]["lh_position_result"]=1
+    d["report"][0]["report_sources"]["rh_position_result"]=0
+    row=p.inspection(d)
+    assert (row["lh_result"],row["rh_result"],row["overall_result"])==("Not available","NOT OK","OK")

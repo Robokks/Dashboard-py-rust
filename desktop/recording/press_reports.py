@@ -53,11 +53,6 @@ def capture(data,mapping):
         out[source]=data[r["name"]]
     return out
 
-def combined_result(pressing,position):
-    if "NOT OK" in (pressing,position):return "NOT OK"
-    if "Not tested" in (pressing,position):return "Not tested"
-    if pressing==position=="OK":return "OK"
-    return "Not available"
 def inspection(detail):
     g=detail["general"];start=timestamp(g.get("started"));end=timestamp(g.get("ended"))
     rows=detail.get("report",[]);last=rows[-1] if rows else {}
@@ -73,12 +68,10 @@ def inspection(detail):
     def has(k):return any(a in known for a in ALIASES[k])
     out={k:number(get(k)) for k in METRICS}
     out.update({k:result(get(k)) for k in ("lh_result","rh_result","overall_result")})
-    # Older reports with no distance result retain their original side result.
-    # For the nine-tag format, a missing/invalid position result cannot imply OK.
+    # The PLC's configured LH/RH result is authoritative. Position-result
+    # tags in legacy maps remain optional evidence only; they cannot change
+    # the side result or substitute for a missing side-result tag.
     separate=has("lh_position_result") or has("rh_position_result")
-    if separate:
-        for side in ("lh","rh"):
-            out[side+"_result"]=combined_result(result(get(side+"_result")),result(get(side+"_position_result")))
     # Use only values and limit/result evidence saved with this test. Never
     # infer a parameter-specific failure from an overall or side result.
     out["parameter_evidence"]={}
