@@ -4,7 +4,7 @@ import {createDisplayConfig} from './display-config.js?v=5';
 import {createPressMimic} from './press-mimic.js?v=4';
 import {SERVO_TORQUE_TAGS,servoTorqueFeedback} from './overview-feedback.js';
 import {startOverviewIO} from './overview-io.js?v=3';
-import {renderPressResults} from './press-result-panel.js?v=1';
+import {renderPressResults} from './press-result-panel.js?v=2';
 import {createInstructionPopup} from './instruction-popup.js?v=12';
 const user=await api('/api/me').catch(()=>{location.replace('/login');throw Error('Login required')});
 const profile=await api('/api/profile');
