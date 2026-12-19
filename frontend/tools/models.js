@@ -55,9 +55,11 @@ function renderEditorRows(){
  const heading=node('div');heading.className='model-detail-heading';heading.append(node('h3',r.name||'New model'));
  const del=node('button','Delete model');del.className='model-delete';del.onclick=()=>{if(confirm('Delete this model from the catalog?')){rows.splice(editorIndex,1);editorIndex=Math.max(0,Math.min(editorIndex,rows.length-1));renderEditorRows();changed()}};heading.append(del);detail.append(heading);
  const fields=node('div');fields.className='model-detail-fields';detail.append(fields);
- const name=node('input'),num=node('input'),keys=active.serial_master?.keys??[],pattern=node(keys.length?'select':'input');
+ const name=node('input'),num=node('input'),keys=active.serial_master?.keys??[],pattern=node('input');
+ pattern.type='text';pattern.maxLength=100;pattern.placeholder='Enter or select master key';pattern.setAttribute('list','serialMasterKeys');
+ const suggestions=node('datalist');suggestions.id='serialMasterKeys';suggestions.append(...Array.from(new Set([...keys,...rows.map(m=>m.pattern).filter(Boolean)])).map(k=>option(k,k)));detail.append(suggestions);
  num.type='number';num.min='0';num.max='65535';num.step='1';
- if(keys.length)pattern.replaceChildren(option('Select master key',''),...Array.from(new Set([...keys,...(r.pattern?[r.pattern]:[])])).map(k=>option(k,k)));
+
  for(const [input,key,label] of [[name,'name','Model name'],[num,'model_no','Model number'],[pattern,'pattern','Serial master key']]){
    const wrapper=node('label',label);input.value=r[key];input.setAttribute('aria-label',label+' '+(editorIndex+1));input.oninput=()=>{r[key]=input.value;renderList();heading.firstElementChild.textContent=r.name||'New model';changed()};wrapper.append(input);fields.append(wrapper);
  }
@@ -88,7 +90,10 @@ window.addEventListener('beforeunload',e=>{if(dirty&&!busy){e.preventDefault();e
 $('saveCatalog').onclick=async()=>{
  if(!active||busy||!dirty)return;
  try{
+   const seen=new Set(),length=active.serial_master?.length??0;
    const models=rows.map(r=>{
+     const key=r.pattern.trim();if(!key||(length&&key.length!==length))throw Error('Enter a valid serial master key for '+(r.name||'new model')+(length?' ('+length+' characters required).':'.'));
+     if(seen.has(key.toLowerCase()))throw Error('Duplicate serial master key: '+key);seen.add(key.toLowerCase());
      if(String(r.model_no).trim()==='')throw Error('Enter the numeric model number.');
      const programs=r.programs.map(p=>{if(!p.label.trim()||!/^\d+$/.test(String(p.value)))throw Error('Enter a name and numeric value for every drive program.');return {label:p.label.trim(),value:Number(p.value)}});
      return {name:r.name.trim(),model_no:Number(r.model_no),pattern:r.pattern.trim(),match_mode:'master',programs,preferred:programs.some(p=>p.label===r.preferred)?r.preferred:null};
