@@ -165,6 +165,7 @@ def legacy_profile_required(mapping,events):
 
 def diagnostic_preview(value,serial,barcode,mapping,prepare_events,*,ack_required=True):
     """Pure verification only: encode expected operations, never execute them."""
+    from ..plc.plc_transactions import expand_serial_events
     result={"serial":serial,"master_key":None,"enabled":value["write_to_plc"],
             "model":None,"model_no":None,"program":None,"program_value":None,
             "status":"waiting","message":"","fields":[],"mapping":bindings(mapping),
@@ -191,6 +192,7 @@ def diagnostic_preview(value,serial,barcode,mapping,prepare_events,*,ack_require
     try:
         require_bindings(mapping)
         operations=prepare_events(events)
+        events=expand_serial_events(mapping,events)
         if {group for group,_ in operations}!=set(events):raise ValueError("Missing serial, model/program or acknowledgement mapping")
         for group,transfers in operations:
             for transfer in transfers:

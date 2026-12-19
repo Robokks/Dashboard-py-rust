@@ -9,7 +9,7 @@ from datetime import datetime,timezone
 from .tag_editor import compile_map, default_map
 from .digital_acquisition import format_device_address
 from .plc_blocks import address, BlockPlan, WIDTHS
-from .plc_transactions import plan_writes, write_verified, split_address, DownloadVerificationError
+from .plc_transactions import plan_writes, write_verified, split_address, DownloadVerificationError, expand_serial_events
 
 GROUPS = {"profile":"Recipe","setup":"SystemSetup","calibration":"Calibration","trip_limits":"TripLimits"}
 # Synthetic addresses are for the demo only; not a site PLC address assignment.
@@ -117,6 +117,8 @@ class SimPLC:
                 raise ValueError("Write field exceeds block limit; segment explicitly")
             if row["sheet"]=="PCWrite":
                 key=row["source"] or row["name"]
+                if key=="serial_swapped" and (device!="D" or kind!="string"):
+                    raise ValueError("serial_swapped requires a D STRING field (count in bytes)")
                 if key=="pc_heartbeat" and (n!=1 or not ((device=="M" and kind=="boolean") or (device=="D" and kind in HEARTBEAT_WORD_TYPES))):
                     raise ValueError("PC heartbeat requires scalar D INT16/UINT16/INT32/UINT32/REAL32 (legacy M Boolean is not writable)")
                 if key in event_sources:raise ValueError("Duplicate event binding")
@@ -231,14 +233,15 @@ class SimPLC:
 
     def prepare_events(self,values):
         operations=[]
-        for name,value in values.items():
+        for name,value in expand_serial_events(self.mapping,values).items():
             if name in model_catalog.MODEL_EVENTS:
                 model_catalog.require_bindings(self.mapping)
                 fields=[model_catalog.binding_row(self.mapping,name)]
             else:
                 fields=[r for r in self.mapping["rows"] if r["sheet"]=="PCWrite" and (r["source"] or r["name"])==name]
             if not fields:continue  # legacy drafts have no event binding
-            row={**fields[0],"word_order":"low_first","encoding":"ascii","byte_order":"low_first"}
+            row={**fields[0],"word_order":"low_first","encoding":"ascii",
+                 "byte_order":"high_first" if name=="serial_swapped" else "low_first"}
             operations.append((name,plan_writes([row],{row["name"]:value},event=True)))
         return operations
 
@@ -288,6 +291,7 @@ class SimPLC:
         details=download_receipts if download_receipts is not None else [
             {"group":group,"address":t.address,"count":len(t.payload),"verified":False,"status":"not_sent"}
             for group,transfers in operations for t in transfers]
+        display_values=expand_serial_events(self.mapping,display_values or {})
         for receipt,t in zip(details,(t for _,transfers in operations for t in transfers)):
             receipt.update(expected=list(t.payload[:16]),actual=None,
                            preview_truncated=len(t.payload)>16,

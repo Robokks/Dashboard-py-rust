@@ -78,6 +78,22 @@ def encode(field,value):
         result.extend(words)
     return tuple(result)
 
+def expand_serial_events(mapping,values):
+    """Fan out one original serial to the configured normal and/or byte-swapped writes."""
+    sources={r["source"] or r["name"] for r in mapping["rows"] if r["sheet"]=="PCWrite"}
+    if "serial" not in values or "serial_swapped" not in sources:
+        return dict(values)
+    if "serial_swapped" in values and values["serial_swapped"]!=values["serial"]:
+        raise ValueError("Normal and byte-swapped serial writes require the same original serial")
+    expanded={}
+    for name,value in values.items():
+        if name=="serial":
+            if "serial" in sources:expanded["serial"]=value
+            expanded["serial_swapped"]=value
+        elif name!="serial_swapped":
+            expanded[name]=value
+    return expanded
+
 def plan_writes(fields,values,*,event=False,max_words=960,max_bits=960):
     """Fully encode before execution. Adjacent payloads merge; gaps stay untouched.
 

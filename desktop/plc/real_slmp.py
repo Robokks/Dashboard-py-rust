@@ -5,7 +5,7 @@ from copy import deepcopy
 from .sim_plc import SimPLC,GROUPS,CONTROL,FLAGS,RESERVED,SIGNALS,HEARTBEAT_WORD_TYPES
 from .tag_editor import compile_map
 from .plc_blocks import address,WIDTHS
-from .plc_transactions import split_address
+from .plc_transactions import split_address, expand_serial_events
 from .slmp import SLMP3E
 from .group_quality import GroupAcquisition,compile_groups
 from .digital_acquisition import format_device_address
@@ -66,6 +66,7 @@ class RealPLC(SimPLC):
                 source=r["source"] or r["name"]
                 if source in events:raise ValueError("Duplicate PC write binding")
                 events.add(source)
+                if source=="serial_swapped" and (dev!="D" or kind!="string"):raise ValueError("serial_swapped requires a D STRING field (count in bytes)")
                 if source=="pc_heartbeat" and (dev!="D" or kind not in HEARTBEAT_WORD_TYPES or n!=1):raise ValueError("pc_heartbeat requires D INT16/UINT16/INT32/UINT32/REAL32 count 1")
                 if source=="pc_ack" and (dev!="D" or kind not in ("uint16","real32") or n!=1):raise ValueError("pc_ack requires D UINT16/REAL32 count 1")
     def commissioning_errors(self,barcode=None,*,popups=None):
@@ -80,6 +81,7 @@ class RealPLC(SimPLC):
         if self.plan.fault is None:errors.append("Fault array is not configured")
         fields={r["source"] or r["name"]:r for r in self.mapping["rows"] if r["sheet"]=="PCWrite"}
         required_events=set(EVENTS)
+        if "serial_swapped" in fields:required_events.discard("serial")
         if self.plc_resets_command and not self.command_ack_required:
             required_events.discard("pc_ack")
             if "pc_ack" in fields:errors.append("Remove PCWrite pc_ack mapping in PLC-reset/no-ACK mode")
@@ -90,14 +92,14 @@ class RealPLC(SimPLC):
         for source in REQUIRED & self.aliases.keys():
             field=next(f for f in self.plan.telegram.fields if f.name==self.aliases[source])
             if field.count!=1 or (field.kind=="real32" and source=="request_id"):errors.append("Invalid scalar control binding: "+source)
-        for source in ("serial","part","model","timestamp"):
+        for source in ("serial","serial_swapped","part","model","timestamp"):
             if source in fields and fields[source]["type"]!="string":errors.append(source+" requires configured ASCII string field")
         if "fault_reset" in fields and (fields["fault_reset"]["type"],fields["fault_reset"]["count"])!=("boolean",1):errors.append("fault_reset requires scalar M Boolean")
         return errors
     def prepare_events(self,values):
         if self.plc_resets_command and not self.command_ack_required and "pc_ack" in values:raise ValueError("PLC-reset mode forbids PC ACK writes")
         result=super().prepare_events(values)
-        if len(result)!=len(values):raise ValueError("Missing configured PC write event")
+        if [group for group,_ in result]!=list(expand_serial_events(self.mapping,values)):raise ValueError("Missing configured PC write event")
         return result
     def report(self,snapshot):
         if self.report_plans and self.acquisition.status["Report"]["quality"]!="good":
