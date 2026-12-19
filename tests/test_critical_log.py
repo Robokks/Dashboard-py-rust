@@ -92,3 +92,112 @@ def test_recover_committed_samples_without_last_tdms_flush(tmp_path):
     with TdmsFile.open(path) as f:
         assert f["Data"]["A"][:].tolist()==[1,2]
     assert recover_critical_logs(tmp_path)==[]
+
+
+def test_stale_index_removed_after_checkpoint(tmp_path):
+    path=tmp_path/"2026.tdms"
+    ring=CriticalRing(path,10)
+    try:
+        ring.append(100,{"A":1});ring.flush()
+        index=tmp_path/"2026.tdms_index"
+        index.write_bytes(b"stale index from earlier NI Excel import")
+        ring.append(101,{"A":2});ring.flush()
+        assert not index.exists()
+        with TdmsFile.open(path) as f:
+            assert f["Data"]["A"][:].tolist()==[1,2]
+    finally:ring.close()
+
+
+def test_recover_corrupt_clean_checkpoint_preserves_original(tmp_path):
+    folder=tmp_path/"critical";folder.mkdir()
+    path=folder/"2026.tdms"
+    ring=CriticalRing(path,10)
+    ring.append(100,{"A":1});ring.append(101,{"A":2});ring.flush();ring.close()
+    damaged=path.read_bytes()[:-5];path.write_bytes(damaged)
+    (folder/"2026.tdms_index").write_bytes(b"stale")
+    result=recover_critical_logs(tmp_path)[0]
+    assert result["status"]=="recovered"
+    assert (folder/result["original_backup"]).read_bytes()==damaged
+    assert not (folder/"2026.tdms_index").exists()
+    with TdmsFile.open(path) as f:
+        assert f["Data"]["A"][:].tolist()==[1,2]
+    assert recover_critical_logs(tmp_path)==[]
+
+
+def test_failed_validation_keeps_previous_checkpoint(tmp_path,monkeypatch):
+    import pytest
+    from desktop.recording import critical_log
+    path=tmp_path/"2026.tdms"
+    ring=CriticalRing(path,10)
+    try:
+        ring.append(100,{"A":1});ring.flush()
+        original=path.read_bytes()
+        ring.append(101,{"A":2})
+        def invalid(*args):raise ValueError("simulated incomplete segment")
+        monkeypatch.setattr(critical_log,"validate_checkpoint",invalid)
+        with pytest.raises(ValueError):ring.flush()
+        assert path.read_bytes()==original
+        assert ring._meta("dirty")=="1"
+        monkeypatch.undo()
+        ring.flush()
+        with TdmsFile.open(path) as f:
+            assert f["Data"]["A"][:].tolist()==[1,2]
+    finally:ring.close()
+
+
+def test_clean_checkpoint_with_stale_index_only(tmp_path):
+    folder=tmp_path/"critical";folder.mkdir()
+    path=folder/"2026.tdms"
+    ring=CriticalRing(path,10)
+    ring.append(100,{"A":1});ring.flush();ring.close()
+    original=path.read_bytes()
+    index=folder/"2026.tdms_index";index.write_bytes(b"stale")
+    assert recover_critical_logs(tmp_path)==[]
+    assert not index.exists()
+    assert original==path.read_bytes()
+
+
+def test_recover_same_size_data_corruption(tmp_path):
+    folder=tmp_path/"critical";folder.mkdir()
+    path=folder/"2026.tdms"
+    ring=CriticalRing(path,10)
+    ring.append(100,{"A":1});ring.flush();ring.close()
+    damaged=bytearray(path.read_bytes());damaged[-1]^=1;path.write_bytes(damaged)
+    result=recover_critical_logs(tmp_path)[0]
+    assert result["status"]=="recovered"
+    assert (folder/result["original_backup"]).read_bytes()==damaged
+    with TdmsFile.open(path) as f:
+        assert f["Data"]["A"][:].tolist()==[1]
+
+
+def test_abrupt_process_exit_recovers_committed_samples(tmp_path):
+    import subprocess
+    import sys
+    folder=tmp_path/"critical";folder.mkdir()
+    path=folder/"2026.tdms"
+    code="""import os,sys
+from desktop.recording.critical_log import CriticalRing
+ring=CriticalRing(sys.argv[1],10)
+ring.append(100,{"A":1})
+ring.flush()
+ring.append(101,{"A":2})
+os._exit(23)
+"""
+    child=subprocess.run([sys.executable,"-c",code,str(path)],check=False)
+    assert child.returncode==23
+    assert recover_critical_logs(tmp_path)[0]["status"]=="recovered"
+    with TdmsFile.open(path) as f:
+        assert f["Data"]["A"][:].tolist()==[1,2]
+
+
+def test_checkpoint_validation_multiple_segments(tmp_path):
+    path=tmp_path/"2026.tdms"
+    ring=CriticalRing(path,10)
+    try:
+        # More than one output segment, all within one hour.
+        for i in range(4200):ring.append(100+i/10,{"A":i,"B":-i})
+        ring.flush()
+        with TdmsFile.open(path) as f:
+            assert f["Data"]["A"][:].tolist()==list(range(4200))
+            assert f["Data"]["B"][:].tolist()==[-i for i in range(4200)]
+    finally:ring.close()

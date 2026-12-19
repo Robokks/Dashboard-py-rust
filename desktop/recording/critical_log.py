@@ -4,6 +4,9 @@ import json
 import sqlite3
 import math
 import hashlib
+import os
+import shutil
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -52,6 +55,46 @@ def critical_id(path):
     return "critical-" + hashlib.sha256(str(path).encode("utf8")).hexdigest()[:24]
 
 
+def invalidate_index(path):
+    # NI readers can create this cache. It describes the old file offsets
+    # and must never be reused after a rolling checkpoint replaces the data.
+    Path(str(path)+ "_index").unlink(missing_ok=True)
+
+
+def checkpoint_digest(path):
+    digest=hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for block in iter(lambda:f.read(1024**2),b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def validate_checkpoint(path, expected_count=None, expected_names=None):
+    """Check complete segments, aligned channel lengths and readable data."""
+    with TdmsFile.open(path) as f:
+        if f.file_status.incomplete_final_segment:
+            raise ValueError("Incomplete critical TDMS segment")
+        group=f["Data"]
+        names={c.name for c in group.channels()}
+        if expected_names is not None and names!=set(expected_names)|{"timestamp"}:
+            raise ValueError("Unexpected critical TDMS channel schema")
+        size=len(group["timestamp"])
+        if not size or (expected_count is not None and size!=expected_count):
+            raise ValueError("Unexpected critical TDMS sample count")
+        if any(len(c)!=size for c in group.channels()):
+            raise ValueError("Unaligned critical TDMS channels")
+        # Stream the raw segments rather than loading the entire file in RAM.
+        counts=dict.fromkeys(names,0)
+        for chunk in f.data_chunks():
+            for channel in chunk["Data"].channels():
+                data=channel[:]
+                counts[channel.name]+=len(data)
+                if channel.name=="timestamp" and not np.isfinite(data).all():
+                    raise ValueError("Invalid critical TDMS timestamps")
+        if any(n!=size for n in counts.values()):
+            raise ValueError("Truncated critical TDMS channel data")
+
+
 class CriticalRing:
     """Disk-backed ring. Every committed sample survives application termination.
 
@@ -82,6 +125,8 @@ class CriticalRing:
                 # Import an existing complete yearly TDMS if no journal existed.
                 with self.db:
                     if self.path.exists():
+                        invalidate_index(self.path)
+                        validate_checkpoint(self.path)
                         with TdmsFile.open(self.path) as f:
                             group=f["Data"]
                             schema=tuple(c.name for c in group.channels() if c.name!="timestamp")
@@ -142,9 +187,9 @@ class CriticalRing:
             self.names=dict.fromkeys(k for schema in self.schema_cache for k in schema)
             raise
 
-    def flush(self):
+    def flush(self, force=False):
         if not self.count:return
-        if self._meta("dirty")!="1" and self.path.exists() and self.path.with_suffix(".critical.json").exists():return
+        if not force and self._meta("dirty")!="1" and self.path.exists() and self.path.with_suffix(".critical.json").exists():return
         schemas={sid:schema for schema,sid in self.schema_cache.items()}
         active={r[0] for r in self.db.execute("SELECT DISTINCT schema_id FROM samples")}
         names=tuple(dict.fromkeys(k for sid,schema in schemas.items() if sid in active for k in schema))
@@ -152,7 +197,10 @@ class CriticalRing:
         indexes={sid:[positions[k] for k in schema] for sid,schema in schemas.items() if sid in active}
         block=max(1,min(4096,4*1024**2//max(8,8*(len(names)+1))))
         temp=self.path.with_suffix(".checkpoint.tmp")
+        # Mark even a clean-file rebuild dirty before touching the checkpoint.
+        with self.db:self._set_meta("dirty","1")
         try:
+            invalidate_index(temp)
             cursor=self.db.execute("SELECT stamp,schema_id,payload FROM samples ORDER BY id")
             with TdmsWriter(temp,mode="w") as writer:
                 while batch:=cursor.fetchmany(block):
@@ -168,16 +216,24 @@ class CriticalRing:
                 raise RuntimeError("Critical capacity exceeded; increase max MB or interval")
             # Flush file content before replacement; the committed SQLite journal
             # remains authoritative even if the system loses power during rename.
-            import os
             with temp.open("r+b") as f:os.fsync(f.fileno())
+            validate_checkpoint(temp,self.count,names)
+            digest=checkpoint_digest(temp)
+            # If an external reader locks the index on Windows, fail without
+            # replacing the previous file. The committed journal remains dirty.
+            invalidate_index(self.path)
             temp.replace(self.path)
+            invalidate_index(self.path)
             write_manifest(self.path.with_suffix(".critical.json"),{
                 "id":critical_id(self.path.resolve()),"kind":"critical","serial":None,
                 "repeat":None,"files":[self.path.name],"date":self.path.stem,
                 "retention_seconds":RETENTION_SECONDS})
-            with self.db:self._set_meta("dirty","0")
+            with self.db:
+                self._set_meta("checkpoint_sha256",digest)
+                self._set_meta("dirty","0")
         finally:
             if temp.exists():temp.unlink()
+            invalidate_index(temp)
 
     def close(self):
         self.db.close()
@@ -191,10 +247,33 @@ def recover_critical_logs(root):
             with closing(sqlite3.connect(journal)) as db:
                 meta=dict(db.execute("SELECT key,value FROM meta"))
             path=journal.with_name(journal.name.split(".")[0]+".tdms")
-            if meta.get("dirty")!="1" and path.exists() and path.with_suffix(".critical.json").exists():continue
+            dirty=meta.get("dirty")=="1"
+            backup=None
             with closing(CriticalRing(path,int(meta.get("max_mb","100")))) as ring:
-                ring.flush()
-            results.append({"id":path.stem,"kind":"critical","status":"recovered"})
+                if path.exists():
+                    invalidate_index(path)
+                    try:
+                        validate_checkpoint(path,None if dirty else ring.count)
+                        if not dirty and meta.get("checkpoint_sha256") and checkpoint_digest(path)!=meta["checkpoint_sha256"]:
+                            raise ValueError("Critical checkpoint checksum mismatch")
+                    except Exception:
+                        # Keep the original for investigation/manual recovery.
+                        # Never replace an unreadable file with an empty journal.
+                        if not ring.count:raise
+                        backup=path.with_name(path.name+".corrupt-"+uuid.uuid4().hex)
+                        shutil.copy2(path,backup)
+                    else:
+                        if not dirty and path.with_suffix(".critical.json").exists():
+                            if not meta.get("checkpoint_sha256"):
+                                with ring.db:ring._set_meta("checkpoint_sha256",checkpoint_digest(path))
+                            continue
+                if not ring.count:
+                    if not path.exists():continue # Empty, unstarted journal.
+                    raise ValueError("No committed critical samples available for recovery")
+                ring.flush(force=True)
+            result={"id":path.stem,"kind":"critical","status":"recovered"}
+            if backup:result["original_backup"]=backup.name
+            results.append(result)
         except Exception as exc:
             results.append({"id":journal.name,"kind":"critical","status":"failed","error":str(exc)})
     return results
