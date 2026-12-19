@@ -1,4 +1,5 @@
 import {$,api,node} from './common.js';
+import {limitState} from './engineering-trend.js';
 const empty=()=>({tag:'',alias:'',minimum:null,maximum:null,decimals:2,background:'#163c35',text_color:'#8ee3b3'});
 const duration=ms=>{const s=Math.max(0,Math.floor(ms/1000));return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,'0')).join(':')};
 const colors=['#2686c8','#198754','#d97706','#9b59b6','#dc5264','#178d94'];
@@ -21,11 +22,11 @@ export async function createDisplayConfig(profile,user,onTrend){
                 if(!good){status='stale';text='STALE'}
                 else if(v==null||(typeof v==='number'&&!Number.isFinite(v))||typeof v==='object'){status='missing'}
                 else {status='normal';text=typeof v==='number'?(slot.tag.endsWith('_ms')?duration(v):v.toFixed(slot.decimals)):typeof v==='boolean'?(v?'ON':'OFF'):String(v);
-                    if(typeof v==='number'&&((slot.minimum!==null&&v<slot.minimum)||(slot.maximum!==null&&v>slot.maximum)))status='limit';
+                    if(typeof v==='number')status=limitState(v,slot.minimum,slot.maximum);
                 }
             }
             c.dataset.state=status;c.querySelector('.digital-value').textContent=text;
-            c.title=slot.tag?slot.tag+(status==='limit'?' · Outside display limits':''):'Unassigned';
+            c.title=slot.tag?slot.tag+(status==='below'?' · Below minimum ('+slot.minimum+')':status==='above'?' · Above maximum ('+slot.maximum+')':''):'Unassigned';
         });
         const h=$('digitalHealth');h.textContent=!good?'COMMUNICATION LOST · VALUES STALE':latest.bench_status===3?'EMERGENCY STOP':latest.bench_status===2?'MACHINE FAULT':latest.bench_status===1?'TEST RUNNING':latest.bench_status===0?'SYSTEM ONLINE · IDLE':'MACHINE STATUS UNAVAILABLE';const faultNotice=$('digitalFaultArrayStatus');faultNotice.hidden=faultGood&&!activeFault&&good;faultNotice.dataset.state=good&&faultGood?'active':'stale';faultNotice.textContent=!good||!faultGood?'FAULT ARRAY FEEDBACK UNAVAILABLE':'ACTIVE FAULTS · See Fault Viewer';
         h.dataset.state=!good?'stale':latest.bench_status===3||latest.bench_status===2?'fault':latest.bench_status===1?'running':latest.bench_status===0?'idle':'stale';
@@ -43,7 +44,7 @@ export async function createDisplayConfig(profile,user,onTrend){
         const isDigital=kind==='digital';
         $('digitalEditControls').hidden=!isDigital;$('trendEditControls').hidden=isDigital;
         $('displayConfigTitle').textContent=isDigital?'Digital parameter configuration':'Trend parameter configuration';
-        $('displayConfigNote').textContent=isDigital?'25 slots per page. Parameters from the active PLC Telegram map. Limits change indicator colour only.':'Select mapped Telegram signals and individual scales. The chart shows each plot as a percentage of its configured range.';
+        $('displayConfigNote').textContent=isDigital?'25 slots per page. Parameters from the active PLC Telegram map. Limits change indicator colour only.':'Select mapped Telegram signals. Each plot shows actual values in its own units. Min and max are colour thresholds; excursions remain visible.';
         if(isDigital){options($('editDisplayPage'),draft.pages,editPage);$('editPageName').value=draft.pages[editPage].name;$('addDisplayPage').disabled=draft.pages.length>=10;$('removeDisplayPage').disabled=draft.pages.length<=1}
         else {
             $('trendXAxis').value=draft.x_axis;
@@ -54,7 +55,7 @@ export async function createDisplayConfig(profile,user,onTrend){
             $('removeTrendPlot').disabled=!draft.plots.length;
         }
         const keys=isDigital?[['tag','select'],['alias','text'],['minimum','number'],['maximum','number'],['decimals','number'],['background','color'],['text_color','color']]:[['alias','text'],['minimum','number'],['maximum','number'],['color','color'],['enabled','checkbox']];
-        const labels=isDigital?['Slot','Parameter','Alias','Min','Max','Precision','Background','Text']:['Plot','Parameter','Alias','Y min','Y max','Colour','Show'];
+        const labels=isDigital?['Slot','Parameter','Alias','Min','Max','Precision','Background','Text']:['Plot','Parameter','Alias','Min limit','Max limit','Colour','Show'];
         const head=node('tr');for(const label of labels)head.append(node('th',label));$('displayEditHead').replaceChildren(head);
         $('displayEditRows').replaceChildren();
         const list=isDigital?draft.pages[editPage].slots:draft.plots;
