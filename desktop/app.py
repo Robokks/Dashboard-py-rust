@@ -1611,7 +1611,12 @@ async def put_model_catalog(a:dict,user=Depends(require_model_access)):
     r=app.state.runtime
     async with r.lock:
         if r.telegram.get("sequence_on"):raise HTTPException(409,"Finish the active sequence before editing models")
-        try:value=r.models.edit(a["revision"],a["models"],a["write_to_plc"])
+        try:
+            models=model_catalog.normalize_models(a["models"])
+            length=r.settings.value["barcode"]["serial_length"]
+            if length and any(len(m["pattern"])!=length for m in models):
+                raise ValueError(f"Serial master keys must contain {length} characters")
+            value=r.models.edit(a["revision"],models,a["write_to_plc"])
         except (ValueError,TypeError,KeyError) as exc:raise HTTPException(400,str(exc))
         r.model_selection_revision=getattr(r,"model_selection_revision",0)+1
         r.audit.add(user["name"],"model catalog saved",{"models":len(value["models"]),"write_to_plc":value["write_to_plc"]})
