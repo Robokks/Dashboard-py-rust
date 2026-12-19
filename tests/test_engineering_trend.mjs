@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 const source = await readFile(new URL('../frontend/engineering-trend.js', import.meta.url));
-const {limitState, trendRange, splitAtLimits, drawEngineeringTrend} =
+const {limitState, scaleFor, splitAtLimits, drawEngineeringTrend} =
     await import('data:text/javascript;base64,' + source.toString('base64'));
 
 test('display limits are inclusive; either bound can be omitted', () => {
@@ -17,11 +17,12 @@ test('display limits are inclusive; either bound can be omitted', () => {
     assert.equal(limitState(NaN, 10, 40), 'missing');
 });
 
-test('range keeps the limits and both directions of excursion visible', () => {
-    const [low, high] = trendRange([-5, 55, undefined], 10, 40);
+test('auto scale uses samples only, and manual bounds are exact', () => {
+    const [low, high] = scaleFor([-5, 55, undefined], null);
     assert.ok(low < -5 && high > 55);
-    const [idleLow, idleHigh] = trendRange([], 10, 40);
-    assert.ok(idleLow < 10 && idleHigh > 40);
+    assert.deepEqual(scaleFor([-5, 55], {minimum:10, maximum:20}), [10, 20]);
+    assert.deepEqual(scaleFor([], null), [0, 1]);
+    assert.ok(scaleFor([0], null)[1] > 0);
 });
 
 test('line segments change colour at the actual threshold crossing', () => {
@@ -33,27 +34,38 @@ test('line segments change colour at the actual threshold crossing', () => {
     assert.deepEqual(splitAtLimits(40, 0, 10, 30).map(p => p.state), ['above', 'normal', 'below']);
 });
 
-test('render uses independent units, actual readings, and live limit colours', () => {
-    const labels = [], strokes = [];
+test('one chart overlays both units, and only explicit alarm limits colour red', () => {
+    const labels = [], strokes = [], clips = [], points = [];
     const ctx = {
-        setTransform(){}, clearRect(){}, beginPath(){}, moveTo(){}, lineTo(){}, save(){}, restore(){},
-        rect(){}, clip(){}, setLineDash(){}, fillRect(){}, measureText(s){return {width:s.length * 6}},
+        setTransform(){}, clearRect(){}, beginPath(){}, moveTo(x,y){points.push([x,y])}, lineTo(){}, save(){}, restore(){},
+        rect(...rect){clips.push(rect)}, clip(){}, fillRect(){}, measureText(s){return {width:s.length * 6}},
         fillText(s){labels.push(s)}, stroke(){strokes.push(this.strokeStyle)}
     };
-    const canvas = {style:{}, getBoundingClientRect(){return {width:800}}, getContext(){return ctx}};
-    const pressure = {tag:'p', label:'Pressure', unit:'bar', minimum:10, maximum:30, color:'blue'};
-    const load = {tag:'f', label:'Load', unit:'kN', minimum:100, maximum:300, color:'green'};
-    const theme = {below:'amber', above:'red', grid:'grey', text:'black', muted:'grey'};
+    const canvas = {getBoundingClientRect(){return {width:800,height:360}}, getContext(){return ctx}};
+    const pressure = {tag:'p', label:'Pressure', unit:'bar', minimum:0, maximum:20, color:'blue',
+        limit_minimum:10,limit_maximum:30};
+    const load = {tag:'f', label:'Load', unit:'kN', minimum:0, maximum:100, color:'green'};
+    const theme = {limit:'red', grid:'grey', text:'black', muted:'grey'};
     const now = 60000;
-    drawEngineeringTrend(canvas, [pressure, load], [
-        {displayTime:now-2000, p:0, f:200}, {displayTime:now-1000, p:20, f:240},
-        {displayTime:now, p:45.25, f:75}
-    ], 'time', theme, now, 1);
-    assert.ok(labels.includes('Pressure: 45.25 bar · ABOVE MAX'));
-    assert.ok(labels.includes('Load: 75 kN · BELOW MIN'));
-    assert.ok(labels.every(label => !label.includes('%')));
-    for (const color of ['amber', 'red', 'blue', 'green']) assert.ok(strokes.includes(color));
-    labels.length = 0;
-    drawEngineeringTrend(canvas, [pressure], [{displayTime:now, trendStale:true}], 'time', theme, now, 1);
-    assert.ok(labels.includes('Pressure: STALE'));
+    const history = [
+        {displayTime:now-2000, p:12, f:200}, {displayTime:now-1000, p:20, f:240},
+        {displayTime:now, p:25, f:175}
+    ];
+    const axes = {bar:{minimum:10,maximum:20}};
+    drawEngineeringTrend(canvas,[pressure,load],history,'time',theme,now,1,axes,'bar');
+    assert.ok(labels.includes('Y: bar · Manual'));
+    assert.ok(labels.includes('20') && labels.includes('10'));
+    assert.ok(labels.every(label=>!label.includes('%')));
+    assert.equal(clips.length,1);
+    assert.ok(strokes.includes('blue') && strokes.includes('green'));
+    assert.ok(!strokes.includes('red'), 'Out-of-view data must not turn red');
+    history[2].p=35;
+    drawEngineeringTrend(canvas,[pressure,load],history,'time',theme,now,1,{},'kN');
+    assert.ok(labels.includes('Y: kN · Auto'));
+    assert.ok(strokes.includes('red'), 'Only the configured signal alarm colours red');
+});
+
+test('unset alarm thresholds never split or colour a trace', () => {
+    assert.deepEqual(splitAtLimits(-100,200,null,null), [{start:0,end:1,state:'normal'}]);
+    assert.deepEqual(splitAtLimits(0,10,null,5).map(x=>x.state), ['normal','above']);
 });

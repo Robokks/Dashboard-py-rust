@@ -11,15 +11,18 @@ export function axisLabel(value) {
     return String(Number(value.toPrecision(6)));
 }
 
-export function trendRange(values, minimum, maximum) {
-    let low = minimum, high = maximum;
+export function scaleFor(values, manual) {
+    if (manual && Number.isFinite(manual.minimum) && Number.isFinite(manual.maximum) && manual.minimum < manual.maximum)
+        return [manual.minimum, manual.maximum];
+    let low = Infinity, high = -Infinity;
     for (const value of values) {
         if (Number.isFinite(value)) {
             low = Math.min(low, value);
             high = Math.max(high, value);
         }
     }
-    const padding = (high - low) * 0.06;
+    if (!Number.isFinite(low)) return [0, 1];
+    const padding = low === high ? Math.max(Math.abs(low) * 0.05, 0.01) : (high - low) * 0.06;
     return [low - padding, high + padding];
 }
 
@@ -27,6 +30,7 @@ export function splitAtLimits(from, to, minimum, maximum) {
     const crossings = [0, 1];
     if (from !== to) {
         for (const limit of [minimum, maximum]) {
+            if (!Number.isFinite(limit)) continue;
             const t = (limit - from) / (to - from);
             if (t > 0 && t < 1) crossings.push(t);
         }
@@ -39,13 +43,10 @@ export function splitAtLimits(from, to, minimum, maximum) {
     });
 }
 
-export function drawEngineeringTrend(canvas, plots, history, axis, theme, now, ratio) {
+export function drawEngineeringTrend(canvas, plots, history, axis, theme, now, ratio, yAxes, selectedUnit) {
     if (!plots.length) return;
-    const rowHeight = 192;
-    const height = rowHeight * plots.length + 27;
-    if (canvas.style.height !== height + 'px') canvas.style.height = height + 'px';
-    const width = canvas.getBoundingClientRect().width;
-    if (width < 100) return;
+    const {width, height} = canvas.getBoundingClientRect();
+    if (width < 100 || height < 100) return;
     const pixelWidth = Math.round(width * ratio), pixelHeight = Math.round(height * ratio);
     if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
     if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
@@ -58,79 +59,67 @@ export function drawEngineeringTrend(canvas, plots, history, axis, theme, now, r
         offset: axis === 'elapsed' ? (sample.elapsed_ms ?? lastElapsed) - lastElapsed : sample.displayTime - now,
         sample
     })).filter(({offset}) => Number.isFinite(offset) && offset >= -AXIS_WINDOW && offset <= 0);
-    const left = Math.min(95, width * 0.25), right = width - 14;
+    const left = Math.min(90, width * 0.24), right = width - 18, top = 29, bottom = height - 27;
     const x = offset => left + (offset + AXIS_WINDOW) * (right - left) / AXIS_WINDOW;
-    const colors = {below: theme.below, above: theme.above};
     const line = (x1, y1, x2, y2, color) => {
         ctx.strokeStyle = color;
         ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
     };
+    const scales = new Map();
+    for (const unit of new Set(plots.map(plot => plot.unit))) {
+        const sameUnit = plots.filter(plot => plot.unit === unit);
+        const values = samples.flatMap(({sample}) => sameUnit.map(plot => sample[plot.tag]));
+        scales.set(unit, scaleFor(values, Object.hasOwn(yAxes, unit) ? yAxes[unit] : null));
+    }
+    const visibleUnit = scales.has(selectedUnit) ? selectedUnit : scales.keys().next().value;
+    const [low, high] = scales.get(visibleUnit);
+    ctx.fillStyle = theme.text;
+    ctx.fillText('Y: ' + (visibleUnit || 'No unit') + (Object.hasOwn(yAxes, visibleUnit) ? ' · Manual' : ' · Auto'), 4, 16);
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) {
+        const tick = low + (high - low) * i / 4, y = bottom - (bottom - top) * i / 4;
+        line(left, y, right, y, theme.grid);
+        ctx.fillStyle = theme.muted;
+        ctx.fillText(axisLabel(tick), 4, y + 4, left - 8);
+    }
+    const steps = width < 470 ? 3 : 6;
+    ctx.textAlign = 'center';
+    for (let i = 0; i <= steps; i++) {
+        const offset = -AXIS_WINDOW + i * AXIS_WINDOW / steps, gridX = x(offset);
+        line(gridX, top, gridX, bottom, theme.grid);
+        const label = axis === 'elapsed' ? offset / 1000 + 's' :
+            new Date(now + offset).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', second:'2-digit'});
+        ctx.fillText(label, Math.min(width - ctx.measureText(label).width / 2 - 2, gridX), height - 7);
+    }
+    ctx.textAlign = 'start';
 
-    plots.forEach((plot, index) => {
-        const {minimum, maximum, tag, unit, label} = plot;
-        const row = index * rowHeight, top = row + 32, bottom = row + rowHeight - 10;
-        const [low, high] = trendRange(samples.map(({sample}) => sample[tag]), minimum, maximum);
-        const y = value => bottom - (value - low) * (bottom - top) / (high - low);
-        const latest = history.at(-1);
-        const value = latest?.[tag], state = limitState(value, minimum, maximum);
-        const current = latest?.trendStale ? 'STALE' : state === 'missing' ? '—' :
-            String(value) + (unit ? ' ' + unit : '') +
-            (state === 'below' ? ' · BELOW MIN' : state === 'above' ? ' · ABOVE MAX' : '');
-        ctx.fillStyle = colors[state] || theme.text;
-        ctx.fillText(label + ': ' + current, 4, row + 17, width - 8);
-        ctx.lineWidth = 1;
-        for (let i = 0; i <= 6; i++) {
-            const gridX = left + (right - left) * i / 6;
-            line(gridX, top, gridX, bottom, theme.grid);
-        }
-        for (let i = 0; i <= 4; i++) {
-            const tick = low + (high - low) * i / 4;
-            const gridY = y(tick);
-            line(left, gridY, right, gridY, theme.grid);
-            ctx.fillStyle = theme.muted;
-            ctx.fillText(axisLabel(tick), 4, gridY + 4, left - 8);
-        }
-
-        ctx.save();
-        ctx.beginPath(); ctx.rect(left - 1, top, right - left + 2, bottom - top); ctx.clip();
-        ctx.setLineDash([5, 4]);
-        line(left, y(minimum), right, y(minimum), theme.below);
-        line(left, y(maximum), right, y(maximum), theme.above);
-        ctx.setLineDash([]);
-        ctx.lineWidth = 2;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(left - 1, top, right - left + 2, bottom - top); ctx.clip();
+    ctx.lineWidth = 2;
+    for (const plot of plots) {
+        const [min, max] = scales.get(plot.unit), lo = plot.limit_minimum, hi = plot.limit_maximum;
+        const posY = value => bottom - (value - min) * (bottom - top) / (max - min);
         let previous = null;
         for (const {offset, sample} of samples) {
-            const value = sample[tag];
+            const value = sample[plot.tag];
             if (sample.trendStale || !Number.isFinite(value)) {
                 previous = null;
                 continue;
             }
-            const px = x(offset), py = y(value);
+            const px = x(offset), py = posY(value);
             if (previous && offset >= previous.offset) {
-                for (const segment of splitAtLimits(previous.value, value, minimum, maximum)) {
+                for (const segment of splitAtLimits(previous.value, value, lo, hi)) {
                     const pxAt = t => previous.x + (px - previous.x) * t;
                     const pyAt = t => previous.y + (py - previous.y) * t;
                     line(pxAt(segment.start), pyAt(segment.start), pxAt(segment.end), pyAt(segment.end),
-                        colors[segment.state] || plot.color);
+                        segment.state === 'normal' ? plot.color : theme.limit);
                 }
             } else {
-                ctx.fillStyle = colors[limitState(value, minimum, maximum)] || plot.color;
+                ctx.fillStyle = limitState(value, lo, hi) === 'normal' ? plot.color : theme.limit;
                 ctx.fillRect(px - 1, py - 1, 3, 3);
             }
             previous = {offset, value, x: px, y: py};
         }
-        ctx.restore();
-    });
-
-    ctx.fillStyle = theme.muted;
-    ctx.textAlign = 'center';
-    for (let i = 0; i <= (width < 470 ? 3 : 6); i++) {
-        const steps = width < 470 ? 3 : 6;
-        const offset = -AXIS_WINDOW + i * AXIS_WINDOW / steps;
-        const label = axis === 'elapsed' ? offset / 1000 + 's' :
-            new Date(now + offset).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', second:'2-digit'});
-        const gridX = x(offset), labelWidth = ctx.measureText(label).width;
-        ctx.fillText(label, Math.min(width - labelWidth / 2 - 2, gridX), height - 8);
     }
-    ctx.textAlign = 'start';
+    ctx.restore();
 }

@@ -46,9 +46,9 @@ def defaults(profile):
     slots = [{**empty_slot(),"tag":tag} for tag in profile["digital"]]
     slots.extend(empty_slot() for _ in range(SLOTS-len(slots)))
     plots = [{"tag":p["tag"],"alias":"","minimum":0,"maximum":p["max"],
-              "color":p["color"],"enabled":True} for p in profile["trend"]]
+              "color":p["color"],"enabled":True,"limit_minimum":None,"limit_maximum":None} for p in profile["trend"]]
     return {"digital":{"pages":[{"name":"Page 1","slots":slots}]},
-            "trend":{"x_axis":"time","plots":plots}}
+            "trend":{"x_axis":"time","plots":plots,"y_axes":{}}}
 
 def normalize(kind,value):
     """Upgrade persisted display files from earlier UI schemas."""
@@ -60,6 +60,12 @@ def normalize(kind,value):
                 slot.setdefault("text_color","#8ee3b3")
     elif kind=="trend" and isinstance(value,dict):
         value.setdefault("x_axis","time")
+        value.setdefault("y_axes",{})
+        # Existing plot minimum/maximum were graph scales, not alarm limits.
+        for plot in value.get("plots",[]) if isinstance(value.get("plots"),list) else []:
+            if isinstance(plot,dict):
+                plot.setdefault("limit_minimum",None)
+                plot.setdefault("limit_maximum",None)
     return value
 
 def finite(value):
@@ -99,10 +105,21 @@ def validate(kind,value,profile):
                 if any(not isinstance(slot[key],str) or not re.fullmatch(r"#[0-9a-fA-F]{6}",slot[key]) for key in ("background","text_color")):
                     raise ValueError("Invalid digital display colour")
     elif kind=="trend":
-        if not isinstance(value,dict) or set(value)!={"x_axis","plots"} or value["x_axis"] not in ("time","elapsed") or not isinstance(value["plots"],list) or len(value["plots"])>MAX_PLOTS:
+        if not isinstance(value,dict) or set(value)!={"x_axis","plots","y_axes"} or value["x_axis"] not in ("time","elapsed") or not isinstance(value["plots"],list) or len(value["plots"])>MAX_PLOTS:
             raise ValueError("Configure up to 12 trend plots")
+        axes=value["y_axes"]
+        if not isinstance(axes,dict) or len(axes)>MAX_PLOTS:
+            raise ValueError("Invalid Y-axis settings")
+        for unit, bounds in axes.items():
+            if (not isinstance(unit,str) or len(unit)>80 or not isinstance(bounds,dict)
+                    or set(bounds)!={"minimum","maximum"} or not all(finite(v) for v in bounds.values())
+                    or bounds["minimum"]>=bounds["maximum"]):
+                raise ValueError("Manual Y-axis minimum must be below its maximum")
         for p in value["plots"]:
-            common(p,{"tag","alias","minimum","maximum","color","enabled"})
+            common(p,{"tag","alias","minimum","maximum","color","enabled","limit_minimum","limit_maximum"})
+            lo,hi=p["limit_minimum"],p["limit_maximum"]
+            if any(v is not None and not finite(v) for v in (lo,hi)) or (lo is not None and hi is not None and lo>=hi):
+                raise ValueError("Invalid trend signal limits")
             if p["minimum"] is None or p["maximum"] is None:
                 raise ValueError("Trend requires both scale limits")
             if not isinstance(p["color"],str) or not re.fullmatch(r"#[0-9a-fA-F]{6}",p["color"]) or type(p["enabled"]) is not bool:
@@ -137,7 +154,7 @@ class DisplayConfig:
 
     def save(self,kind,value):
         path=self.path(kind)
-        checked=validate(kind,value,self.profile)
+        checked=validate(kind,normalize(kind,value) if kind=="trend" else value,self.profile)
         temp=path.with_suffix(".tmp")
         temp.write_text(json.dumps(checked,indent=2,allow_nan=False),encoding="utf8")
         temp.replace(path)

@@ -5,7 +5,7 @@ const duration=ms=>{const s=Math.max(0,Math.floor(ms/1000));return [Math.floor(s
 const colors=['#2686c8','#198754','#d97706','#9b59b6','#dc5264','#178d94'];
 export async function createDisplayConfig(profile,user,onTrend){
     const tags=new Map();
-    const state={digital:{pages:[{name:'Page 1',slots:Array.from({length:25},empty)}]},trend:{x_axis:'time',plots:[]}};
+    const state={digital:{pages:[{name:'Page 1',slots:Array.from({length:25},empty)}]},trend:{x_axis:'time',plots:[],y_axes:{}}};
     const optionLabel=t=>t.label+(t.unit?' ('+t.unit+')':'')+' ['+t.id+']'+(Number.isInteger(t.index)?' · Word '+t.index:'');
     let page=0,draft=null,kind='digital',editPage=0,latest={},good=false,faultGood=true,activeFault=false,saving=false,ready=false,mapEditStale=false;
     const grid=$('digitalgrid'),dlg=$('displayConfig');
@@ -31,7 +31,7 @@ export async function createDisplayConfig(profile,user,onTrend){
         const h=$('digitalHealth');h.textContent=!good?'COMMUNICATION LOST · VALUES STALE':latest.bench_status===3?'EMERGENCY STOP':latest.bench_status===2?'MACHINE FAULT':latest.bench_status===1?'TEST RUNNING':latest.bench_status===0?'SYSTEM ONLINE · IDLE':'MACHINE STATUS UNAVAILABLE';const faultNotice=$('digitalFaultArrayStatus');faultNotice.hidden=faultGood&&!activeFault&&good;faultNotice.dataset.state=good&&faultGood?'active':'stale';faultNotice.textContent=!good||!faultGood?'FAULT ARRAY FEEDBACK UNAVAILABLE':'ACTIVE FAULTS · See Fault Viewer';
         h.dataset.state=!good?'stale':latest.bench_status===3||latest.bench_status===2?'fault':latest.bench_status===1?'running':latest.bench_status===0?'idle':'stale';
     }
-    function refresh(){page=Math.min(page,state.digital.pages.length-1);options($('digitalPage'),state.digital.pages,page);render();onTrend(state.trend.plots,state.trend.x_axis,tags)}
+    function refresh(){page=Math.min(page,state.digital.pages.length-1);options($('digitalPage'),state.digital.pages,page);render();onTrend(state.trend.plots,state.trend.x_axis,tags,state.trend.y_axes||{})}
     $('digitalPage').onchange=()=>{page=Number($('digitalPage').value);render()};
     function input(row,key,type='text'){
         const el=node(type==='select'?'select':'input');el.setAttribute('aria-label',key);
@@ -40,22 +40,54 @@ export async function createDisplayConfig(profile,user,onTrend){
         if(type==='checkbox')el.checked=row[key];else el.value=row[key]??'';
         el.oninput=()=>{row[key]=type==='checkbox'?el.checked:type==='number'?(el.value===''?null:Number(el.value)):el.value};return el
     }
+    function editTrendAxes(){
+        const units=[...new Set(draft.plots.map(plot=>tags.get(plot.tag)?.unit||''))];
+        const axes=draft.y_axes||{};
+        draft.y_axes=Object.fromEntries(Object.entries(axes).filter(([unit])=>units.includes(unit)));
+        const rows=$('trendYAxes');
+        rows.replaceChildren();
+        for(const unit of units){
+            const title=unit||'No unit';
+            const group=node('div');group.className='trend-axis';
+            const name=node('strong',title);
+            const mode=node('select');
+            mode.setAttribute('aria-label','Y scale mode for '+title);
+            mode.append(new Option('Auto','auto'),new Option('Manual','manual'));
+            const manual=Object.hasOwn(draft.y_axes,unit);
+            mode.value=manual?'manual':'auto';
+            const bounds=manual?draft.y_axes[unit]:{minimum:null,maximum:null};
+            const inputs=['minimum','maximum'].map(key=>{
+                const label=node('label',key==='minimum'?'Y min':'Y max'), el=node('input');
+                el.type='number';el.step='any';el.value=bounds[key]??'';el.disabled=!manual;
+                el.setAttribute('aria-label','Y '+key+' for '+title);
+                el.oninput=()=>{bounds[key]=el.value===''?null:Number(el.value)};
+                label.append(el);group.append(label);return el;
+            });
+            mode.onchange=()=>{
+                if(mode.value==='manual')Object.defineProperty(draft.y_axes,unit,{value:bounds,writable:true,enumerable:true,configurable:true});
+                else delete draft.y_axes[unit];
+                inputs.forEach(el=>el.disabled=mode.value!=='manual');
+            };
+            group.prepend(name,mode);rows.append(group);
+        }
+    }
     function editor(){
         const isDigital=kind==='digital';
         $('digitalEditControls').hidden=!isDigital;$('trendEditControls').hidden=isDigital;
         $('displayConfigTitle').textContent=isDigital?'Digital parameter configuration':'Trend parameter configuration';
-        $('displayConfigNote').textContent=isDigital?'25 slots per page. Parameters from the active PLC Telegram map. Limits change indicator colour only.':'Select mapped Telegram signals. Each plot shows actual values in its own units. Min and max are colour thresholds; excursions remain visible.';
+        $('displayConfigNote').textContent=isDigital?'25 slots per page. Parameters from the active PLC Telegram map. Limits change indicator colour only.':'All enabled signals share one chart. Set Auto or Manual Y display ranges by unit. Optional signal limits below control red, independently of the Y range.';
         if(isDigital){options($('editDisplayPage'),draft.pages,editPage);$('editPageName').value=draft.pages[editPage].name;$('addDisplayPage').disabled=draft.pages.length>=10;$('removeDisplayPage').disabled=draft.pages.length<=1}
         else {
             $('trendXAxis').value=draft.x_axis;
+            editTrendAxes();
             const selected=new Set(draft.plots.map(p=>p.tag));
             $('trendAvailable').replaceChildren(...[...tags.values()].filter(t=>!selected.has(t.id)).map(t=>new Option(optionLabel(t),t.id)));
             $('trendSelected').replaceChildren(...draft.plots.map(p=>new Option((p.alias||tags.get(p.tag)?.label||p.tag)+' ['+p.tag+']',p.tag)));
             $('addTrendPlot').disabled=draft.plots.length>=12||!$('trendAvailable').options.length;
             $('removeTrendPlot').disabled=!draft.plots.length;
         }
-        const keys=isDigital?[['tag','select'],['alias','text'],['minimum','number'],['maximum','number'],['decimals','number'],['background','color'],['text_color','color']]:[['alias','text'],['minimum','number'],['maximum','number'],['color','color'],['enabled','checkbox']];
-        const labels=isDigital?['Slot','Parameter','Alias','Min','Max','Precision','Background','Text']:['Plot','Parameter','Alias','Min limit','Max limit','Colour','Show'];
+        const keys=isDigital?[['tag','select'],['alias','text'],['minimum','number'],['maximum','number'],['decimals','number'],['background','color'],['text_color','color']]:[['alias','text'],['limit_minimum','number'],['limit_maximum','number'],['color','color'],['enabled','checkbox']];
+        const labels=isDigital?['Slot','Parameter','Alias','Min','Max','Precision','Background','Text']:['Plot','Parameter','Alias','Signal low limit','Signal high limit','Colour','Show'];
         const head=node('tr');for(const label of labels)head.append(node('th',label));$('displayEditHead').replaceChildren(head);
         $('displayEditRows').replaceChildren();
         const list=isDigital?draft.pages[editPage].slots:draft.plots;
@@ -70,7 +102,7 @@ export async function createDisplayConfig(profile,user,onTrend){
     $('addDisplayPage').onclick=()=>{if(draft.pages.length>=10)return;let i=1;while(draft.pages.some(p=>p.name.trim().toLowerCase()==='page '+i))i++;draft.pages.push({name:'Page '+i,slots:Array.from({length:25},empty)});editPage=draft.pages.length-1;editor()};
     $('removeDisplayPage').onclick=()=>{if(draft.pages.length<=1)return;draft.pages.splice(editPage,1);editPage=Math.min(editPage,draft.pages.length-1);editor()};
     $('trendXAxis').onchange=()=>{draft.x_axis=$('trendXAxis').value};
-    $('addTrendPlot').onclick=()=>{if(draft.plots.length>=12)return;const chosen=[...$('trendAvailable').selectedOptions];const add=(chosen.length?chosen:[$('trendAvailable').options[0]]).filter(Boolean).slice(0,12-draft.plots.length);for(const option of add){const tag=tags.get(option.value);draft.plots.push({tag:option.value,alias:'',minimum:0,maximum:100,color:colors[draft.plots.length%colors.length],enabled:true})}editor()};
+    $('addTrendPlot').onclick=()=>{if(draft.plots.length>=12)return;const chosen=[...$('trendAvailable').selectedOptions];const add=(chosen.length?chosen:[$('trendAvailable').options[0]]).filter(Boolean).slice(0,12-draft.plots.length);for(const option of add){const tag=tags.get(option.value);draft.plots.push({tag:option.value,alias:'',minimum:0,maximum:100,limit_minimum:null,limit_maximum:null,color:colors[draft.plots.length%colors.length],enabled:true})}editor()};
     $('removeTrendPlot').onclick=()=>{const chosen=new Set([...$('trendSelected').selectedOptions].map(o=>o.value));if(!chosen.size&&draft.plots.length)chosen.add(draft.plots.at(-1).tag);draft.plots=draft.plots.filter(p=>!chosen.has(p.tag));editor()};
     $('trendAvailable').ondblclick=()=>$('addTrendPlot').click();$('trendSelected').ondblclick=()=>$('removeTrendPlot').click();
     $('cancelDisplayConfig').onclick=()=>{if(!saving)dlg.close()};

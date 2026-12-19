@@ -1,7 +1,7 @@
 import {createFaultPanel,bindFaultAck,faultFeedbackGood} from './fault-panel.js?v=4';
 import {$,api,node,table,send,applyTheme,toggleTheme,subscribe} from './common.js';
-import {createDisplayConfig} from './display-config.js?v=7';
-import {drawEngineeringTrend} from './engineering-trend.js';
+import {createDisplayConfig} from './display-config.js?v=8';
+import {drawEngineeringTrend,limitState} from './engineering-trend.js';
 import {createPressMimic} from './press-mimic.js?v=4';
 import {SERVO_TORQUE_TAGS,servoTorqueFeedback} from './overview-feedback.js';
 import {startOverviewIO} from './overview-io.js?v=3';
@@ -149,31 +149,50 @@ $('submit').onclick = async () => {
 };
 $('part').onkeydown=e=>{if(e.key==='Enter')$('serial').focus()};$('serial').onkeydown=e=>{if(e.key==='Enter')$('submit').click()};
 $('barcode').addEventListener('cancel',e=>e.preventDefault());
-$('theme').onclick=toggleTheme;applyTheme();
+$('theme').onclick=()=>{toggleTheme();if(page==='trend')draw()};applyTheme();
 $('logout').onclick=async()=>{await api('/api/logout','POST',{});for(const w of children.values())w.close();location.replace('/login')};
 $('closeApp').onclick=()=>{if(lastSequenceOn){$('error').textContent='Finish the running test before exiting.';return}for(const w of children.values())w.close();location.assign('/desktop/exit')};
 window.addEventListener('pagehide',()=>{for(const w of children.values())w.close()});
+const axisPicker=$('trendVisibleYAxis');
+axisPicker.onchange=draw;
+window.addEventListener('resize',()=>{if(page==='trend')draw()});
+let trendPlots=[],trendXAxis='time',trendYAxes={},trendReadouts=[];
 function draw(){
     const canvas=$('chart'), styles=getComputedStyle(document.body);
     const variable=name=>styles.getPropertyValue(name).trim();
+    const latest=history.at(-1);
+    for(const {plot,reading} of trendReadouts){
+        const value=latest?.[plot.tag], state=limitState(value,plot.limit_minimum,plot.limit_maximum);
+        reading.dataset.state=latest?.trendStale?'stale':state;
+        reading.textContent=latest?.trendStale?'STALE':state==='missing'?'—':
+            String(value)+(plot.unit?' '+plot.unit:'')+
+            (state==='below'?' · BELOW LIMIT':state==='above'?' · ABOVE LIMIT':'');
+    }
     drawEngineeringTrend(canvas,trendPlots,history,trendXAxis,{
         grid:variable('--line'),muted:variable('--muted'),text:styles.color,
-        below:variable('--display-below'),above:variable('--display-above')
-    },Date.now(),devicePixelRatio||1);
+        limit:variable('--display-above')
+    },Date.now(),devicePixelRatio||1,trendYAxes,axisPicker.value);
 }
-let trendPlots=[],trendXAxis='time';
-const display=await createDisplayConfig(profile,user,(plots,xAxis,catalog)=>{
+const display=await createDisplayConfig(profile,user,(plots,xAxis,catalog,yAxes)=>{
     trendPlots=plots.filter(p=>p.enabled).map(p=>({...p,
         label:p.alias||catalog.get(p.tag)?.label||p.tag,unit:catalog.get(p.tag)?.unit||''}));
-    trendXAxis=xAxis;
+    trendXAxis=xAxis;trendYAxes=yAxes;
+    const units=[...new Set(trendPlots.map(p=>p.unit))], previous=axisPicker.value;
+    axisPicker.replaceChildren(...units.map(unit=>new Option(unit||'No unit',unit)));
+    if(units.includes(previous))axisPicker.value=previous;
+    axisPicker.disabled=units.length<2;
     const legend=$('trendLegend');
     legend.replaceChildren();
+    trendReadouts=[];
     $('chart').hidden=!trendPlots.length;
     if(!trendPlots.length)legend.textContent='No trend parameters selected.';
-    for(const p of trendPlots){
-        const label=node('span',p.label+' · limits '+p.minimum+' to '+p.maximum+(p.unit?' '+p.unit:''));
-        label.style.borderLeft='4px solid '+p.color;
+    for(const plot of trendPlots){
+        const label=node('span',plot.label+' · ');
+        const reading=node('strong','—');
+        label.style.borderLeft='4px solid '+plot.color;
+        label.append(reading);
         legend.append(label);
+        trendReadouts.push({plot,reading});
     }
     if(page==='trend')draw();
 });

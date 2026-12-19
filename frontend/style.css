@@ -1188,10 +1188,14 @@ body:not(.light) .press-result-quality[data-state="good"] { color: #86dca7; }
   .press-result-overall { padding: 5px; }
 }
 
-/* Display-only limit colours, independent of PLC interlocks. */
-body{--display-below:#ffbd58;--display-above:#ff707d}
-body.light,.light body{--display-below:#8a4d00;--display-above:#ac2035}
-.digital-indicator[data-state=below] .digital-value{background:#543a13;color:#ffdd9a;border-color:#d89630}
-.light .digital-indicator[data-state=below] .digital-value{background:#fff1cd;color:#744100;border-color:#cf9a36}
-.digital-indicator[data-state=above] .digital-value{background:#702f33;color:#ffe1d9;border-color:#e87575}
-.light .digital-indicator[data-state=above] .digital-value{background:#ffe4e1;color:#a22423;border-color:#e89d98}
+/* Display-only limits are independent of plot scales and PLC interlocks. */
+body{--display-above:#ff707d}
+body.light,.light body{--display-above:#ac2035}
+.digital-indicator:is([data-state=below],[data-state=above]) .digital-value{background:#702f33;color:#ffe1d9;border-color:#e87575}
+.light .digital-indicator:is([data-state=below],[data-state=above]) .digital-value{background:#ffe4e1;color:#a22423;border-color:#e89d98}
+.trend-legend strong:is([data-state=below],[data-state=above]){color:var(--display-above)}
+.trend-legend strong:is([data-state=missing],[data-state=stale]){color:var(--muted)}
+.trend-y-axes .trend-axis{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0}
+.trend-y-axes .trend-axis strong{min-width:75px}
+.trend-y-axes input{width:105px}
+.trend-y-axes select{width:auto}
