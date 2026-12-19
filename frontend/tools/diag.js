@@ -4,10 +4,11 @@ applyTheme();$('closeTool').onclick=()=>window.close();
 let latest=null,paused=false,online=false,view='overview',last=0,rendered=0;
 const history=[];
 const raw=setupRawTCP();
-let telegramMap=null,telegramMapError='';
+let telegramMap=null,telegramMapError='',mapRevision=null,mapRequest=0;
 async function loadTelegramMap(){
-    try{telegramMap=await api('/api/diagnostics/telegram-map');telegramMapError=''}
-    catch(e){telegramMapError=e.message}
+    const request=++mapRequest;
+    try{const map=await api('/api/diagnostics/telegram-map');if(request!==mapRequest)return;telegramMap=map;telegramMapError=''}
+    catch(e){if(request!==mapRequest)return;telegramMapError=e.message}
     if(view==='telegramData')renderTelegram();
 }
 function renderTelegram(){
@@ -212,7 +213,7 @@ for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>{view=b.da
 $('filter').oninput=render;$('telegramGroup').onchange=render;$('telegramFormat').onchange=render;
 $('pauseDiag').onclick=()=>{paused=!paused;$('pauseDiag').textContent=paused?'Resume display':'Pause display';$('pauseDiag').setAttribute('aria-pressed',String(paused));if(!paused){history.length=0;last=0}connection();render()};
 window.addEventListener('storage',()=>{applyTheme();chart()});window.addEventListener('resize',chart);
-subscribe(d=>{if(!online){online=true;connection()}if(paused)return;latest=d;const now=performance.now();if(now-last>=1000||!history.length){history.push([d.poll_interval_ms,d.probes?.metrics?.PLC?.last_ms,d.poll_target_ms]);if(history.length>60)history.shift();last=now}if(now-rendered>=500||!rendered){render();rendered=now}},()=>{online=false;connection();history.length=0;last=0;if(latest){latest={...latest,read_healthy:false,tcp_connected:false,group_quality:latest.group_quality?Object.fromEntries(Object.entries(latest.group_quality).map(([g,q])=>[g,{...q,quality:q.quality==='not_configured'?'not_configured':'stale',error:'Display stream disconnected'}])):null};render()}});
+subscribe(d=>{if(!online){online=true;connection()}if(paused)return;latest=d;if(d.map_revision!=null&&d.map_revision!==mapRevision){mapRevision=d.map_revision;mapRequest++;telegramMap=null;telegramMapError='';if(view==='telegramData')loadTelegramMap();if(view==='barcodeScanner'){lastModelScan=null;clearModelPreview()}}const now=performance.now();if(now-last>=1000||!history.length){history.push([d.poll_interval_ms,d.probes?.metrics?.PLC?.last_ms,d.poll_target_ms]);if(history.length>60)history.shift();last=now}if(now-rendered>=500||!rendered){render();rendered=now}},()=>{online=false;connection();history.length=0;last=0;if(latest){latest={...latest,read_healthy:false,tcp_connected:false,group_quality:latest.group_quality?Object.fromEntries(Object.entries(latest.group_quality).map(([g,q])=>[g,{...q,quality:q.quality==='not_configured'?'not_configured':'stale',error:'Display stream disconnected'}])):null};render()}});
 
 try { const me=await api('/api/me');$('backup').hidden=!me.permissions.includes('backup');$('rawTCPButton').hidden=!me.permissions.includes('configure');$('configurationReadbackButton').hidden=!me.permissions.includes('configure'); } catch(e) { $('error').textContent=e.message; }
 $('backup').onclick=async()=>{const b=$('backup');b.disabled=true;$('error').textContent='Creating backup…';try{const result=await api('/api/backup','POST',{});$('error').textContent='Backup created: '+result.file}catch(e){$('error').textContent=e.message}finally{b.disabled=false}};

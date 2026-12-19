@@ -35,7 +35,7 @@ function render(){
     b.disabled=busy;b.onclick=()=>{if(busy)return;group=id;$('groupFile').value='';render()};$('tagGroups').append(b);
   }
   $('groupTitle').textContent=groups.find(([id])=>id===group)[1];
-  $('mappingNote').textContent=mode==='simulator'?'Virtual simulator address namespace: SIM.*. Count = 1 for a scalar; greater than 1 for an array.':mode==='hardware'?'Actual PLC map. Add only the groups and addresses you need. Save, then restart to acquire them.':'Virtual SLMP draft. Demo addresses are synthetic and never used automatically for real PLC.';
+  $('mappingNote').textContent=mode==='simulator'?'Virtual simulator address namespace: SIM.*. Count = 1 for a scalar; greater than 1 for an array.':mode==='hardware'?'Actual PLC map. Save applies the validated mapping immediately when the sequence and logging are idle. No application restart.':'Virtual SLMP draft. Demo addresses are synthetic and never used automatically for real PLC.';
   if(mode==='hardware'&&group==='Telegram')$('mappingNote').textContent='PLC resets command after matching PC ACK: use source pc_command_no_id and map PCWrite pc_ack (no incoming heartbeat, request ID or ACK feedback required). For a PLC with no ACK use pc_command_no_ack and remove PCWrite pc_ack. Legacy request-ID mode: pc_command.';
   if(mode!=='simulator'&&group==='PCWrite')$('mappingNote').textContent='PC heartbeat: source pc_heartbeat, count 1, D INT16/UINT16/INT32/UINT32/REAL32. REAL32 uses two consecutive words. Counts 0–1000 on healthy authorized acquisition cycles. Match the verified PLC data type. Serial: source serial = normal; serial_swapped = adjacent-byte swap (1234 → 2143). Use D STRING, count = byte capacity. Map either or both at different addresses.';
   if(group==='Report'&&mode!=='simulator')$('mappingNote').textContent='Read-only report mapping. Set result tags to the actual PLC integer type (INT16/UINT16 or INT32/UINT32); select the actual measurement type for position/load. Addresses, types and counts are read from this configuration. INT16 uses one word; INT32/REAL32 use two. Source identifies the report field.';
@@ -62,7 +62,7 @@ function render(){
     for(const [key,type] of [['name','text'],[useArray?'index':'address',useArray?'number':'text'],['type','select'],['count','number'],['source','text']]){const td=node('td');td.append(field(r,key,type));tr.append(td)}
     const td=node('td'),del=node('button','Remove');del.setAttribute('aria-label','Remove row '+(i+1));del.disabled=busy;del.onclick=()=>{rows().splice(rows().indexOf(r),1);changed();render()};td.append(del);tr.append(td);$('tagRows').append(tr);
   });
-  $('tagEmpty').hidden=list.length>0;$('tagSummary').textContent=rows().length+' tags'+(dirty?' • Unsaved changes':mode!=='simulator'&&state.slmp_saved===false?' • Demo preview — not saved':' • Saved');
+  $('tagEmpty').hidden=list.length>0;$('tagSummary').textContent=rows().length+' tags'+(dirty?' • Unsaved changes':mode==='slmp'&&state.slmp_saved===false?' • Demo preview — not saved':' • Saved');
   $('workbookActions').hidden=false;$('saveTags').disabled=busy||!dirty;$('addTag').disabled=busy;
   for(const id of ['exportGroup','groupFile','groupImportMode','importGroup','exportTags','tagFile','importTags'])$(id).disabled=busy;
   $('groupImportNote').textContent='Import/Export: '+$('groupTitle').textContent+' only. Review imported rows, then Save configuration.';
@@ -87,7 +87,7 @@ $('convertDigital').onclick=()=>{
   currentMap().blocks[group.toLowerCase()]={array_address:dev+pointText(dev,start)+'['+count+']'};
   list.forEach((r,i)=>{const m=parsed[i];r.index=(pointNumber(dev,m[2])-start)*(dev==='D'?16:1)+(dev==='D'?Number(m[3]):0);delete r.address});changed();render();$('error').textContent='Array created; verify start, length and indexes before saving.';
 };
-$('saveTags').onclick=async()=>{busy=true;$('saveTags').disabled=true;$('addTag').disabled=true;$('mappingMode').disabled=true;try{await api('/api/tags/editor','PUT',{mode,value:mode==='simulator'?state.simulator:currentMap()});await load();$('error').textContent=mode==='hardware'?'Real PLC tags saved. Restart to acquire the updated map.':'Configuration saved'}catch(e){warn(e)}finally{busy=false;$('mappingMode').disabled=false;render()}};
+$('saveTags').onclick=async()=>{busy=true;$('saveTags').disabled=true;$('addTag').disabled=true;$('mappingMode').disabled=true;try{const result=await api('/api/tags/editor','PUT',{mode,value:mode==='simulator'?state.simulator:currentMap()});await load();$('error').textContent=result.applied?'Configuration saved and applied. No restart required.':'Configuration saved offline'}catch(e){warn(e)}finally{busy=false;$('mappingMode').disabled=false;render()}};
 $('applySimulator').onclick=async()=>{if(dirty||busy)return;busy=true;render();try{await api('/api/tags/apply-simulator','POST',{});await load();$('error').textContent='Array mapping applied to simulator'}catch(e){warn(e)}finally{busy=false;render()}};
 $('exportGroup').onclick=()=>{if(busy)return;if(dirty){warn('Save configuration before exporting');return}download('/api/tags/workbook?mode='+encodeURIComponent(mode)+'&group='+encodeURIComponent(group))};
 $('importGroup').onclick=async()=>{
@@ -106,7 +106,7 @@ $('importGroup').onclick=async()=>{
   finally{busy=false;$('mappingMode').disabled=false;render()}
 };
 $('exportTags').onclick=()=>{if(dirty){warn('Save configuration before exporting');return}download('/api/tags/workbook?mode='+mode)};
-$('importTags').onclick=async()=>{try{if(busy||!(await allowDiscard()))return;const f=$('tagFile').files[0];if(!f)throw Error('Select workbook');if(!window.confirm('Replace the saved '+mode.toUpperCase()+' mapping with this workbook?'))return;const r=await fetch('/api/tags/workbook?mode='+mode,{method:'PUT',body:f});if(!r.ok)throw Error((await r.json()).detail);await load();$('error').textContent='Workbook imported'}catch(e){warn(e)}};
+$('importTags').onclick=async()=>{try{if(busy||!(await allowDiscard()))return;const f=$('tagFile').files[0];if(!f)throw Error('Select workbook');if(!window.confirm('Replace the saved '+mode.toUpperCase()+' mapping with this workbook?'))return;const r=await fetch('/api/tags/workbook?mode='+mode,{method:'PUT',body:f});const result=await r.json();if(!r.ok)throw Error(result.detail);await load();$('error').textContent=result.applied?'Workbook imported and applied. No restart required.':'Workbook imported offline'}catch(e){warn(e)}};
 try{await load()}catch(e){warn(e)}
 
 let connection,connectionBusy=false,connectionCompatible=false;
@@ -160,7 +160,7 @@ $('demoTags').onclick=async()=>{
   try{
     const mapping=await api('/api/tags/demo');
     state.slmp=mapping;group='Telegram';changed();
-    $('error').textContent=mapping.rows.length+' demo tags loaded. Save configuration, then Apply to simulator when connected and idle.';
+    $('error').textContent=mapping.rows.length+' demo tags loaded. Save configuration. Virtual SLMP applies automatically when connected and idle; internal simulation uses Apply to simulator.';
   }catch(e){warn(e)}
   finally{busy=false;render()}
 };

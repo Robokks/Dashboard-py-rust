@@ -43,6 +43,7 @@ from .plc.sim_plc import SimPLC, demo_map, next_heartbeat
 from .plc.plc_transactions import DownloadVerificationError
 from .plc.virtual_slmp import VirtualTransport
 from .plc.real_slmp import RealPLC,RealTransport
+from .plc.map_reload import apply_real_map, require_quiescent, idle_feedback, MapReloadBlocked
 from .plc.plc_engineering import validate_connection
 from .operator.fault_catalog import FaultCatalog, import_catalog
 from .recording.fault_history import date_bounds, history_row, capture_context, summarize_faults, observation_time
@@ -55,6 +56,7 @@ ROOT=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parents[1]))
 class Runtime:
     def __init__(self):
         self.transport=Transport();self.probes=Probes();self.lock=asyncio.Lock()
+        self.map_lock=asyncio.Lock();self.map_revision=0
         self.dbpool=ThreadPoolExecutor(max_workers=1);self.session=uuid.uuid4().hex
         self.last_good_read=None;self.heartbeat_due=0.0;self.pc_heartbeat=None;self.heartbeat_status="waiting"
         self.restore_write_on_start=False;self.remember_write_approval=False
@@ -225,8 +227,10 @@ class Runtime:
         folder=self.layout.folder("plc")
         saved=MappingDraft(folder/"real-active-map.json",self.profile,partial=True)
         try:
-            if not saved.path.exists() or saved.load()!=self.sim_plc.mapping or load_connection(folder/"plc-connection.json")!=self.running_connection:
-                issues.append("Restart Dashboard after changing real PLC settings or tags")
+            if not saved.path.exists() or saved.load()!=self.sim_plc.mapping:
+                issues.append("Save the real PLC tag map to apply it")
+            if load_connection(folder/"plc-connection.json")!=self.running_connection:
+                issues.append("Restart Dashboard after changing real PLC communication settings")
         except (OSError,ValueError,TypeError,KeyError):
             issues.append("Saved PLC configuration cannot be verified")
         return issues
@@ -540,53 +544,55 @@ class Runtime:
             start=monotonic()
             if self.last_poll is not None:self.poll_interval=(start-self.last_poll)*1000
             self.last_poll=start
-            try:
-                # Transport serializes individual PLC transactions; database operations do not own it.
-                was_running=bool(self.telegram.get("sequence_on"))
-                s=await self.exchange({"action":"poll","dt_ms":self.profile["poll_ms"]})
-                if self.virtual and s["connected"]:
-                    await self.finalize_stopped_sequence(s,was_running)
-                    if s["sequence_on"] and not self.sequence_actor:
-                        if self.operator_token and not self.accounts.identify(self.operator_token):
-                            self.operator_actor=None;self.operator_context=None;self.operator_token=None
-                        self.sequence_actor=self.operator_actor
-                        self.sequence_operator=self.operator_context.copy() if self.operator_context else None
-                if not self.read_healthy():self.invalidate_read()
-                elif not self.writes_enabled():self.heartbeat_status="read-only"
-                elif not self.lock.locked():
-                    async with self.lock:
-                        if self.read_healthy():
+            # A live map swap must wait for the ENTIRE previous poll, including its logging.
+            async with self.map_lock:
+                try:
+                    # Transport serializes individual PLC transactions; database operations do not own it.
+                    was_running=bool(self.telegram.get("sequence_on"))
+                    s=await self.exchange({"action":"poll","dt_ms":self.profile["poll_ms"]})
+                    if self.virtual and s["connected"]:
+                        await self.finalize_stopped_sequence(s,was_running)
+                        if s["sequence_on"] and not self.sequence_actor:
+                            if self.operator_token and not self.accounts.identify(self.operator_token):
+                                self.operator_actor=None;self.operator_context=None;self.operator_token=None
+                            self.sequence_actor=self.operator_actor
+                            self.sequence_operator=self.operator_context.copy() if self.operator_context else None
+                    if not self.read_healthy():self.invalidate_read()
+                    elif not self.writes_enabled():self.heartbeat_status="read-only"
+                    elif not self.lock.locked():
+                        async with self.lock:
+                            if self.read_healthy():
+                                try:
+                                    next_value=next_heartbeat(self.pc_heartbeat)
+                                    if await self.sim_plc.heartbeat(next_value):self.pc_heartbeat=next_value;self.heartbeat_status="writing"
+                                    else:self.heartbeat_status="unmapped"
+                                except (ValueError,RuntimeError) as exc:self.heartbeat_status=str(exc)
+                    if (s["connected"] if not self.real else self.group_quality()["Fault"]["quality"]=="good") and s.get("faults_available",True):
+                        active={x for x in s["faults"] if x not in (-1,0)}
+                        if active!=self.fault_observed or self.fault_gap:
+                            stamp=observation_time()
+                            snapshots={fid:capture_context(s,fid,self.fault_catalog.value,self.test,
+                                (self.sequence_operator or {}).get("name") or self.sequence_actor,self.shifts.current()) for fid in active}
                             try:
-                                next_value=next_heartbeat(self.pc_heartbeat)
-                                if await self.sim_plc.heartbeat(next_value):self.pc_heartbeat=next_value;self.heartbeat_status="writing"
-                                else:self.heartbeat_status="unmapped"
-                            except (ValueError,RuntimeError) as exc:self.heartbeat_status=str(exc)
-                if (s["connected"] if not self.real else self.group_quality()["Fault"]["quality"]=="good") and s.get("faults_available",True):
-                    active={x for x in s["faults"] if x not in (-1,0)}
-                    if active!=self.fault_observed or self.fault_gap:
-                        stamp=observation_time()
-                        snapshots={fid:capture_context(s,fid,self.fault_catalog.value,self.test,
-                            (self.sequence_operator or {}).get("name") or self.sequence_actor,self.shifts.current()) for fid in active}
-                        try:
-                            await self.db(self.store.sync_faults,self.fault_scope,snapshots,stamp,self.fault_gap)
-                            self.fault_observed=active;self.fault_gap=False;self.faults=active.copy()
-                        except Exception as e:
-                            self.db_error=type(e).__name__;self.fault_gap=True
-                else:self.fault_gap=True
-                self.collect_barcode_scans()
-                # Logging is read-only; retain valid Telegram data even when another group fails.
-                self.logger.submit(s,self.test)
-                self.error=None
-            except asyncio.CancelledError:raise
-            except Exception as e:
-                self.fault_gap=True
-                self.error=str(e);self.invalidate_read()
-                self.logger.submit({"sequence_on":None,"connected":False,"log_telegram_valid":False},self.test)
-                self.observe_prompts({})
-                if self.transport.broken:
-                    await asyncio.sleep(.5)
-                    try:await self.recover_simulator()
-                    except Exception as recovery:self.error=type(recovery).__name__
+                                await self.db(self.store.sync_faults,self.fault_scope,snapshots,stamp,self.fault_gap)
+                                self.fault_observed=active;self.fault_gap=False;self.faults=active.copy()
+                            except Exception as e:
+                                self.db_error=type(e).__name__;self.fault_gap=True
+                    else:self.fault_gap=True
+                    self.collect_barcode_scans()
+                    # Logging is read-only; retain valid Telegram data even when another group fails.
+                    self.logger.submit(s,self.test)
+                    self.error=None
+                except asyncio.CancelledError:raise
+                except Exception as e:
+                    self.fault_gap=True
+                    self.error=str(e);self.invalidate_read()
+                    self.logger.submit({"sequence_on":None,"connected":False,"log_telegram_valid":False},self.test)
+                    self.observe_prompts({})
+                    if self.transport.broken:
+                        await asyncio.sleep(.5)
+                        try:await self.recover_simulator()
+                        except Exception as recovery:self.error=type(recovery).__name__
             remaining=self.profile["poll_ms"]/1000-(monotonic()-start)
             if remaining<0:self.poll_overruns+=1
             await asyncio.sleep(max(0,remaining))
@@ -1053,7 +1059,7 @@ class Runtime:
         fault_good=quality is None or quality["Fault"]["quality"]=="good"
         telegram={**self.telegram,"io":self.io_diagnostics.read(self.sim_plc,self.telegram,self.read_healthy(),quality)}
         if not fault_good:telegram.update(faults_available=False,faults=[])
-        return {"result_monitor":self.result_monitor(),"command_protocol":("plc_reset_ack" if self.plc_reset_ack_mode() else "plc_reset_no_ack") if self.plc_reset_mode() else "request_id_ack","command_latch_status":self.command_latch.status if self.plc_reset_mode() else None,"acknowledged_faults":sorted(self.acknowledged_faults),"fault_reset_block_reason":self.fault_reset_block_reason(),"barcode_workflow":{k:self.settings.value["barcode"][k] for k in ("scanner_enabled","default_serial","scan_order","profile_download","combined_timestamp")},"group_quality":quality,"plc_online":self.plc_online(),"tcp_connected":tcp_connected,"data_available":bool(self.telegram.get("data_available",self.last_good_read is not None)),"current_shift":self.shifts.current(),"slmp_data_valid":self.read_healthy(),"control_ready":self.control_ready(),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":telegram,"active_fault_details":self.fault_catalog.active(telegram.get("faults",[])),"test":self.test,"component_identity":dict(getattr(self,"component_identity",{})),"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"scan_attempt":getattr(self,"scan_attempt",0),"barcode_rejection":getattr(self,"barcode_rejection",None),"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"write_verification_history":getattr(self.sim_plc,"write_history",[]),"barcode_scanner":self.scanner.snapshot(),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"scan_auto_ready":bool(self.auto_commands and self.sequence_actor and self.writes_enabled()),"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
+        return {"map_revision":getattr(self,"map_revision",0),"result_monitor":self.result_monitor(),"command_protocol":("plc_reset_ack" if self.plc_reset_ack_mode() else "plc_reset_no_ack") if self.plc_reset_mode() else "request_id_ack","command_latch_status":self.command_latch.status if self.plc_reset_mode() else None,"acknowledged_faults":sorted(self.acknowledged_faults),"fault_reset_block_reason":self.fault_reset_block_reason(),"barcode_workflow":{k:self.settings.value["barcode"][k] for k in ("scanner_enabled","default_serial","scan_order","profile_download","combined_timestamp")},"group_quality":quality,"plc_online":self.plc_online(),"tcp_connected":tcp_connected,"data_available":bool(self.telegram.get("data_available",self.last_good_read is not None)),"current_shift":self.shifts.current(),"slmp_data_valid":self.read_healthy(),"control_ready":self.control_ready(),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":telegram,"active_fault_details":self.fault_catalog.active(telegram.get("faults",[])),"test":self.test,"component_identity":dict(getattr(self,"component_identity",{})),"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"scan_attempt":getattr(self,"scan_attempt",0),"barcode_rejection":getattr(self,"barcode_rejection",None),"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"write_verification_history":getattr(self.sim_plc,"write_history",[]),"barcode_scanner":self.scanner.snapshot(),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"scan_auto_ready":bool(self.auto_commands and self.sequence_actor and self.writes_enabled()),"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
         """Release every started resource, including after partial startup failure."""
         errors=[]
@@ -2021,52 +2027,78 @@ async def tag_editor(user=Depends(require("configure"))):
     draft=MappingDraft(r.layout.folder("plc")/"slmp-map-draft.json",r.profile)
     return {"simulator":r.settings.value["tags"],"slmp":draft.load() if draft.path.exists() else demo_map(r.profile),"slmp_saved":draft.path.exists(),"hardware":MappingDraft(r.layout.folder("plc")/"real-active-map.json",r.profile,partial=True).load(),"active":r.sim_plc.mapping,"real":r.real,"active_mode":"real_slmp" if r.real else "virtual_slmp" if r.virtual else "internal"}
 
+async def save_real_tag_map(r,value):
+    """Validate once, activate when the real engine is running, otherwise save offline."""
+    candidate=RealPLC(value)
+    file=MappingDraft(r.layout.folder("plc")/"real-active-map.json",r.profile,partial=True)
+    if not r.real:
+        file.save(candidate.mapping)
+        return False
+    display=DisplayConfig(r.layout.folder("display"),r.profile,parameter_catalog(r.profile,candidate.mapping,real=True))
+    await apply_real_map(r,candidate,display,file.save)
+    return True
+
+async def apply_simulator_tag_map(r,candidate):
+    await require_quiescent(r)
+    if not r.telegram.get("connected"):
+        raise MapReloadBlocked("Connected idle simulator required")
+    if r.virtual:
+        snapshot=await r.transport.exchange({"action":"poll"},candidate)
+    else:
+        snapshot=candidate.decode(r.telegram)
+    idle_feedback(snapshot)
+    new_display=DisplayConfig(r.layout.folder("display"),r.profile,parameter_catalog(r.profile,candidate.mapping))
+    r.mapping_file.save(candidate.mapping)
+    candidate.write_guard=r.require_healthy_read
+    candidate.heartbeat_guard=r.require_communication_write
+    if r.virtual:
+        candidate.wire=r.transport.client;candidate.wire_failure=r.invalidate_read
+    r.heartbeat_due=0.0;r.pc_heartbeat=None;r.heartbeat_status="waiting"
+    r.display_config=new_display
+    r.sim_plc=candidate;r.telegram=snapshot;r.transfer_receipts=[];r.sim_writes={};r.pending_ack=None
+    r.io_diagnostics.plans.clear()
+    r.map_revision+=1
+
 @app.put("/api/tags/editor")
 async def save_tag_editor(a:dict,user=Depends(require("configure"))):
     r=app.state.runtime
-    async with r.lock:
+    async with r.map_lock,r.lock:
         if r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":
             raise HTTPException(409,"Finish active logging first")
+        applied=False
         try:
             if a["mode"]=="simulator":
                 rows=validate_tags(a["value"])
                 r.settings.save({**r.settings.value,"tags":rows})
+                applied=not r.virtual
             elif a["mode"]=="slmp":
                 draft=MappingDraft(r.layout.folder("plc")/"slmp-map-draft.json",r.profile)
                 draft.save(a["value"])
+                if not r.real and r.virtual:
+                    await apply_simulator_tag_map(r,SimPLC(a["value"]))
+                    applied=True
             elif a["mode"]=="hardware":
                 if user["role"]!="Admin":raise HTTPException(403,"Administrator required")
-                candidate=RealPLC(a["value"])
-                MappingDraft(r.layout.folder("plc")/"real-active-map.json",r.profile,partial=True).save(candidate.mapping)
-                if r.real and candidate.mapping!=r.sim_plc.mapping:r.revoke_write_approval();r.invalidate_read()
+                applied=await save_real_tag_map(r,a["value"])
             else:raise ValueError("Unknown mapping mode")
         except (ValueError,KeyError,TypeError) as e:raise HTTPException(400,str(e))
-        r.audit.add(user["name"],"tag mapping saved",a["mode"])
-        return {"ok":True}
+        except (MapReloadBlocked,RuntimeError,EOFError,OSError) as e:raise HTTPException(409,str(e) or "PLC map activation failed")
+        r.audit.add(user["name"],"tag mapping saved",{"mode":a["mode"],"applied":applied})
+        return {"ok":True,"applied":applied,"map_revision":r.map_revision}
 
 @app.post("/api/tags/apply-simulator")
 async def apply_simulator_mapping(user=Depends(require("configure"))):
     r=app.state.runtime
-    if r.real:raise HTTPException(409,"Real PLC map changes require explicit confirmation and restart")
-    async with r.lock:
-        if not r.telegram.get("connected") or r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":
-            raise HTTPException(409,"Connected idle simulator required")
+    if r.real:raise HTTPException(409,"Select Real PLC tags and save to apply the hardware map")
+    async with r.map_lock,r.lock:
         draft=MappingDraft(r.layout.folder("plc")/"slmp-map-draft.json",r.profile)
         try:
             candidate=SimPLC(draft.load() if draft.path.exists() else demo_map(r.profile))
-            snapshot=candidate.decode(r.telegram)
-            new_display=DisplayConfig(r.layout.folder("display"),r.profile,parameter_catalog(r.profile,candidate.mapping))
-            r.mapping_file.save(candidate.mapping)
-        except (ValueError,KeyError,TypeError) as exc:
-            raise HTTPException(400,str(exc))
-        candidate.write_guard=r.require_healthy_read
-        if r.virtual:
-            candidate.wire=r.transport.client;candidate.wire_failure=r.invalidate_read
-        r.heartbeat_due=0.0;r.pc_heartbeat=None;r.heartbeat_status="waiting"
-        r.display_config=new_display
-        r.sim_plc=candidate;r.telegram=snapshot;r.transfer_receipts=[];r.sim_writes={};r.pending_ack=None
+            await apply_simulator_tag_map(r,candidate)
+        except (ValueError,KeyError,TypeError) as exc:raise HTTPException(400,str(exc))
+        except (MapReloadBlocked,RuntimeError,EOFError,OSError) as exc:raise HTTPException(409,str(exc) or "Simulator map activation failed")
         r.audit.add(user["name"],"simulator array map applied")
-        return {"ok":True}
+        return {"ok":True,"applied":True,"map_revision":r.map_revision}
 
 @app.get("/api/tags/workbook")
 async def tags_export(mode:str="simulator",group:str|None=None,user=Depends(require("configure"))):
@@ -2130,19 +2162,26 @@ async def tags_import(request:Request,mode:str="simulator",user=Depends(require(
         if mode=="hardware":RealPLC(rows)
     except ValueError as e:raise HTTPException(400,str(e))
     except Exception:raise HTTPException(400,"Invalid tag workbook")
-    async with r.lock:
+    async with r.map_lock,r.lock:
         if r.telegram.get("sequence_on") or r.logger.status()["state"]=="recording":raise HTTPException(409,"Finish active logging first")
-        if mode=="slmp":
-            MappingDraft(r.layout.folder("plc")/"slmp-map-draft.json",r.profile).save(rows)
-            count=len(rows["rows"])
-        elif mode=="hardware":
-            MappingDraft(r.layout.folder("plc")/"real-active-map.json",r.profile,partial=True).save(rows)
-            if r.real and rows!=r.sim_plc.mapping:r.revoke_write_approval();r.invalidate_read()
-            count=len(rows["rows"])
-        else:
-            r.settings.save({**r.settings.value,"tags":rows});count=len(rows)
-        r.audit.add(user["name"],"tag workbook imported",{"mode":mode,"count":count})
-    return {"count":count}
+        applied=False
+        try:
+            if mode=="slmp":
+                MappingDraft(r.layout.folder("plc")/"slmp-map-draft.json",r.profile).save(rows)
+                if not r.real and r.virtual:
+                    await apply_simulator_tag_map(r,SimPLC(rows))
+                    applied=True
+                count=len(rows["rows"])
+            elif mode=="hardware":
+                applied=await save_real_tag_map(r,rows)
+                count=len(rows["rows"])
+            else:
+                r.settings.save({**r.settings.value,"tags":rows});count=len(rows)
+                applied=not r.virtual
+        except (ValueError,KeyError,TypeError) as exc:raise HTTPException(400,str(exc))
+        except (MapReloadBlocked,RuntimeError,EOFError,OSError) as exc:raise HTTPException(409,str(exc) or "PLC map activation failed")
+        r.audit.add(user["name"],"tag workbook imported",{"mode":mode,"count":count,"applied":applied})
+    return {"count":count,"applied":applied,"map_revision":r.map_revision}
 
 @app.get("/api/users")
 async def users(user=Depends(require("users"))):return app.state.runtime.accounts.list()

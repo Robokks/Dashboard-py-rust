@@ -6,7 +6,7 @@ export async function createDisplayConfig(profile,user,onTrend){
     const tags=new Map();
     const state={digital:{pages:[{name:'Page 1',slots:Array.from({length:25},empty)}]},trend:{x_axis:'time',plots:[]}};
     const optionLabel=t=>t.label+(t.unit?' ('+t.unit+')':'')+' ['+t.id+']'+(Number.isInteger(t.index)?' · Word '+t.index:'');
-    let page=0,draft=null,kind='digital',editPage=0,latest={},good=false,faultGood=true,activeFault=false,saving=false,ready=false;
+    let page=0,draft=null,kind='digital',editPage=0,latest={},good=false,faultGood=true,activeFault=false,saving=false,ready=false,mapEditStale=false;
     const grid=$('digitalgrid'),dlg=$('displayConfig');
     function options(el,items,index){el.replaceChildren(...items.map((p,i)=>new Option(p.name,String(i))));el.value=String(index)}
     for(let i=0;i<25;i++){const c=node('div');c.className='card digital-indicator';const title=node('div');title.className='digital-name';const v=node('strong','—');v.className='digital-value';const u=node('small');u.className='digital-unit';c.append(title,v,u);grid.append(c)}
@@ -62,7 +62,7 @@ export async function createDisplayConfig(profile,user,onTrend){
             $('displayEditRows').append(tr);
         });
     }
-    async function open(k){if(!ready||saving)return;try{const [catalog,current]=await Promise.all([api('/api/display-parameters'),api('/api/display/'+k)]);tags.clear();for(const t of catalog)tags.set(t.id,t);state[k]=current;kind=k;draft=structuredClone(current);editPage=Math.min(page,state.digital.pages.length-1);$('displayConfigError').textContent='';editor();dlg.showModal()}catch(e){$('error').textContent='Display parameters unavailable: '+e.message}}
+    async function open(k){if(!ready||saving)return;try{const [catalog,current]=await Promise.all([api('/api/display-parameters'),api('/api/display/'+k)]);tags.clear();for(const t of catalog)tags.set(t.id,t);state[k]=current;kind=k;draft=structuredClone(current);mapEditStale=false;editPage=Math.min(page,state.digital.pages.length-1);$('displayConfigError').textContent='';editor();dlg.showModal()}catch(e){$('error').textContent='Display parameters unavailable: '+e.message}}
     $('digitalConfigure').onclick=()=>open('digital');$('trendConfigure').onclick=()=>open('trend');
     $('editDisplayPage').onchange=()=>{editPage=Number($('editDisplayPage').value);editor()};
     $('editPageName').oninput=()=>{draft.pages[editPage].name=$('editPageName').value;$('editDisplayPage').selectedOptions[0].textContent=$('editPageName').value};
@@ -74,9 +74,18 @@ export async function createDisplayConfig(profile,user,onTrend){
     $('trendAvailable').ondblclick=()=>$('addTrendPlot').click();$('trendSelected').ondblclick=()=>$('removeTrendPlot').click();
     $('cancelDisplayConfig').onclick=()=>{if(!saving)dlg.close()};
     dlg.addEventListener('cancel',e=>{if(saving)e.preventDefault()});
-    $('saveDisplayConfig').onclick=async()=>{if(saving)return;saving=true;const controls=[...dlg.querySelectorAll('button,input,select')];const previous=controls.map(c=>c.disabled);controls.forEach(c=>c.disabled=true);try{state[kind]=await api('/api/display/'+kind,'PUT',draft);refresh();dlg.close()}catch(e){$('displayConfigError').textContent=e.message}finally{saving=false;controls.forEach((c,i)=>c.disabled=previous[i])}};
+    $('saveDisplayConfig').onclick=async()=>{if(saving)return;if(mapEditStale){$('displayConfigError').textContent='Tag map changed. Close and reopen this editor before saving.';return}saving=true;const controls=[...dlg.querySelectorAll('button,input,select')];const previous=controls.map(c=>c.disabled);controls.forEach(c=>c.disabled=true);try{state[kind]=await api('/api/display/'+kind,'PUT',draft);refresh();dlg.close()}catch(e){$('displayConfigError').textContent=e.message}finally{saving=false;controls.forEach((c,i)=>c.disabled=previous[i])}};
     try{const [catalog,digital,trend]=await Promise.all([api('/api/display-parameters'),api('/api/display/digital'),api('/api/display/trend')]);for(const t of catalog)tags.set(t.id,t);state.digital=digital;state.trend=trend;ready=true}catch(e){$('error').textContent='Display settings unavailable: '+e.message}
     $('digitalConfigure').hidden=!ready||!user.permissions.includes('configure');$('trendConfigure').hidden=$('digitalConfigure').hidden;
     refresh();
-    return {update(s,online,faultAvailable=true,faultActive=false){latest=s;good=online;faultGood=faultAvailable;activeFault=faultActive;render()},stale(){good=false;render()},plots(){return state.trend.plots.filter(p=>p.enabled)}};
+    async function reload(){
+        try{
+            const [catalog,digital,trend]=await Promise.all([api('/api/display-parameters'),api('/api/display/digital'),api('/api/display/trend')]);
+            tags.clear();for(const t of catalog)tags.set(t.id,t);
+            state.digital=digital;state.trend=trend;ready=true;refresh();
+            if(dlg.open){mapEditStale=true;$('displayConfigError').textContent='Tag map changed. Close and reopen this editor before saving.'}
+            return true;
+        }catch(e){$('error').textContent='Could not refresh display parameters: '+e.message;return false}
+    }
+    return {reload,update(s,online,faultAvailable=true,faultActive=false){latest=s;good=online;faultGood=faultAvailable;activeFault=faultActive;render()},stale(){good=false;render()},plots(){return state.trend.plots.filter(p=>p.enabled)}};
 }
