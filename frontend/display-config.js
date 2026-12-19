@@ -1,5 +1,5 @@
 import {$,api,node} from './common.js';
-import {limitState} from './engineering-trend.js';
+import {engineeringReading} from './engineering-trend.js?v=2';
 const empty=()=>({tag:'',alias:'',minimum:null,maximum:null,decimals:2,background:'#163c35',text_color:'#8ee3b3'});
 const duration=ms=>{const s=Math.max(0,Math.floor(ms/1000));return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,'0')).join(':')};
 const colors=['#2686c8','#198754','#d97706','#9b59b6','#dc5264','#178d94'];
@@ -15,18 +15,23 @@ export async function createDisplayConfig(profile,user,onTrend){
         state.digital.pages[page].slots.forEach((slot,i)=>{
             const c=grid.children[i],t=tags.get(slot.tag),v=slot.tag==='bench_status'&&Object.hasOwn(latest,'plc_bench_status_code')?latest.plc_bench_status_code:slot.tag==='machine_mode'&&Object.hasOwn(latest,'plc_machine_mode_code')?latest.plc_machine_mode_code:latest[slot.tag];let status='unassigned',text='—';
             c.querySelector('.digital-name').textContent=slot.alias||t?.label||'Unassigned';
-            c.querySelector('.digital-unit').textContent=slot.tag==='bench_status'&&good?({0:'IDLE',1:'RUN',2:'FAULT',3:'E-STOP'}[latest.bench_status]||'Unknown'):slot.tag==='machine_mode'&&good?({0:'AUTO',2:'MANUAL',3:'MAINTENANCE'}[latest.machine_mode]||'Unknown'):slot.tag.endsWith('_ms')?'hh:mm:ss':t?.unit??'';
+            const unit=slot.tag==='bench_status'&&good?({0:'IDLE',1:'RUN',2:'FAULT',3:'E-STOP'}[latest.bench_status]||'Unknown'):slot.tag==='machine_mode'&&good?({0:'AUTO',2:'MANUAL',3:'MAINTENANCE'}[latest.machine_mode]||'Unknown'):slot.tag.endsWith('_ms')?'hh:mm:ss':t?.unit??'';
             c.style.setProperty('--indicator-bg',slot.background);
             c.style.setProperty('--indicator-fg',slot.text_color);
             if(slot.tag){
                 if(!good){status='stale';text='STALE'}
                 else if(v==null||(typeof v==='number'&&!Number.isFinite(v))||typeof v==='object'){status='missing'}
-                else {status='normal';text=typeof v==='number'?(slot.tag.endsWith('_ms')?duration(v):v.toFixed(slot.decimals)):typeof v==='boolean'?(v?'ON':'OFF'):String(v);
-                    if(typeof v==='number')status=limitState(v,slot.minimum,slot.maximum);
+                else if(typeof v==='number'){
+                    const reading=engineeringReading(v,slot.minimum,slot.maximum,true,slot.decimals);
+                    status=reading.state;text=slot.tag.endsWith('_ms')?duration(v):reading.text;
                 }
+                else {status='normal';text=typeof v==='boolean'?(v?'ON':'OFF'):String(v)}
             }
+            const limitLabel=status==='below'?'LOW LIMIT':status==='above'?'HIGH LIMIT':'';
+            c.querySelector('.digital-unit').textContent=[unit,limitLabel].filter(Boolean).join(' · ');
             c.dataset.state=status;c.querySelector('.digital-value').textContent=text;
-            c.title=slot.tag?slot.tag+(status==='below'?' · Below minimum ('+slot.minimum+')':status==='above'?' · Above maximum ('+slot.maximum+')':''):'Unassigned';
+            c.title=slot.tag?slot.tag+' · Signal min: '+(slot.minimum??'Off')+' · Signal max: '+(slot.maximum??'Off')+
+                (limitLabel?' · '+limitLabel:''):'Unassigned';
         });
         const h=$('digitalHealth');h.textContent=!good?'COMMUNICATION LOST · VALUES STALE':latest.bench_status===3?'EMERGENCY STOP':latest.bench_status===2?'MACHINE FAULT':latest.bench_status===1?'TEST RUNNING':latest.bench_status===0?'SYSTEM ONLINE · IDLE':'MACHINE STATUS UNAVAILABLE';const faultNotice=$('digitalFaultArrayStatus');faultNotice.hidden=faultGood&&!activeFault&&good;faultNotice.dataset.state=good&&faultGood?'active':'stale';faultNotice.textContent=!good||!faultGood?'FAULT ARRAY FEEDBACK UNAVAILABLE':'ACTIVE FAULTS · See Fault Viewer';
         h.dataset.state=!good?'stale':latest.bench_status===3||latest.bench_status===2?'fault':latest.bench_status===1?'running':latest.bench_status===0?'idle':'stale';
@@ -87,7 +92,7 @@ export async function createDisplayConfig(profile,user,onTrend){
             $('removeTrendPlot').disabled=!draft.plots.length;
         }
         const keys=isDigital?[['tag','select'],['alias','text'],['minimum','number'],['maximum','number'],['decimals','number'],['background','color'],['text_color','color']]:[['alias','text'],['limit_minimum','number'],['limit_maximum','number'],['color','color'],['enabled','checkbox']];
-        const labels=isDigital?['Slot','Parameter','Alias','Min','Max','Precision','Background','Text']:['Plot','Parameter','Alias','Signal low limit','Signal high limit','Colour','Show'];
+        const labels=isDigital?['Slot','Parameter','Alias','Signal min','Signal max','Precision','Background','Text']:['Plot','Parameter','Alias','Signal low limit','Signal high limit','Colour','Show'];
         const head=node('tr');for(const label of labels)head.append(node('th',label));$('displayEditHead').replaceChildren(head);
         $('displayEditRows').replaceChildren();
         const list=isDigital?draft.pages[editPage].slots:draft.plots;

@@ -7,6 +7,15 @@ export function limitState(value, minimum, maximum) {
     return 'normal';
 }
 
+// Readouts use the actual PLC engineering value, never its position within a scale.
+// Compare the unrounded value so display precision cannot hide a limit violation.
+export function engineeringReading(value, minimum, maximum, fresh = true, decimals = null) {
+    if (!fresh) return {state:'stale', text:'STALE'};
+    const state = limitState(value, minimum, maximum);
+    return {state, text:state === 'missing' ? '—' :
+        decimals === null ? String(value) : value.toFixed(decimals)};
+}
+
 export function axisLabel(value) {
     return String(Number(value.toPrecision(6)));
 }
@@ -68,7 +77,8 @@ export function drawEngineeringTrend(canvas, plots, history, axis, theme, now, r
     const scales = new Map();
     for (const unit of new Set(plots.map(plot => plot.unit))) {
         const sameUnit = plots.filter(plot => plot.unit === unit);
-        const values = samples.flatMap(({sample}) => sameUnit.map(plot => sample[plot.tag]));
+        const values = samples.filter(({sample}) => !sample.trendStale)
+            .flatMap(({sample}) => sameUnit.map(plot => sample[plot.tag]));
         scales.set(unit, scaleFor(values, Object.hasOwn(yAxes, unit) ? yAxes[unit] : null));
     }
     const visibleUnit = scales.has(selectedUnit) ? selectedUnit : scales.keys().next().value;

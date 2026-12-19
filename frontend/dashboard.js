@@ -1,7 +1,7 @@
 import {createFaultPanel,bindFaultAck,faultFeedbackGood} from './fault-panel.js?v=4';
 import {$,api,node,table,send,applyTheme,toggleTheme,subscribe} from './common.js';
-import {createDisplayConfig} from './display-config.js?v=8';
-import {drawEngineeringTrend,limitState} from './engineering-trend.js';
+import {createDisplayConfig} from './display-config.js?v=9';
+import {drawEngineeringTrend,engineeringReading} from './engineering-trend.js?v=2';
 import {createPressMimic} from './press-mimic.js?v=4';
 import {SERVO_TORQUE_TAGS,servoTorqueFeedback} from './overview-feedback.js';
 import {startOverviewIO} from './overview-io.js?v=3';
@@ -161,12 +161,15 @@ function draw(){
     const canvas=$('chart'), styles=getComputedStyle(document.body);
     const variable=name=>styles.getPropertyValue(name).trim();
     const latest=history.at(-1);
-    for(const {plot,reading} of trendReadouts){
-        const value=latest?.[plot.tag], state=limitState(value,plot.limit_minimum,plot.limit_maximum);
-        reading.dataset.state=latest?.trendStale?'stale':state;
-        reading.textContent=latest?.trendStale?'STALE':state==='missing'?'—':
-            String(value)+(plot.unit?' '+plot.unit:'')+
-            (state==='below'?' · BELOW LIMIT':state==='above'?' · ABOVE LIMIT':'');
+    for(const {plot,label,reading} of trendReadouts){
+        const {state,text}=engineeringReading(latest?.[plot.tag],plot.limit_minimum,plot.limit_maximum,!latest?.trendStale);
+        label.dataset.state=reading.dataset.state=state;
+        reading.textContent=text+(state==='stale'||state==='missing'||!plot.unit?'':' '+plot.unit)+
+            (state==='below'?' · LOW LIMIT':state==='above'?' · HIGH LIMIT':'');
+        const bounds=trendYAxes[plot.unit];
+        label.title='Actual PLC value'+(plot.unit?' ('+plot.unit+')':'')+
+            ' · Signal min: '+(plot.limit_minimum??'Off')+' · Signal max: '+(plot.limit_maximum??'Off')+
+            ' · Y scale: '+(bounds?bounds.minimum+' to '+bounds.maximum:'Auto');
     }
     drawEngineeringTrend(canvas,trendPlots,history,trendXAxis,{
         grid:variable('--line'),muted:variable('--muted'),text:styles.color,
@@ -189,10 +192,10 @@ const display=await createDisplayConfig(profile,user,(plots,xAxis,catalog,yAxes)
     for(const plot of trendPlots){
         const label=node('span',plot.label+' · ');
         const reading=node('strong','—');
-        label.style.borderLeft='4px solid '+plot.color;
+        label.style.setProperty('--plot-colour',plot.color);
         label.append(reading);
         legend.append(label);
-        trendReadouts.push({plot,reading});
+        trendReadouts.push({plot,label,reading});
     }
     if(page==='trend')draw();
 });

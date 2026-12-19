@@ -1199,3 +1199,9 @@ body.light,.light body{--display-above:#ac2035}
 .trend-y-axes .trend-axis strong{min-width:75px}
 .trend-y-axes input{width:105px}
 .trend-y-axes select{width:auto}
+/* Show advisory limit excursions even when a trace is clipped by a manual Y range. */
+.trend-legend span{border-left:4px solid var(--plot-colour,transparent)}
+.trend-legend span:is([data-state=below],[data-state=above]){border-left-color:var(--display-above)}
+.digital-indicator:is([data-state=below],[data-state=above]){border-color:var(--display-above)}
+.digital-indicator:is([data-state=below],[data-state=above]) .digital-unit{color:var(--display-above);font-weight:700}
+.digital-indicator .digital-unit{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
