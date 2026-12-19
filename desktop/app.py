@@ -824,7 +824,8 @@ class Runtime:
         report_data=self.sim_plc.report(snapshot)
         if self.real and not report_data:raise ValueError("Report tags not mapped; data log not saved")
         sources=press_reports.capture(report_data,getattr(self.sim_plc,"mapping",{}))
-        payload={**snapshot,"report_data":report_data,"report_sources":sources}
+        tags=self.report_tag_metadata()
+        payload={**snapshot,"report_data":report_data,"report_sources":sources,"report_tags":tags}
         generation=getattr(self,"cycle_generation",0)
         component=getattr(self,"cycle_component",None)
         master=getattr(self,"cycle_master",None) or self.test
@@ -852,7 +853,7 @@ class Runtime:
         if getattr(self,"last_result_report",None) is None or self.last_result_report.get("request")!=key:
             self.last_result_report={"request":key,"serial":master.get("serial"),"record_id":master["id"],
                 "repeat_no":master.get("repeat_no"),"type":payload["master_log_type"],
-                "saved_at":datetime.now().astimezone().isoformat(),"values":self.result_monitor_values(sources),"raw":report_data}
+                "saved_at":datetime.now().astimezone().isoformat(),"values":self.result_monitor_values(sources),"raw":report_data,"tags":tags}
         self.audit.add(actor,"data log saved",{"record_id":master["id"],"serial":master.get("serial"),"request":key,"type":payload["master_log_type"]})
 
     @staticmethod
@@ -860,6 +861,10 @@ class Runtime:
         # Use identical side-result combination and alias rules as the report viewer.
         result=press_reports.inspection({"general":{"ended":"2000-01-01T00:00:00+00:00"},"report":[{"report_sources":sources}]})
         return {k:result[k] for k in (*press_reports.METRICS,"overall_result","lh_result","rh_result")}
+
+    def report_tag_metadata(self):
+        return [{"name":r["name"],"address":r.get("address"),"type":r.get("type"),"count":r.get("count"),"source":r.get("source") or r["name"]}
+                for r in getattr(self.sim_plc,"mapping",{}).get("rows",[]) if r["sheet"]=="Report"]
 
     def result_monitor(self):
         master=getattr(self,"cycle_master",None) or (None if getattr(self,"cycle_reset_pending",False) else self.test)
@@ -871,7 +876,7 @@ class Runtime:
                 sources=self.result_monitor_values(press_reports.capture(raw,getattr(self.sim_plc,"mapping",{})))
                 status="Good" if raw else "Not mapped"
             except (ValueError,KeyError,IndexError,TypeError) as exc:status=str(exc)
-        return {"quality":status,"raw":raw,"values":sources,"serial":master.get("serial") if master else component[0] if component else None,
+        return {"quality":status,"raw":raw,"values":sources,"tags":self.report_tag_metadata(),"serial":master.get("serial") if master else component[0] if component else None,
                 "record_id":master.get("id") if master else None,"repeat_no":master.get("repeat_no") if master else None,
                 "association":"Serial master" if master else "Verified serial; master pending" if component else "No verified serial",
                 "command":self.telegram.get("pc_command"),"ack":self.telegram.get("pc_ack"),

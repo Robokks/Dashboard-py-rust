@@ -22,7 +22,7 @@ function changed(){dirty=true;$('applySimulator').disabled=true;$('saveTags').di
 function field(row,key,kind='text'){
   const el=node(kind==='select'?'select':'input');
   el.setAttribute('aria-label',key==='count'?'Array count':key==='type'?'Data type':key==='index'?(digital()?'Local bit index':'Local word index'):key);
-  if(kind==='select'){for(const t of (mode==='simulator'?simTypes:digital()?['boolean']:(block()||analog())?slmpTypes.filter(t=>!['boolean','string'].includes(t)):slmpTypes))el.append(new Option(t,t));}
+  if(kind==='select'){for(const t of (mode==='simulator'?simTypes:digital()?['boolean']:(block()||analog()||group==='Report')?slmpTypes.filter(t=>!['boolean','string'].includes(t)):slmpTypes))el.append(new Option(t,t));}
   else {el.type=kind;if(kind==='number'){el.min=key==='index'?0:1;el.max=key==='index'&&digital()?15359:10000;}}
   el.disabled=busy;el.value=row[key]??'';el.oninput=()=>{row[key]=kind==='number'?(el.value===''?null:Number(el.value)):el.value;changed()};return el;
 }
@@ -38,6 +38,7 @@ function render(){
   $('mappingNote').textContent=mode==='simulator'?'Virtual simulator address namespace: SIM.*. Count = 1 for a scalar; greater than 1 for an array.':mode==='hardware'?'Actual PLC map. Add only the groups and addresses you need. Save, then restart to acquire them.':'Virtual SLMP draft. Demo addresses are synthetic and never used automatically for real PLC.';
   if(mode==='hardware'&&group==='Telegram')$('mappingNote').textContent='PLC resets command after matching PC ACK: use source pc_command_no_id and map PCWrite pc_ack (no incoming heartbeat, request ID or ACK feedback required). For a PLC with no ACK use pc_command_no_ack and remove PCWrite pc_ack. Legacy request-ID mode: pc_command.';
   if(mode!=='simulator'&&group==='PCWrite')$('mappingNote').textContent='PC heartbeat: source pc_heartbeat, count 1, D INT16/UINT16/INT32/UINT32/REAL32. REAL32 uses two consecutive words. Counts 0–1000 on healthy authorized acquisition cycles. Match the verified PLC data type.';
+  if(group==='Report'&&mode!=='simulator')$('mappingNote').textContent='Read-only report mapping. Set result tags to the actual PLC integer type (INT16/UINT16 or INT32/UINT32); select the actual measurement type for position/load. Addresses, types and counts are read from this configuration. INT16 uses one word; INT32/REAL32 use two. Source identifies the report field.';
   if(analog()) $('mappingNote').textContent='Read-only numeric feedback. Map AI/AO to a D-word array or existing D address; Source can identify the Telegram tag for units. No output writes.';
   if(digital()) $('mappingNote').textContent=legacyDigital()?'Legacy individual addresses. Use Convert to array to consolidate compatible addresses. No output writes.':'Read the complete DI/DO array once per cycle; map each named signal to a zero-based bit index. Save and Apply to simulator.';
   const b=block(), useArray=arrayMode();$('blockConfig').hidden=!useArray;
@@ -76,7 +77,7 @@ async function allowDiscard(){
 $('closeTool').onclick=async()=>{if(!busy&&await allowDiscard()){dirty=false;window.close()}};
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
 $('mappingMode').onchange=async()=>{if(!state||busy||!(await allowDiscard())){$('mappingMode').value=mode;return}const next=$('mappingMode').value;try{state=await api('/api/tags/editor');mode=next;dirty=false;group='Calibration';render()}catch(e){$('mappingMode').value=mode;warn(e)}};
-$('addTag').onclick=()=>{const local=arrayMode();if(digital()&&local&&!block())currentMap().blocks[group.toLowerCase()]={array_address:''};if((analog()||['Telegram','Fault'].includes(group))&&local&&!block())currentMap().blocks[group.toLowerCase()]={array_address:'',word_order:'low_first'};const used=new Set(rows().filter(r=>r.sheet===group).map(r=>r.index));let index=0;while(digital()&&used.has(index))index++;rows().push({sheet:group,name:'',...(local?{index}:{address:mode==='simulator'?'SIM.':'D'}),type:mode==='simulator'?'real':digital()?'boolean':'real32',count:1,source:''});changed();render();$('tagRows').lastElementChild.querySelector('input').focus()};
+$('addTag').onclick=()=>{const local=arrayMode();if(digital()&&local&&!block())currentMap().blocks[group.toLowerCase()]={array_address:''};if((analog()||['Telegram','Fault'].includes(group))&&local&&!block())currentMap().blocks[group.toLowerCase()]={array_address:'',word_order:'low_first'};const used=new Set(rows().filter(r=>r.sheet===group).map(r=>r.index));let index=0;while(digital()&&used.has(index))index++;rows().push({sheet:group,name:'',...(local?{index}:{address:mode==='simulator'?'SIM.':'D'}),type:mode==='simulator'?(group==='Report'?'integer':'real'):digital()?'boolean':group==='Report'?'int16':'real32',count:1,source:''});changed();render();$('tagRows').lastElementChild.querySelector('input').focus()};
 $('convertDigital').onclick=()=>{
   if(!legacyDigital()||busy)return;
   const list=rows().filter(r=>r.sheet===group), parsed=list.map(r=>/^([DMXY])([0-9A-F]{1,7})(?:\.([0-9]+))?$/.exec(r.address));

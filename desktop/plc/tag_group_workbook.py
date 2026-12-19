@@ -4,7 +4,7 @@ from io import BytesIO
 import re
 from zipfile import ZipFile
 from openpyxl import Workbook, load_workbook
-from .tag_editor import GROUPS, validate_map
+from .tag_editor import GROUPS, validate_map, normalize_word_type
 from .tag_workbook import SHEETS, FIELDS, validate_tags
 from .plc_engineering import TAG_HEADERS, BLOCK_HEADERS
 from .report_bindings import normal, report_binding
@@ -126,7 +126,7 @@ def parse_group(data,mode,group):
         if name.casefold() in seen:raise ValueError("Duplicate imported tag: "+name)
         seen.add(name.casefold())
         kind=normal(r["type"])
-        if mode!="simulator":kind={"real":"real32","float":"real32","float32":"real32","int":"int16","bool":"boolean"}.get(kind,kind)
+        if mode!="simulator":kind=normalize_word_type(kind)
         else:kind={"real32":"real","int":"integer","int16":"integer","bool":"boolean"}.get(kind,kind)
         src=r.get("source") or ""
         if not isinstance(src,str):raise ValueError("Source must be text")

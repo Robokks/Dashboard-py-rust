@@ -4,7 +4,7 @@ from zipfile import ZipFile
 import ipaddress
 import json
 from openpyxl import Workbook, load_workbook
-from .tag_editor import GROUPS, validate_map
+from .tag_editor import GROUPS, validate_map, normalize_word_type
 
 DEFAULT = {"engine":"internal","protocol":"slmp","slmp":{"ip":"","port":5000},"s7":{"ip":"","port":102,"rack":0,"slot":1},"poll_ms":50,"timeout_ms":1000}
 BLOCK_HEADERS = ("group","array_address","word_order")
@@ -98,6 +98,6 @@ def import_plc_map(data,*,partial=False):
                 if len(result["rows"])>=10000:raise ValueError("Too many PLC tags")
                 local=group.lower() in result["blocks"] and group in ("Telegram","Fault","DI","DO","AI","AO")
                 if row["address" if local else "index"] is not None:raise ValueError("Use address or local index, not both")
-                result["rows"].append({"sheet":group,"name":row["name"],"type":row["type"],"count":row["count"],"source":row["source"] or "",("index" if local else "address"):row["index" if local else "address"]})
+                result["rows"].append({"sheet":group,"name":row["name"],"type":normalize_word_type(row["type"]),"count":row["count"],"source":row["source"] or "",("index" if local else "address"):row["index" if local else "address"]})
         return validate_map(result,partial=partial)
     finally:book.close()

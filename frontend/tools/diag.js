@@ -134,8 +134,14 @@ function renderResults(){
     const fields=[['overall_result','Overall result'],['lh_result','LH press result'],['rh_result','RH press result'],['lh_press_position','LH press position (mm)'],['rh_press_position','RH press position (mm)'],['lh_press_load','LH press load (N)'],['rh_press_load','RH press load (N)']];
     const decode=(k,v)=>k.endsWith('_result')&&typeof v==='number'?({0:'0 · Not tested',1:'1 · OK',2:'2 · NOT OK'}[v]??String(v)+' · Unknown'):v;
     rows('resultValues',fields.map(([k,label])=>[label,good?decode(k,m.values?.[k]):'—',decode(k,saved.values?.[k])]));
-    const names=[...new Set([...Object.keys(m.raw??{}),...Object.keys(saved.raw??{})])];
-    rows('resultRaw',names.map(k=>[k,good?m.raw?.[k]:null,saved.raw?.[k]]));
+    const configured=m.tags??[],previous=saved.tags??[];
+    const names=[...new Set([...configured.map(t=>t.name),...previous.map(t=>t.name),...Object.keys(m.raw??{}),...Object.keys(saved.raw??{})])];
+    const show=v=>Array.isArray(v)?v.join(', '):v;
+    rows('resultRaw',names.map(k=>{
+        const live=configured.find(t=>t.name===k),old=previous.find(t=>t.name===k),tag=live??old??{};
+        return [tag.source&&tag.source!==k?k+' / '+tag.source:k,tag.address,tag.type?.toUpperCase(),tag.count,
+                good?show(m.raw?.[k]):null,show(saved.raw?.[k])];
+    }));
 }
 function render(){if(view==='resultData'){renderResults();return}if(view==='barcodeScanner'){renderScanner();return}if(view==='telegramData'){renderTelegram();return}if(!latest)return;const d=latest,m=d.probes?.metrics??{},r=d.resources??{},l=d.logger??{},b=d.barcode_scanner??{},s=d.telegram??{};if(view==='overview'){
 $('engineCards').replaceChildren(card('PLC engine',plcHealth(d),num(d.poll_interval_ms,1)+' ms','Actual polling interval',d.read_healthy?'ok':d.tcp_connected?'neutral':'error'),card('Database',d.database_error?'Error':m.Database?.count?'Observed':'Idle',num(m.Database?.mean_ms)+' ms','Mean execution',d.database_error?'error':'neutral'),card('Display','Streaming',num(m.Display?.mean_ms)+' ms','Mean stream execution','ok'),card('Datalogger',l.error?'Error':l.state??'Waiting',num(l.written,0),'Samples written',l.error?'error':l.state==='recording'?'ok':'neutral'));

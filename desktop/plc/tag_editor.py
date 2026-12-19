@@ -9,6 +9,14 @@ from .analog_acquisition import AnalogReadPlan
 GROUPS = ("Calibration", "SystemSetup", "TripLimits", "Recipe", "PCWrite", "Telegram", "Report", "Fault", "DI", "DO", "AI", "AO")
 KINDS = ("real32", "int16", "uint16", "int32", "uint32", "int64", "uint64", "boolean", "string")
 
+def normalize_word_type(kind):
+    """Workbook aliases only; never infer a PLC type from a tag name."""
+    if not isinstance(kind,str):return kind
+    key=kind.strip().lower()
+    return {"real":"real32","float":"real32","float32":"real32","integer":"int16",
+            "int":"int16","uint":"uint16","word":"uint16","dint":"int32","udint":"uint32",
+            "dword":"uint32","bool":"boolean"}.get(key,key)
+
 def default_map(profile):
     blocks = deepcopy(profile.get("plc_read_blocks", {
         "telegram": {"start": "D1600", "count": 200, "word_order": "low_first", "fields": []},
@@ -63,6 +71,7 @@ def compile_map(value,*,partial=False):
         start, count = parse_array(block["array_address"])
         compiled[key] = {"start": start, "count": count, "word_order": block["word_order"], "fields": []}
     seen = set()
+    report_ranges=[]
     for row in rows:
         if not isinstance(row, dict):
             raise ValueError("Invalid mapping row")
@@ -98,6 +107,15 @@ def compile_map(value,*,partial=False):
                 raise ValueError("Use D word or M bit addresses in this draft")
             if addr.startswith("M") and kind != "boolean":
                 raise ValueError("M bit addresses require Boolean type")
+            if group=="Report":
+                if not addr.startswith("D") or kind not in WIDTHS:
+                    raise ValueError("Report fields require a configured numeric D-word type")
+                start=address(addr);end=start+WIDTHS[kind]*count
+                if end-start>960:raise ValueError("Report field exceeds block limit")
+                report_ranges.append((start,end))
+    report_ranges.sort()
+    if any(b[0]<a[1] for a,b in zip(report_ranges,report_ranges[1:])):
+        raise ValueError("Overlapping Report addresses")
     analog=AnalogReadPlan(compiled,rows)
     return PlcReadPlan(compiled, digital=DigitalReadPlan(rows, digital_arrays), analog=analog, partial=partial)
 
