@@ -63,6 +63,8 @@ class Runtime:
         self.command_latch=PLCResetCommand()
         self.barcode_occurrence = None
         self.component_identity={};self.identity_zero_active=False
+        self.cycle_component=None;self.cycle_master=None;self.cycle_operator=None;self.cycle_actor=None
+        self.cycle_reset_pending=False;self.cycle_generation=0;self.last_result_report=None;self.cycle_interrupted=False
         self.profile=load_profile(ROOT)
         self.backend=os.getenv("DASHBOARD_DB_BACKEND","sqlite").lower()
     async def db(self,fn,*args):
@@ -76,6 +78,7 @@ class Runtime:
         """Final report requests may arrive during fault/abort or after sequence-off."""
         return (telegram.get("connected") is True and telegram.get("pc_command")==6
                 and telegram.get("bench_status") in (0,1,2) and telegram.get("sequence_on") in (True,False)
+                and not getattr(self,"cycle_reset_pending",False)
                 and not (getattr(self,"sequence_end_deadline",None) is not None and telegram.get("sequence_on") is True))
 
     def datalog_block_reason(self, telegram):
@@ -302,14 +305,23 @@ class Runtime:
         serial,part,model=component
         self.component_identity={"serial":serial,"part":part,"model":model,
                                  "model_no":-1 if rejected else (matched["model_no"] if matched else None),
+                                 "drive_program_no":matched.get("program_value") if matched and not rejected else None,
+                                 "drive_program_name":matched.get("program") if matched and not rejected else None,
                                  "repeat_no":None,"repeat":None}
-        if rejected:self.component_identity["model"]="Rejected"
+        if rejected:
+            self.component_identity["model"]="Rejected"
+            self.cycle_component=None;self.cycle_master=None
+        else:
+            self.cycle_component=component
+            self.cycle_operator=getattr(self,"sequence_operator",None)
+            self.cycle_actor=getattr(self,"sequence_actor",None)
 
     def update_identity_master(self,record):
         # A late database response for the old cycle must not restore a display
         # which was intentionally cleared at the next step-zero entry.
         identity=getattr(self,"component_identity",{})
         if not identity or identity.get("serial")!=record.get("serial"):return
+        if getattr(self,"cycle_component",None):self.cycle_master=record
         repeat=record.get("repeat_no",record.get("repeat"))
         self.component_identity={**identity,"repeat_no":repeat,"repeat":repeat}
 
@@ -319,7 +331,12 @@ class Runtime:
         step=telegram.get("step");seq=telegram.get("sequence_on")
         if type(seq) is not bool or type(step) not in (int,float):return
         zero=seq and step==0
-        if zero and not getattr(self,"identity_zero_active",False):self.component_identity={}
+        if zero and not getattr(self,"identity_zero_active",False):
+            self.component_identity={}
+            self.cycle_component=None;self.cycle_master=None;self.cycle_operator=None;self.cycle_actor=None
+            self.cycle_generation=getattr(self,"cycle_generation",0)+1
+            self.cycle_barcode_key=None;self.cycle_interrupted=False
+            self.cycle_reset_pending=bool(getattr(self,"virtual",False))
         self.identity_zero_active=zero
 
     def observe_command_latch(self):
@@ -377,6 +394,8 @@ class Runtime:
             old=self.test
             self.test=None;self.barcode=None;self.recipe=None;self.sequence_actor=None;self.sequence_operator=None;self.sequence_end_deadline=None
             self.component_identity={};self.identity_zero_active=False
+            self.cycle_component=None;self.cycle_master=None;self.cycle_operator=None;self.cycle_actor=None;self.cycle_reset_pending=False
+            self.cycle_generation=getattr(self,"cycle_generation",0)+1;self.cycle_interrupted=False
             self.session=uuid.uuid4().hex;self.scanner.generation=None
             self.last_good_read=None;self.heartbeat_due=0.0;self.pc_heartbeat=None;self.heartbeat_status="waiting"
             self.sim_plc=SimPLC(self.sim_plc.mapping);self.sim_plc.write_guard=self.require_healthy_read;self.transfer_receipts=[];self.sim_writes={};self.pending_ack=None
@@ -462,29 +481,45 @@ class Runtime:
                 if field not in self.scan_fields:self.scan_fields[field]=value
             event=self.scanner.take()
     async def finalize_stopped_sequence(self,telegram,was_running):
-        """Keep the active master until any final PLC data commit is complete."""
+        """Retire active logging without losing the verified cycle association."""
         if not telegram.get("connected"):return
+        new_cycle=getattr(self,"cycle_reset_pending",False)
+        faulted=telegram.get("bench_status")==2 or any(x not in (-1,0) for x in telegram.get("faults",[]))
+        if faulted and (self.test or getattr(self,"cycle_component",None)):self.cycle_interrupted=True
+        elif telegram.get("sequence_on") is True and not faulted:self.cycle_interrupted=False
         if telegram.get("sequence_on") is False and was_running:
             self.sequence_end_deadline=monotonic()+5.0 if self.test else monotonic()
         deadline=getattr(self,"sequence_end_deadline",None)
-        if deadline is None:return
-        # A cmd 6 in progress, including retries, must keep its original master.
-        # A fresh sequence always ends the old association before a new scan.
-        if telegram.get("sequence_on") is False:
+        if not new_cycle:
+            if deadline is None:return
+            if telegram.get("sequence_on") is True:
+                # Resume at a nonzero step, e.g. after resetting a fault.
+                self.sequence_end_deadline=None
+                return
+            if telegram.get("sequence_on") is not False:return
             if telegram.get("pc_command")==6 and self.test:
                 completed=self.plc_reset_mode() and self.command_latch.status=="completed"
                 if not completed:return
+            elif faulted or getattr(self,"cycle_interrupted",False):
+                return
             elif monotonic()<deadline:return
-        elif telegram.get("sequence_on") is not True:return
         async with self.lock:
             current=self.telegram
             if not current.get("connected"):return
-            if current.get("sequence_on") is False and current.get("pc_command")==6 and self.test:
-                if not (self.plc_reset_mode() and self.command_latch.status=="completed"):return
+            new_cycle=getattr(self,"cycle_reset_pending",False)
+            if not new_cycle:
+                if current.get("sequence_on") is True:
+                    self.sequence_end_deadline=None
+                    return
+                if current.get("sequence_on") is not False:return
+                if current.get("pc_command")==6 and self.test:
+                    if not (self.plc_reset_mode() and self.command_latch.status=="completed"):return
+                elif getattr(self,"cycle_interrupted",False) or current.get("bench_status")==2 or any(x not in (-1,0) for x in current.get("faults",[])):return
             self.logger.submit(current,self.test)
             if self.test:await self.db(self.finish_test_record,self.test["id"])
-            self.test=None;self.barcode=None;self.pending_ack=None;self.sequence_actor=None;self.sequence_operator=None
+            self.test=None;self.barcode=None if new_cycle else getattr(self,"cycle_component",None);self.pending_ack=None;self.sequence_actor=None;self.sequence_operator=None
             self.sequence_end_deadline=None
+            self.cycle_reset_pending=False
 
     async def poll(self):
         while True:
@@ -551,6 +586,8 @@ class Runtime:
             s=self.telegram
             if name in {"barcode","timestamp","datalog"}:
                 self.require_healthy_read()
+                if getattr(self,"cycle_reset_pending",False):raise ValueError("Previous cycle closing; waiting for new cycle initialization")
+                cycle_generation=getattr(self,"cycle_generation",0)
                 expected={"barcode":1,"timestamp":2,"datalog":6}[name]
                 if self.error or not self.command_available(s,expected) or s.get("pc_command")!=expected:raise ValueError("No matching active request")
                 if self.real and not self.fault_feedback_good():raise ValueError("Fresh fault feedback required for automatic commands")
@@ -579,7 +616,7 @@ class Runtime:
                             component=(component[0],component[1],matched_model["model"])
                     except model_catalog.BarcodeRejected as exc:
                         # Never overwrite an already prepared/registered component.
-                        if self.pending_ack==request or (workflow["combined_timestamp"] and self.test):
+                        if self.pending_ack==request or self.test:
                             raise ValueError("An accepted barcode is already registered; wait for the next request") from exc
                         rejected={"serial":serial,"model_no":-1}
                         self.sim_plc.prepare_events(rejected)
@@ -615,7 +652,7 @@ class Runtime:
                         raise
                     if self.pending_ack==request and self.barcode!=component:
                         raise ValueError("Request already prepared with different barcode data")
-                    if workflow["combined_timestamp"] and self.test and self.barcode!=component:
+                    if self.test and self.barcode!=component:
                         raise ValueError("An active master record already exists for different component data")
                 plc_reset=self.plc_reset_mode()
                 # Validate payloads before consuming the PLC-reset occurrence.
@@ -665,13 +702,17 @@ class Runtime:
                                 self.transfer_receipts=exc.receipts
                                 self.audit.add(actor,"barcode download verification failed",exc.receipts)
                                 raise
+                            if getattr(self,"cycle_generation",0)!=cycle_generation:raise ValueError("Cycle changed during barcode transfer")
+                            if getattr(self,"cycle_barcode_key",None)!=request[0]:
+                                self.cycle_master=None
+                                self.cycle_barcode_key=request[0]
                             self.barcode=component
                             self.set_component_identity(component,matched_model)
                             self.sim_writes.update(events)
                             if matched_model:self.audit.add(actor,"barcode model/program verified",matched_model)
                             if workflow["combined_timestamp"]:
                                 registered=await self.register_master(request[0],component,actor,operator=operator)
-                                if self.key()!=request[0] or not sequence_available(self.telegram) or self.telegram.get("pc_command")!=1:
+                                if getattr(self,"cycle_generation",0)!=cycle_generation or self.key()!=request[0] or not sequence_available(self.telegram) or self.telegram.get("pc_command")!=1:
                                     await self.db(self.store.end,registered["id"])
                                     raise ValueError("Barcode request changed during master-log commit")
                                 self.test=registered
@@ -685,7 +726,7 @@ class Runtime:
                         elif name=="timestamp":
                             if not self.barcode:raise ValueError("Barcode not completed")
                             if workflow["combined_timestamp"]:
-                                if not self.test:raise ValueError("Combined barcode registration not completed")
+                                if not (self.test or getattr(self,"cycle_master",None)):raise ValueError("Combined barcode registration not completed")
                                 # A legacy command 2 may still arrive; acknowledge the
                                 # existing master record without registering another.
                                 if not plc_reset:self.pending_ack=request
@@ -774,28 +815,68 @@ class Runtime:
                     self.logger.submit(self.telegram,self.test)
                     if self.test:await self.db(self.finish_test_record,self.test["id"])
                     self.test=None;self.barcode=None;self.pending_ack=None;self.sequence_end_deadline=None
-                if name=="fault":self.barcode=None;self.pending_ack=None
+                if name=="fault":self.pending_ack=None
+                if name=="start":
+                    self.cycle_component=None;self.cycle_master=None;self.cycle_actor=None;self.cycle_operator=None
             else:raise ValueError("Unsupported simulator action")
     async def save_datalog_report(self,key,snapshot,actor,*,operator=None):
-        """Save actual report values; an unidentified cycle gets its own closed master."""
+        """Commit against this cycle's verified identity, even without a timestamp."""
         report_data=self.sim_plc.report(snapshot)
         if self.real and not report_data:raise ValueError("Report tags not mapped; data log not saved")
-        payload={**snapshot,"report_data":report_data,"report_sources":press_reports.capture(report_data,getattr(self.sim_plc,"mapping",{}))}
-        master=self.test
-        if master is not None:
-            await self.db(self.store.report,key,master["id"],payload)
-            return
-        # Keep the dummy separate from the active component and the regular TDMS
-        # logger. A stable synthetic serial + registration key deduplicates retries.
-        dummy_serial="DUMMY-"+uuid.uuid5(uuid.NAMESPACE_URL,key).hex
-        master=await self.register_master(key+":dummy-master",(dummy_serial,"UNASSIGNED","UNASSIGNED"),actor,operator=operator)
-        payload["master_log_type"]="dummy"
-        payload["master_log_reason"]="No active master record at data-log request"
+        sources=press_reports.capture(report_data,getattr(self.sim_plc,"mapping",{}))
+        payload={**snapshot,"report_data":report_data,"report_sources":sources}
+        generation=getattr(self,"cycle_generation",0)
+        component=getattr(self,"cycle_component",None)
+        master=getattr(self,"cycle_master",None) or self.test
+        if getattr(self,"cycle_reset_pending",False):raise ValueError("Cycle changed before report commit")
+        transient=master is None
+        dummy=transient and not component
+        if dummy:
+            serial="DUMMY-"+uuid.uuid5(uuid.NAMESPACE_URL,key).hex
+            master=await self.register_master(key+":dummy-master",(serial,"UNASSIGNED","UNASSIGNED"),actor,operator=operator)
+            payload["master_log_type"]="dummy"
+            payload["master_log_reason"]="No verified component identity at data-log request"
+        elif transient:
+            # One stable registration per verified barcode, not per report.
+            master=await self.register_master((getattr(self,"cycle_barcode_key",None) or self.session+":cycle:"+str(generation))+":fallback",component,
+                getattr(self,"cycle_actor",None) or actor,operator=getattr(self,"cycle_operator",None) or operator)
+            payload["master_log_type"]="recovered_serial"
+        else:
+            payload["master_log_type"]="serial"
         await self.db(self.store.report,key,master["id"],payload)
-        # Finish only this synthetic master, without clearing live identity or
-        # touching any actual component's master. ACK remains in action().
-        await self.db(self.finish_test_record,master["id"])
-        self.audit.add(actor,"dummy data log saved",{"record_id":master["id"],"serial":dummy_serial,"request":key})
+        if transient:
+            await self.db(self.finish_test_record,master["id"])
+            if not dummy and generation==getattr(self,"cycle_generation",0):
+                self.cycle_master=master
+                self.update_identity_master(master)
+        if getattr(self,"last_result_report",None) is None or self.last_result_report.get("request")!=key:
+            self.last_result_report={"request":key,"serial":master.get("serial"),"record_id":master["id"],
+                "repeat_no":master.get("repeat_no"),"type":payload["master_log_type"],
+                "saved_at":datetime.now().astimezone().isoformat(),"values":self.result_monitor_values(sources),"raw":report_data}
+        self.audit.add(actor,"data log saved",{"record_id":master["id"],"serial":master.get("serial"),"request":key,"type":payload["master_log_type"]})
+
+    @staticmethod
+    def result_monitor_values(sources):
+        # Use identical side-result combination and alias rules as the report viewer.
+        result=press_reports.inspection({"general":{"ended":"2000-01-01T00:00:00+00:00"},"report":[{"report_sources":sources}]})
+        return {k:result[k] for k in (*press_reports.METRICS,"overall_result","lh_result","rh_result")}
+
+    def result_monitor(self):
+        master=getattr(self,"cycle_master",None) or (None if getattr(self,"cycle_reset_pending",False) else self.test)
+        component=getattr(self,"cycle_component",None)
+        raw={};sources={};status="Unavailable"
+        if self.read_healthy():
+            try:
+                raw=self.sim_plc.report(self.telegram)
+                sources=self.result_monitor_values(press_reports.capture(raw,getattr(self.sim_plc,"mapping",{})))
+                status="Good" if raw else "Not mapped"
+            except (ValueError,KeyError,IndexError,TypeError) as exc:status=str(exc)
+        return {"quality":status,"raw":raw,"values":sources,"serial":master.get("serial") if master else component[0] if component else None,
+                "record_id":master.get("id") if master else None,"repeat_no":master.get("repeat_no") if master else None,
+                "association":"Serial master" if master else "Verified serial; master pending" if component else "No verified serial",
+                "command":self.telegram.get("pc_command"),"ack":self.telegram.get("pc_ack"),
+                "command_status":self.command_latch.status if self.plc_reset_mode() else None,
+                "error":self.command_error,"last_saved":getattr(self,"last_result_report",None)}
 
     async def register_master(self,key,component,actor,*,operator=None):
         selected=self.sequence_operator or ({**operator,"account":actor} if operator else self.operator_context if self.operator_context and self.operator_context.get("account")==actor else None)
@@ -805,10 +886,13 @@ class Runtime:
         return registered
     async def register_timestamp(self,actor,*,token=None,operator=None):
         key=self.key()
-        registered=await self.register_master(key,self.barcode,actor,operator=operator)
-        if self.key()!=key or not self.telegram.get("connected") or self.telegram.get("pc_command")!=2 or not self.telegram.get("sequence_on") or self.telegram.get("bench_status") in (2,3):
-            await self.db(self.store.end,registered["id"]);raise ValueError("Request changed during database commit")
-        self.test=registered
+        generation=getattr(self,"cycle_generation",0)
+        existing=getattr(self,"cycle_master",None)
+        registered=existing or await self.register_master(key,self.barcode,actor,operator=operator)
+        if generation!=getattr(self,"cycle_generation",0) or self.key()!=key or not self.telegram.get("connected") or self.telegram.get("pc_command")!=2 or not self.telegram.get("sequence_on") or self.telegram.get("bench_status") in (2,3):
+            if not existing:await self.db(self.store.end,registered["id"])
+            raise ValueError("Request changed during database commit")
+        if not existing or self.test:self.test=registered
         self.update_identity_master(registered)
         if token is None:
             self.transfer_receipts=await self.sim_plc.events({"timestamp":registered["id"]})
@@ -941,7 +1025,7 @@ class Runtime:
         fault_good=quality is None or quality["Fault"]["quality"]=="good"
         telegram={**self.telegram,"io":self.io_diagnostics.read(self.sim_plc,self.telegram,self.read_healthy(),quality)}
         if not fault_good:telegram.update(faults_available=False,faults=[])
-        return {"command_protocol":("plc_reset_ack" if self.plc_reset_ack_mode() else "plc_reset_no_ack") if self.plc_reset_mode() else "request_id_ack","command_latch_status":self.command_latch.status if self.plc_reset_mode() else None,"acknowledged_faults":sorted(self.acknowledged_faults),"fault_reset_block_reason":self.fault_reset_block_reason(),"barcode_workflow":{k:self.settings.value["barcode"][k] for k in ("scanner_enabled","default_serial","scan_order","profile_download","combined_timestamp")},"group_quality":quality,"plc_online":self.plc_online(),"tcp_connected":tcp_connected,"data_available":bool(self.telegram.get("data_available",self.last_good_read is not None)),"current_shift":self.shifts.current(),"slmp_data_valid":self.read_healthy(),"control_ready":self.control_ready(),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":telegram,"active_fault_details":self.fault_catalog.active(telegram.get("faults",[])),"test":self.test,"component_identity":dict(getattr(self,"component_identity",{})),"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"scan_attempt":getattr(self,"scan_attempt",0),"barcode_rejection":getattr(self,"barcode_rejection",None),"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"write_verification_history":getattr(self.sim_plc,"write_history",[]),"barcode_scanner":self.scanner.snapshot(),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"scan_auto_ready":bool(self.auto_commands and self.sequence_actor and self.writes_enabled()),"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
+        return {"result_monitor":self.result_monitor(),"command_protocol":("plc_reset_ack" if self.plc_reset_ack_mode() else "plc_reset_no_ack") if self.plc_reset_mode() else "request_id_ack","command_latch_status":self.command_latch.status if self.plc_reset_mode() else None,"acknowledged_faults":sorted(self.acknowledged_faults),"fault_reset_block_reason":self.fault_reset_block_reason(),"barcode_workflow":{k:self.settings.value["barcode"][k] for k in ("scanner_enabled","default_serial","scan_order","profile_download","combined_timestamp")},"group_quality":quality,"plc_online":self.plc_online(),"tcp_connected":tcp_connected,"data_available":bool(self.telegram.get("data_available",self.last_good_read is not None)),"current_shift":self.shifts.current(),"slmp_data_valid":self.read_healthy(),"control_ready":self.control_ready(),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":telegram,"active_fault_details":self.fault_catalog.active(telegram.get("faults",[])),"test":self.test,"component_identity":dict(getattr(self,"component_identity",{})),"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"scan_attempt":getattr(self,"scan_attempt",0),"barcode_rejection":getattr(self,"barcode_rejection",None),"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"write_verification_history":getattr(self.sim_plc,"write_history",[]),"barcode_scanner":self.scanner.snapshot(),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"scan_auto_ready":bool(self.auto_commands and self.sequence_actor and self.writes_enabled()),"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
         """Release every started resource, including after partial startup failure."""
         errors=[]
