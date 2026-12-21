@@ -198,12 +198,13 @@ def export_excel(rows,mode,filters):
             for side,curve in rows[0]["servo_curves"].items():
                 ws=book.create_sheet(side.upper()+" Distance Load")
                 ws.append(["Distance (mm)","Load (N)"])
+                if demo:ws["D1"]="SYNTHETIC DEMO — NOT FOR PRODUCTION"
                 points=curve["points"]
                 if not points:
                     ws.append([curve["status"]])
                     continue
                 for point in points:ws.append(point)
-                chart=ScatterChart();chart.title=side.upper()+" Servo Press"
+                chart=ScatterChart();chart.title=side.upper()+" Servo Press"+(" (DEMO)" if demo else "")
                 chart.x_axis.title="Distance (mm)";chart.y_axis.title="Load (N)"
                 x=Reference(ws,min_col=1,min_row=2,max_row=ws.max_row)
                 y=Reference(ws,min_col=2,min_row=2,max_row=ws.max_row)
@@ -371,7 +372,7 @@ def export_pdf(rows,mode,filters):
         overall.setStyle(TableStyle([("BACKGROUND",(0,0),(0,0),colors.HexColor("#"+LIGHT)),("BACKGROUND",(1,0),(1,0),colors.HexColor("#"+bg)),("BOX",(0,0),(-1,-1),.6,colors.HexColor("#"+LINE)),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("TOPPADDING",(0,0),(-1,-1),13),("BOTTOMPADDING",(0,0),(-1,-1),13),("LEFTPADDING",(0,0),(-1,-1),10)]))
         story.extend([Spacer(1,8),overall,Spacer(1,14),para(r.get("status_detail","Recorded test result")+". All times are shown in IST.",small)])
         if "servo_curves" in r:
-            story.append(PageBreak());section("DISTANCE VS LOAD")
+            story.append(PageBreak());section("DISTANCE VS LOAD"+(" — SYNTHETIC DEMO" if demo else ""))
             for side,curve in r["servo_curves"].items():
                 if curve["points"]:story.append(servo_curve_drawing(side,curve["points"],width))
                 else:story.append(para(side.upper()+" Servo Press: "+curve["status"],small))
