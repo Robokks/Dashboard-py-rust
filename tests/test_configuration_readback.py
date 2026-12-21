@@ -51,3 +51,23 @@ def test_bad_readback_never_reports_pass():
     try:asyncio.run(compare(plc,recipe,["calibration"],invalid_bits))
     except ValueError as exc:assert "Invalid bit readback" in str(exc)
     else:raise AssertionError("Invalid bit read was accepted")
+
+def test_missing_file_value_is_skipped_not_mismatched():
+    from desktop.configuration.dtlg_setup import AvailableValues
+    fields=[
+        dict(sheet="SystemSetup",name="Known",source="known",address="D400",type="int16",count=1),
+        dict(sheet="SystemSetup",name="Missing",source="missing",address="D401",type="int16",count=1)]
+    values=AvailableValues()
+    values["known"]=2
+    values.skipped["missing"]="No matching value in DTLG file"
+    plc=SimpleNamespace(mapping={"rows":fields},prepare=lambda recipe,groups:[
+        ("setup",plan_writes(fields[:1],{"Known":2}))])
+    requests=[]
+    async def read(addr,count):
+        requests.append((addr,count))
+        return (2,)
+    result=asyncio.run(compare(plc,{"setup":values},["setup"],read))
+    assert requests==[("D400",1)]
+    assert (result["matched"],result["mismatched"],result["checked"],result["skipped"],result["total"])==(1,0,1,1,2)
+    skipped=result["rows"][-1]
+    assert skipped["skipped"] and skipped["match"] is None and skipped["actual"]=="Not read"
