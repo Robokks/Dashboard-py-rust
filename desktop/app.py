@@ -816,17 +816,29 @@ class Runtime:
             elif name=="download":
                 self.require_configuration_download()
                 groups=a.get("groups",[])
-                if not isinstance(groups,list) or not groups:raise ValueError("Select download groups")
+                if not isinstance(groups,list) or not groups or any(g not in ("calibration","setup","trip_limits","profile","model") for g in groups) or len(set(groups))!=len(groups):
+                    raise ValueError("Select unique download groups")
+                model_events={}
+                if "model" in groups:
+                    catalog=self.models.read()
+                    if a.get("model_revision")!=model_catalog.revision(catalog):raise ValueError("Model catalog changed; refresh Download")
+                    model=next((m for m in catalog["models"] if m["name"]==a.get("model")),None)
+                    if model is None or model["preferred"] is None:raise ValueError("Select a model with a saved drive program")
+                    if catalog.get("adapter_names") and "adapter_selection" not in model:raise ValueError("Save adapter selection for this model first")
+                    selected=model_catalog.selection(catalog["models"],model["name"],model["preferred"])
+                    model_events=model_catalog.plc_values(selected,self.sim_plc.mapping)
+                    if getattr(self,"pending_ack",None):raise ValueError("Current PLC acknowledgement pending")
+                groups=[g for g in groups if g!="model"]
                 if "profile" in groups and not self.settings.value["barcode"]["profile_download"]:
                     raise ValueError("Profile download is disabled in Barcode configuration")
-                recipe=await self.selected_recipe(a.get("recipe"),groups)
-                if not recipe or not groups or any(g not in recipe for g in groups):raise ValueError("Invalid download selection")
-                try:self.transfer_receipts=await self.sim_plc.download(recipe,groups,guard=self.require_configuration_download)
+                recipe=await self.selected_recipe(a.get("recipe"),groups,model_events=model_events) if groups else {}
+                if any(g not in recipe for g in groups):raise ValueError("Invalid download selection")
+                try:self.transfer_receipts=await self.sim_plc.download(recipe,groups,model_events,guard=self.require_configuration_download)
                 except DownloadVerificationError as exc:
                     self.transfer_receipts=exc.receipts
                     self.audit.add(actor,"download verification failed",exc.receipts)
                     raise
-                self.sim_writes.update({g:recipe[g] for g in groups});self.audit.add(actor,name,{"groups":groups,"verified":self.transfer_receipts})
+                self.sim_writes.update({g:recipe[g] for g in groups});self.audit.add(actor,name,{"groups":groups,"model_events":model_events,"verified":self.transfer_receipts})
             elif name in {"start","stop","fault","clear_fault","connect","request","popup","interlock","fault_ack","inject_ack_failure"}:
                 if name=="fault_ack" and self.real:
                     reason=self.fault_reset_block_reason()
