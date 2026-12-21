@@ -8,6 +8,8 @@ MODEL_BINDING="model_no"
 PROGRAM_BINDING="drive_program_no"
 PROGRAM_ALIAS="prg_no"
 MODEL_EVENTS=(MODEL_BINDING,PROGRAM_BINDING)
+ADAPTER_BINDING="adapter_selection"
+MAX_ADAPTERS=960
 DEFAULT={"models":[],"write_to_plc":False,"selected":None}
 
 def label(value,what):
@@ -20,11 +22,23 @@ def real_number(value,what):
     if type(value) is not int or not 0<=value<=65535:raise ValueError(what+" must be an integer from 0 to 65535")
     return value
 
+def normalize_adapter_names(names):
+    if not isinstance(names,list) or not 1<=len(names)<=MAX_ADAPTERS:
+        raise ValueError("Import 1–960 adapter names")
+    result=[label(name,"adapter name") for name in names]
+    if len({name.casefold() for name in result})!=len(result):raise ValueError("Duplicate adapter name")
+    return result
+
+def normalize_adapter_selection(values,count):
+    if not isinstance(values,list) or len(values)!=count or any(type(v) is not bool for v in values):
+        raise ValueError("Select adapters using exactly "+str(count)+" Boolean checkboxes")
+    return list(values)
+
 def normalize_models(models):
     if not isinstance(models,list) or len(models)>500:raise ValueError("Invalid model list (maximum 500)")
     result=[];names=set();patterns=set()
     for row in models:
-        if not isinstance(row,dict) or set(row)!={"name","model_no","pattern","match_mode","programs","preferred"}:raise ValueError("Model, number, serial pattern and drive programs required")
+        if not isinstance(row,dict) or set(row)-{"adapter_selection"}!={"name","model_no","pattern","match_mode","programs","preferred"}:raise ValueError("Model, number, serial pattern and drive programs required")
         name=label(row["name"],"model name")
         if name.casefold() in names:raise ValueError("Duplicate model: "+name)
         names.add(name.casefold())
@@ -47,14 +61,22 @@ def normalize_models(models):
         preferred=row["preferred"]
         if preferred is None and len(options)==1:preferred=options[0]["label"]
         if preferred is not None and preferred not in [p["label"] for p in options]:raise ValueError("Invalid preferred drive program for "+name)
-        result.append({"name":name,"model_no":model_no,"pattern":pattern,"match_mode":mode,"programs":options,"preferred":preferred})
+        item={"name":name,"model_no":model_no,"pattern":pattern,"match_mode":mode,"programs":options,"preferred":preferred}
+        if "adapter_selection" in row:
+            bits=row["adapter_selection"]
+            if not isinstance(bits,list) or not 1<=len(bits)<=MAX_ADAPTERS:raise ValueError("Invalid saved adapter selection")
+            item["adapter_selection"]=normalize_adapter_selection(bits,len(bits))
+        result.append(item)
     return result
 
 def selection(models,name,program):
     for item in models:
         if item["name"]==name:
             for p in item["programs"]:
-                if p["label"]==program:return {"model":name,"model_no":item["model_no"],"program":program,"program_value":p["value"]}
+                if p["label"]==program:
+                    selected={"model":name,"model_no":item["model_no"],"program":program,"program_value":p["value"]}
+                    if "adapter_selection" in item:selected["adapter_selection"]=list(item["adapter_selection"])
+                    return selected
     raise ValueError("Select a configured model and drive program")
 
 class BarcodeRejected(ValueError):
@@ -81,20 +103,37 @@ def match_serial(value,serial,barcode=None):
     if not value["write_to_plc"]:return None
     model=model_for_key(value["models"],master_key(serial,barcode))
     if model["preferred"] is None:raise BarcodeRejected("Select a drive program for model "+model["name"]+" before scanning")
+    if value.get("adapter_names") and "adapter_selection" not in model:
+        raise BarcodeRejected("Save the adapter selection for model "+model["name"]+" before scanning")
     return selection([model],model["name"],model["preferred"])
 
 def plc_values(selected,mapping):
     require_bindings(mapping)
-    return {MODEL_BINDING:selected["model_no"],PROGRAM_BINDING:selected["program_value"]}
+    result={MODEL_BINDING:selected["model_no"],PROGRAM_BINDING:selected["program_value"]}
+    configured=any(r["sheet"]=="PCWrite" and (r["source"] or r["name"])==ADAPTER_BINDING for r in mapping["rows"])
+    if ADAPTER_BINDING in selected:
+        bits=selected[ADAPTER_BINDING];row=adapter_binding(mapping)
+        if not row or row["count"]!=len(bits):raise ValueError("Map adapter_selection in PLC write as M Boolean with count matching the Excel adapter list")
+        bits=normalize_adapter_selection(bits,row["count"])
+        result[ADAPTER_BINDING]=bits[0] if len(bits)==1 else bits
+    elif configured:raise ValueError("Adapter mapping exists but no adapter selection is saved for this model")
+    return result
 
 def normalize(value):
-    if not isinstance(value,dict) or set(value)!=set(DEFAULT) or type(value["write_to_plc"]) is not bool:raise ValueError("Invalid model catalog")
+    if not isinstance(value,dict) or set(value)-{"adapter_names"}!=set(DEFAULT) or type(value["write_to_plc"]) is not bool:raise ValueError("Invalid model catalog")
     models=normalize_models(value["models"])
+    names=normalize_adapter_names(value["adapter_names"]) if "adapter_names" in value else []
+    for model in models:
+        if "adapter_selection" in model:
+            if not names:raise ValueError("Import adapter names before saving selections")
+            normalize_adapter_selection(model["adapter_selection"],len(names))
     selected=value["selected"]
     if selected is not None:
-        if not isinstance(selected,dict) or set(selected)!={"model","model_no","program","program_value"}:raise ValueError("Invalid saved model selection")
+        if not isinstance(selected,dict) or set(selected)-{"adapter_selection"}!={"model","model_no","program","program_value"}:raise ValueError("Invalid saved model selection")
         selected=selection(models,selected["model"],selected["program"])
-    return {"models":models,"write_to_plc":value["write_to_plc"],"selected":selected}
+    result={"models":models,"write_to_plc":value["write_to_plc"],"selected":selected}
+    if names:result["adapter_names"]=names
+    return result
 
 def revision(value):
     return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=False).encode("utf8")).hexdigest()
@@ -116,10 +155,33 @@ class ModelCatalog:
         if selected:
             try:selected=selection(models,selected["model"],selected["program"])
             except ValueError:selected=None
-        return self.save({"models":models,"write_to_plc":write_to_plc,"selected":selected})
+        return self.save({**current,"models":models,"write_to_plc":write_to_plc,"selected":selected})
     def select(self,current,selected):
-        values=[{**m,"preferred":selected["program"]} if m["name"]==selected["model"] else m for m in current["models"]]
+        if current.get("adapter_names"):
+            normalize_adapter_selection(selected.get("adapter_selection"),len(current["adapter_names"]))
+        values=[{**m,"preferred":selected["program"],**({"adapter_selection":selected["adapter_selection"]} if "adapter_selection" in selected else {})} if m["name"]==selected["model"] else m for m in current["models"]]
         return self.save({**current,"models":values,"selected":selected})
+
+    def import_adapters(self,previous,names):
+        current=self.read()
+        if previous!=revision(current):raise ValueError("Model catalog changed; reload before importing")
+        names=normalize_adapter_names(names)
+        if names==current.get("adapter_names"):return current
+        # Changed index order invalidates saved bit choices; never shift old selections.
+        models=[{k:v for k,v in m.items() if k!="adapter_selection"} for m in current["models"]]
+        selected=current["selected"]
+        if selected:selected={k:v for k,v in selected.items() if k!="adapter_selection"}
+        return self.save({**current,"adapter_names":names,"models":models,"selected":selected})
+
+def adapter_binding(mapping):
+    rows=[r for r in mapping["rows"] if r["sheet"]=="PCWrite" and (r["source"] or r["name"])==ADAPTER_BINDING]
+    if len(rows)!=1:return None
+    r=rows[0]
+    try:device,start=split_address(r["address"])
+    except ValueError:return None
+    if device!="M" or r["type"]!="boolean" or type(r["count"]) is not int or not 1<=r["count"]<=MAX_ADAPTERS or start+r["count"]>1<<24:return None
+    return {"address":r["address"],"count":r["count"],"type":r["type"],"source":ADAPTER_BINDING}
+
 
 def binding_row(mapping,source):
     aliases=(PROGRAM_BINDING,PROGRAM_ALIAS) if source==PROGRAM_BINDING else (MODEL_BINDING,)
@@ -186,11 +248,14 @@ def diagnostic_preview(value,serial,barcode,mapping,prepare_events,*,ack_require
     except BarcodeRejected as exc:
         result.update(status="rejected",message=str(exc))
     events={"serial":serial}
-    if selected:events.update({MODEL_BINDING:selected["model_no"],PROGRAM_BINDING:selected["program_value"]})
-    else:events[MODEL_BINDING]=-1
+    if not selected:events[MODEL_BINDING]=-1
     if selected and ack_required:events["pc_ack"]=1
     try:
         require_bindings(mapping)
+        if selected:
+            ack=events.pop("pc_ack",None)
+            events.update(plc_values(selected,mapping))
+            if ack is not None:events["pc_ack"]=ack
         operations=prepare_events(events)
         events=expand_serial_events(mapping,events)
         if {group for group,_ in operations}!=set(events):raise ValueError("Missing serial, model/program or acknowledgement mapping")
