@@ -29,7 +29,9 @@ def test_legacy_setup_counts_and_plan(tmp_path):
     assert validate_sources({"DEMO":paths},{"DEMO":{}})
     assert retrieve({},paths,["setup"],mapping)["setup"]==values
     with pytest.raises(ValueError,match="explicit fault limits"):retrieve({},paths,["setup","trip_limits"],mapping)
-    with pytest.raises(ValueError,match="configured count"):mapped_values(data,{"rows":[{**fields[0],"count":51},*fields[1:]]})
+    padded,_=mapped_values(data,{"rows":[{**fields[0],"count":51},*fields[1:]]})
+    assert padded["misc_bool"][-1] is False and padded.padded["misc_bool"]==50
+    with pytest.raises(ValueError,match="configured count"):mapped_values(data,{"rows":[{**fields[0],"count":49},*fields[1:]]})
     with pytest.raises(ValueError,match="Missing SystemSetup"):mapped_values(data,{"rows":fields[1:]})
     assert "misc_dint" not in mapped_values(data,{"rows":fields[:3]})[0]
     trip=tmp_path/"faults.json";trip.write_text('{"fault_delay":[2,3]}')
