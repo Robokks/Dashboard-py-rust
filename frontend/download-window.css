@@ -1,27 +1,25 @@
-/* Standalone configuration window: fixed actions, independent scrolling content. */
+/* Compact resizable download window; only transfer log and dialogs scroll. */
 body.download-window{height:100vh;display:flex;flex-direction:column;overflow:hidden}
-.download-window .tool-header{flex:none;padding:12px 18px;background:var(--panel);color:var(--fg);border-bottom:1px solid var(--line)}
-.download-window .tool-header h1{font-size:22px;margin:0 0 3px}
-.download-window .tool-header small{color:var(--muted);font-size:12px}
+.download-window .tool-header{flex:none;padding:8px 14px;background:var(--panel);color:var(--fg);border-bottom:1px solid var(--line)}
+.download-window .tool-header h1{font-size:22px;margin:0}
 .download-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.download-window main{flex:1;min-height:0;display:flex;flex-direction:column;max-width:1380px;width:100%;padding:14px 16px 0;margin:0 auto}
-.download-content{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:12px}
-.download-window .download-profile-select{display:flex;align-items:center;padding:10px 14px;margin:0;min-height:42px;flex:none}
-.download-window .download-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:stretch;flex:1}
-.download-window .download-layout .card{display:flex;flex-direction:column;min-width:0;margin:0;padding:14px}
-.download-window .download-layout h2{font-size:16px;margin:0 0 12px}
-.download-window .download-groups{display:grid;gap:10px}
-.download-window .download-group{grid-template-columns:20px minmax(0,1fr) minmax(0,auto);gap:10px;padding:10px!important;min-height:66px;margin:0!important}
+.download-window main{flex:1;min-height:0;display:flex;flex-direction:column;max-width:none;width:100%;padding:8px 12px 0;margin:0 auto}
+.download-content{flex:1;min-height:0;overflow:hidden;display:grid;grid-template-rows:auto minmax(0,1fr);gap:8px}
+.download-window .download-profile-select{display:flex;align-items:center;padding:7px 10px;margin:0;min-height:34px;flex:none}
+.download-window .download-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:stretch;min-height:0}
+.download-window .download-layout .card{display:flex;flex-direction:column;min-width:0;min-height:0;margin:0;padding:10px}
+.download-window .download-layout h2{font-size:15px;margin:0 0 8px}
+.download-window .download-groups{display:grid;gap:8px}
+.download-window .download-group{grid-template-columns:20px minmax(0,1fr) minmax(0,auto);gap:8px;padding:8px!important;min-height:44px;margin:0!important}
 .download-window .download-group input[type=checkbox]{width:16px!important;height:16px;accent-color:var(--primary)}
 .download-window .download-group small{display:block;font-weight:400;overflow-wrap:anywhere;font-size:12px;line-height:1.4;margin-top:4px;color:var(--muted)}
 .download-window .download-group .diag-status{max-width:132px;white-space:normal;text-align:center;overflow-wrap:anywhere}
-.download-right{display:flex;flex-direction:column;gap:12px;min-width:0}
-.download-window .download-model label{margin:0 0 5px;font-weight:600;font-size:12px}
-.download-window #downloadModelName{display:block;margin:0;width:100%;min-width:0;min-height:40px;padding:7px 8px}
-.download-window .download-transfer{flex:1;min-height:180px}
-.download-window .download-log{flex:1;min-height:120px;max-height:42vh;overflow:auto;padding:10px;overflow-wrap:anywhere;line-height:1.5}
-.download-window .engineering-toolbar{flex:none;justify-content:flex-end;margin:0;padding:12px 0;border-top:1px solid var(--line);background:var(--bg)}
-.download-window #error{flex:1;margin:0;max-height:90px;overflow:auto;overflow-wrap:anywhere}
+.download-right{display:grid;grid-template-rows:auto minmax(0,1fr);gap:8px;min-width:0;min-height:0}
+.download-window #downloadModelName{display:block;margin:0;width:100%;min-width:0;min-height:34px;padding:5px 8px}
+.download-window .download-transfer{min-height:0}
+.download-window .download-log{flex:1;min-height:0;max-height:none;overflow:auto;padding:10px;overflow-wrap:anywhere;line-height:1.5}
+.download-window .engineering-toolbar{flex:none;justify-content:flex-end;margin:0;padding:8px 0;border-top:1px solid var(--line);background:var(--bg)}
+.download-window #error{flex:1;margin:0;max-height:48px;overflow:auto;overflow-wrap:anywhere}
 .download-window #downloadRecipe{min-height:44px;min-width:170px}
 .download-window #sourceDialog{width:min(700px,94vw);max-height:90vh;overflow:auto}
 .download-window #sourceDialog label{margin:12px 0 5px;font-weight:600}
@@ -33,5 +31,4 @@ body.download-window{height:100vh;display:flex;flex-direction:column;overflow:hi
 #separateSetupSources[hidden]{display:none!important}
 #separateSetupSources summary{cursor:pointer;font-weight:600}
 #separateSetupSources>summary+ p{margin-top:10px}
-@media(max-width:700px){.download-window .download-layout{grid-template-columns:minmax(0,1fr);flex:none}.download-window main{padding:10px 10px 0}.download-window .download-log{max-height:240px}.download-window .tool-header{padding:8px 10px}}
-@media(max-height:560px){.download-window .tool-header{padding:8px 12px}.download-window .tool-header small{display:none}.download-window .download-group{min-height:56px;padding:7px!important}.download-window .download-content{gap:8px}.download-window main{padding-top:8px}}
+@media(max-width:800px){.download-window .download-layout{gap:8px}.download-window main{padding-inline:8px}.download-window .download-layout .card{padding:8px}.download-window .download-group .diag-status{max-width:96px}}

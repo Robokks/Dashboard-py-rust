@@ -43,8 +43,7 @@ function showResults(selected,receipts){
         mark(id,all?'Verified — match':hasFailure?(attempted?'Failed / incomplete':'Not sent'):skippedCount?(verifiedCount?'Verified available · '+skippedCount+' skipped':'No file values · '+skippedCount+' skipped'):'Not sent',all?'ok':hasFailure&&attempted?'error':'neutral');
     }
 }
-function showSources(){if(!activeFileSet){for(const id of ['dlCalibrationPath','dlSetupPath','dlTripPath'])$(id).textContent='Choose saved files in File configuration';return}const chosen=sources[activeFileSet]||{};$('dlCalibrationPath').textContent=chosen.calibration||'Internal calibration data, if configured';$('dlSetupPath').textContent=chosen.setup_trip||chosen.setup||'Internal setup data, if configured';$('dlTripPath').textContent=chosen.setup_trip||chosen.trip_limits||'Internal trip data, if configured';}
-function update(){reset();showSources();enable()}
+function update(){reset();enable()}
 async function refresh(){if(busy||$('sourceDialog').open){refreshPending=true;return}refreshPending=false;try{const next=await api('/api/settings'),paths=await api('/api/download-sources');config=next;sources=paths;try{const previous=$('downloadModelName').value;modelCatalog=await api('/api/model-catalog');fill('downloadModelName',modelCatalog.models.map(m=>m.name));if(modelCatalog.models.some(m=>m.name===previous))$('downloadModelName').value=previous;else if(modelCatalog.selected)$('downloadModelName').value=modelCatalog.selected.model;updateModel()}catch(e){modelCatalog=null;fill('downloadModelName',[]);updateModel()}const available=fileSets(),previous=activeFileSet||savedFileSet();activeFileSet=available.length===1?available[0]:available.includes(previous)?previous:'';update()}catch(e){config=null;enable();warn(e)}}
 $('downloadModelName').onchange=updateModel;for(const [id] of pairs)$(id).onchange=()=>{mark(id,'Not sent');enable()};
 window.addEventListener('storage',e=>{if(e.key==='profile-catalog-changed')refresh()});

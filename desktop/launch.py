@@ -32,7 +32,7 @@ TOOL_WINDOW_SIZES = {
     "/tools/fault": (1440, 900),
     "/tools/backup": (860, 580),
     "/tools/sequence_ids": (1100, 700),
-    "/tools/download": (1100, 700),
+    "/tools/download": (980, 500),
     "/tools/settings": (960, 480),
     "/tools/shifts": (760, 540),
     "/tools/barcode": (960, 640),
@@ -182,6 +182,10 @@ class DesktopWindow(FixedScaleWindow):
         screen = self.screen() or QApplication.primaryScreen()
         bounds = screen.availableGeometry()
         width, height = TOOL_WINDOW_SIZES.get(request.requestedUrl().path(), (1180, 780))
+        if request.requestedUrl().path() == "/tools/download":
+            # Keep the controls visible while allowing normal resizing/maximizing.
+            child.setMinimumSize(min(800, max(400, bounds.width()-32)),
+                                 min(420, max(300, bounds.height()-64)))
         child.resize(min(width, max(400, bounds.width()-32)), min(height, max(300, bounds.height()-64)))
         child.move(bounds.center()-child.rect().center())
         self.root.children_windows.append(child)
