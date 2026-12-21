@@ -1,4 +1,5 @@
 import {applicationSession} from './session.js';
+import {curvePanel} from './servo_graph.js?v=1';
 import {$,api,node,warn,download,applyTheme} from '../common.js';
 applyTheme();window.addEventListener('storage',applyTheme);$('closeTool').onclick=()=>window.close();
 let rows=[],selected=null,mode='reports',activeFilters={},summaryData=null,request=0,busy=false,demo=false,advancedFilters={},summaryReturn=null,detailPage=0;
@@ -23,31 +24,6 @@ const NS='http://www.w3.org/2000/svg';
 function svgEl(tag,attrs={},text){const el=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v));if(text!==undefined)el.textContent=text;return el}
 function svg(){return svgEl('svg',{viewBox:'0 0 440 205',role:'img'})}
 function legend(container,items){const line=node('p');line.className='muted';line.textContent=items.join('  ·  ');container.append(line)}
-function curvePanel(side,data){
-    const panel=node('div');panel.append(node('h3',side+' Servo Press'));
-    const points=data?.points||[];
-    if(!points.length){panel.append(node('p',data?.status||'No matching drive data'));return panel}
-    let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity;
-    for(const [x,y] of points){xmin=Math.min(xmin,x);xmax=Math.max(xmax,x);ymin=Math.min(ymin,y);ymax=Math.max(ymax,y)}
-    if(xmin===xmax){xmin-=.5;xmax+=.5}if(ymin===ymax){ymin-=.5;ymax+=.5}
-    const s=svgEl('svg',{viewBox:'0 0 440 220',role:'img','aria-label':side+' press distance in mm versus load in N'});
-    const X=x=>76+(x-xmin)/(xmax-xmin)*348,Y=y=>176-(y-ymin)/(ymax-ymin)*150;
-    for(let i=0;i<=4;i++){
-        const x=xmin+(xmax-xmin)*i/4,y=ymin+(ymax-ymin)*i/4;
-        s.append(svgEl('line',{x1:X(x),y1:26,x2:X(x),y2:176,stroke:'currentColor',opacity:.12}),
-            svgEl('line',{x1:76,y1:Y(y),x2:424,y2:Y(y),stroke:'currentColor',opacity:.12}),
-            svgEl('text',{x:X(x),y:191,'text-anchor':'middle',fill:'currentColor','font-size':10},x.toFixed(2)),
-            svgEl('text',{x:69,y:Y(y)+3,'text-anchor':'end',fill:'currentColor','font-size':10},Number(y.toFixed(1)).toLocaleString('en-IN')));
-    }
-    s.append(svgEl('line',{x1:76,y1:26,x2:76,y2:176,stroke:'currentColor'}),
-        svgEl('line',{x1:76,y1:176,x2:424,y2:176,stroke:'currentColor'}),
-        svgEl('text',{x:250,y:212,'text-anchor':'middle',fill:'currentColor','font-size':12},'Distance (mm)'),
-        svgEl('text',{x:14,y:101,transform:'rotate(-90 14 101)','text-anchor':'middle',fill:'currentColor','font-size':12},'Load (N)'));
-    const color=side==='LH'?'#1769b0':'#b56b16';
-    if(points.length===1)s.append(svgEl('circle',{cx:X(points[0][0]),cy:Y(points[0][1]),r:3,fill:color}));
-    else s.append(svgEl('polyline',{points:points.map(([x,y])=>X(x).toFixed(2)+','+Y(y).toFixed(2)).join(' '),fill:'none',stroke:color,'stroke-width':1.6,'stroke-linejoin':'round'}));
-    panel.append(s,node('small',(data.status==='Synthetic demo data'?'Synthetic demo · ':'')+points.length+' samples'));return panel;
-}
 async function loadServoCurves(r){
     curveAbort?.abort();curveAbort=null;
     const section=$('servoCurveSection'),target=$('servoCurves');
