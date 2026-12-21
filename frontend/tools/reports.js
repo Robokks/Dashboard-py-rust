@@ -46,17 +46,17 @@ function curvePanel(side,data){
     const color=side==='LH'?'#1769b0':'#b56b16';
     if(points.length===1)s.append(svgEl('circle',{cx:X(points[0][0]),cy:Y(points[0][1]),r:3,fill:color}));
     else s.append(svgEl('polyline',{points:points.map(([x,y])=>X(x).toFixed(2)+','+Y(y).toFixed(2)).join(' '),fill:'none',stroke:color,'stroke-width':1.6,'stroke-linejoin':'round'}));
-    panel.append(s,node('small',points.length+' samples'));return panel;
+    panel.append(s,node('small',(data.status==='Synthetic demo data'?'Synthetic demo · ':'')+points.length+' samples'));return panel;
 }
 async function loadServoCurves(r){
     curveAbort?.abort();curveAbort=null;
     const section=$('servoCurveSection'),target=$('servoCurves');
-    section.hidden=!r||demo;target.replaceChildren();
+    section.hidden=!r;target.replaceChildren();
     if(section.hidden)return;
     const abort=new AbortController();curveAbort=abort;
-    target.replaceChildren(node('p','Reading drive sampling data…'));
+    target.replaceChildren(node('p',demo?'Loading synthetic demo curves…':'Reading drive sampling data…'));
     try{
-        const data=await api('/api/reports/'+encodeURIComponent(r.id)+'/servo-curves','GET',undefined,abort.signal);
+        const data=await api('/api/reports/'+encodeURIComponent(r.id)+'/servo-curves'+(demo?'?demo=true':''),'GET',undefined,abort.signal);
         if(curveAbort!==abort||abort.signal.aborted)return;
         target.replaceChildren(curvePanel('LH',data.lh),curvePanel('RH',data.rh));
     }catch(e){
