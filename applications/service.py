@@ -18,7 +18,7 @@ from desktop.security.project_lock import ProjectLock
 from desktop.security.demo_license import require_valid as require_demo_license, demo_mode
 from desktop.storage import open_storage
 from desktop.storage.connection import load as load_database
-from desktop.recording import viewers, press_reports, report_exports, report_paths
+from desktop.recording import viewers, press_reports, report_exports, report_paths, servo_curves
 
 ROOT=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parents[1]))
 APPS={
@@ -205,6 +205,8 @@ def create_app(kind, native_session=None):
                 f=press_reports.filters(a.get("filters",{}));mode=a.get("mode","reports")
                 if mode not in ("reports","summary","spc"):raise ValueError("Invalid report mode")
                 rows=press_reports.demo_rows(f) if a.get('demo') is True else query_rows(f)
+                if a.get("demo") is True and mode=="reports" and len(rows)==1:
+                    rows[0]["servo_curves"]=servo_curves.demo_curves(rows[0])
                 if fmt=="pdf" and mode=="reports" and len(rows)>1000:raise ValueError("Narrow PDF export to at most 1000 tests")
                 content=(report_exports.export_excel if fmt=="xlsx" else report_exports.export_pdf)(rows,mode,{**f,"demo_data":"SYNTHETIC - NOT FOR PRODUCTION"} if a.get("demo") is True else f)
             except ValueError as e:raise HTTPException(400,str(e)) from e
@@ -214,9 +216,20 @@ def create_app(kind, native_session=None):
             data=read("detail",uid)
             if data is None:raise HTTPException(404,"Test not found")
             return {**data,"inspection":press_reports.inspection(data)}
+        @app.get("/api/reports/{uid}/servo-curves")
+        def individual_servo_curves(uid:str,demo:bool=False,user=Depends(require)):
+            if demo:
+                curves=servo_curves.demo_report_curves(uid)
+                if curves is None:raise HTTPException(404,"Demo report not found")
+                return curves
+            data=read("detail",uid)
+            if data is None:raise HTTPException(404,"Test not found")
+            return servo_curves.report_curves(data["general"])
         @app.get("/api/reports/{uid}/export/{fmt}")
         def report_export(uid:str,fmt:str,user=Depends(require)):
             data=detail(uid,user)
+            if fmt in ("xlsx","pdf"):
+                data["inspection"]["servo_curves"]=servo_curves.report_curves(data["general"])
             if fmt=="xlsx":
                 content=report_exports.export_excel([data["inspection"]],"reports",{});mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             elif fmt=="pdf":content=report_exports.export_pdf([data["inspection"]],"reports",{});mime="application/pdf"
