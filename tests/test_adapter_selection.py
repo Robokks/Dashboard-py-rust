@@ -1,0 +1,73 @@
+from io import BytesIO
+from openpyxl import Workbook
+import pytest
+from desktop.configuration.model_catalog import ModelCatalog, revision, selection, match_serial, plc_values
+from desktop.configuration.adapter_workbook import import_xlsx, template
+from desktop.plc.plc_transactions import plan_writes
+
+def model(name,pattern,number):
+    return {"name":name,"model_no":number,"pattern":pattern,"match_mode":"master","programs":[{"label":"P1","value":1}],"preferred":None}
+
+def mapping(count):
+    return {"rows":[
+        dict(sheet="PCWrite",name="Model",address="D910",type="real32",count=1,source="model_no"),
+        dict(sheet="PCWrite",name="Program",address="D912",type="real32",count=1,source="drive_program_no"),
+        dict(sheet="PCWrite",name="Adapters",address="M600",type="boolean",count=count,source="adapter_selection")]}
+
+def test_model_adapter_choices_and_exact_wire_order(tmp_path):
+    c=ModelCatalog(tmp_path)
+    v=c.edit(revision(c.read()),[model("A","AA",1),model("B","BB",2)],True)
+    v=c.import_adapters(revision(v),import_xlsx(template(["First","Second","Third"])))
+    with pytest.raises(ValueError,match="Save the adapter"):match_serial(v,"AA")
+    for name,bits in [("A",[True,False,True]),("B",[False,False,True])]:
+        selected=selection(v["models"],name,"P1");selected["adapter_selection"]=bits
+        v=c.select(v,selected)
+    v=ModelCatalog(tmp_path).read()
+    a=plc_values(match_serial(v,"AA"),mapping(3))
+    b=plc_values(match_serial(v,"BB"),mapping(3))
+    assert a["adapter_selection"]==[True,False,True] and b["adapter_selection"]==[False,False,True]
+    field=mapping(3)["rows"][2]
+    transfer=plan_writes([field],{"Adapters":a["adapter_selection"]},event=True)[0]
+    assert transfer.address=="M600" and transfer.payload==(True,False,True)
+    with pytest.raises(ValueError,match="count matching"):plc_values(match_serial(v,"AA"),mapping(2))
+    with pytest.raises(ValueError,match="Map adapter_selection"):plc_values(match_serial(v,"AA"),{"rows":mapping(3)["rows"][:2]})
+    # Reordering requires explicit confirmation of all model selections.
+    v=c.import_adapters(revision(v),["Third","First","Second"])
+    with pytest.raises(ValueError,match="Save the adapter"):match_serial(v,"AA")
+    with pytest.raises(ValueError,match="Boolean checkboxes"):
+        c.select(v,{**selection(v["models"],"A","P1"),"adapter_selection":[1,0,1]})
+
+def test_single_adapter_and_workbook_validation(tmp_path):
+    c=ModelCatalog(tmp_path);v=c.edit(revision(c.read()),[model("A","AA",1)],True)
+    v=c.import_adapters(revision(v),["Only"])
+    v=c.select(v,{**selection(v["models"],"A","P1"),"adapter_selection":[False]})
+    assert plc_values(match_serial(v,"AA"),mapping(1))["adapter_selection"] is False
+    with pytest.raises(ValueError,match="Duplicate"):import_xlsx(template(["A","a"]))
+    book=Workbook();book.active.append(["Adapter Name"]);book.active.append(["A"]);book.active.append([None]);book.active.append(["B"])
+    out=BytesIO();book.save(out);book.close()
+    with pytest.raises(ValueError,match="Blank rows"):import_xlsx(out.getvalue())
+
+def test_adapter_readback_stops_before_ack():
+    import asyncio
+    from types import SimpleNamespace
+    from desktop.plc.real_slmp import RealPLC
+    config=mapping(3)
+    config["blocks"]={}
+    config["rows"].append(dict(sheet="PCWrite",name="ACK",address="D902",type="real32",count=1,source="pc_ack"))
+    for mismatch in (False,True):
+        plc=RealPLC(config)
+        memory={};writes=[]
+        async def write(addr,payload):
+            writes.append(addr);memory[addr]=tuple(payload)
+        async def read(addr,count):
+            return (False,False,False) if mismatch and addr=="M600" else memory[addr]
+        plc.wire=SimpleNamespace(write_block=write,read_block=read)
+        events=plc_values({"model_no":1,"program_value":2,"adapter_selection":[True,False,True]},config)
+        events["pc_ack"]=1
+        if mismatch:
+            with pytest.raises(RuntimeError,match="readback mismatch at M600"):asyncio.run(plc.events(events))
+            assert writes==["D910","D912","M600"]
+        else:
+            asyncio.run(plc.events(events))
+            assert writes==["D910","D912","M600","D902"]
+            assert memory["M600"]==(True,False,True)
