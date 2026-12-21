@@ -181,13 +181,13 @@ async function loadConfigProfiles(){
 function renderConfigRead(){
     const body=$('configReadRows');body.replaceChildren();
     if(!configReadResult)return;
-    const filtered=configReadResult.rows.filter(r=>!$('configReadMismatch').checked||!r.match);
+    const filtered=configReadResult.rows.filter(r=>!$('configReadMismatch').checked||(!r.skipped&&r.match===false));
     if(!filtered.length){const tr=node('tr'),td=node('td','No mismatches');td.colSpan=9;tr.append(td);body.append(tr);return}
     const fragment=document.createDocumentFragment();
     for(const r of filtered){
         const tr=node('tr');
         for(const value of [configGroupLabels[r.group]||r.group,r.name===r.source?r.name:r.name+' / '+r.source,r.index??'—',r.address,r.type.toUpperCase(),r.source_value,r.expected,r.actual])tr.append(node('td',String(value)));
-        const td=node('td'),badge=node('span',r.match?'MATCH':'MISMATCH');badge.className='diag-status';badge.dataset.state=r.match?'ok':'error';td.append(badge);tr.append(td);fragment.append(tr);
+        const td=node('td'),badge=node('span',r.skipped?'SKIPPED — NO FILE VALUE':r.match?'MATCH':'MISMATCH');badge.className='diag-status';badge.dataset.state=r.skipped?'neutral':r.match?'ok':'error';td.append(badge);tr.append(td);fragment.append(tr);
     }
     body.append(fragment);
 }
@@ -201,8 +201,8 @@ $('configReadRun').onclick=async()=>{
     const groups=group.value==='all'?['calibration','setup','trip_limits']:group.value==='setup_trip'?['setup','trip_limits']:[group.value];
     try{
         const d=await api('/api/diagnostics/configuration-readback','POST',{profile:profile.value,groups});
-        configReadResult=d;status.textContent=d.mismatched?'MISMATCH':'ALL MATCHED';status.dataset.state=d.mismatched?'error':'ok';
-        $('configReadMessage').textContent=d.matched+' matched / '+d.mismatched+' mismatched / '+d.total+' checked · '+d.mode+' · '+new Date(d.completed).toLocaleString();
+        configReadResult=d;const skipped=d.skipped??0,checked=d.checked??(d.total-skipped);status.textContent=d.mismatched?'MISMATCH':!checked?'NO VALUES COMPARED':skipped?'MATCHED AVAILABLE — SKIPPED TAGS':'ALL MATCHED';status.dataset.state=d.mismatched?'error':skipped||!checked?'neutral':'ok';
+        $('configReadMessage').textContent=d.matched+' matched / '+d.mismatched+' mismatched / '+checked+' checked / '+skipped+' skipped · '+d.mode+' · '+new Date(d.completed).toLocaleString();
         values('configReadSources',Object.entries(d.sources).map(([k,v])=>[configGroupLabels[k]||k,v]));renderConfigRead();
     }catch(e){status.textContent='READBACK FAILED';status.dataset.state='error';$('configReadMessage').textContent=e.message}
     finally{configReadBusy=false;button.disabled=profile.disabled=group.disabled=false}
