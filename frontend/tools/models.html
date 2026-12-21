@@ -1,12 +1,19 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Model selection | Dashboard</title><link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/model-selection.css"></head>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Model selection | Dashboard</title><link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/model-selection.css?v=2"></head>
 <body class="tool-window model-window"><header class="tool-header"><h1>Model selection</h1><div class="model-header-actions"><button id="reload">Refresh</button><button id="closeTool">Close window</button></div></header>
 <main class="model-workspace">
-<section class="card model-select-card"><div class="panel-heading"><h2>Operator program selection</h2><span class="model-state" id="plcDestination">Local only</span></div>
-<div class="model-select-grid"><label for="modelSelect">Model<select id="modelSelect"></select></label><label for="programSelect">Drive program<select id="programSelect"></select></label><div class="model-number"><span>PLC model / program</span><strong id="selectedValues">—</strong></div><button id="applySelection" class="primary">Save program selection</button></div>
+<section class="card model-select-card"><div class="panel-heading"><h2>Model &amp; drive program</h2><span class="model-state" id="plcDestination">Local only</span></div>
+<div class="model-select-grid"><label for="modelSelect">Model<select id="modelSelect"></select></label><label for="programSelect">Drive program<select id="programSelect"></select></label><div class="model-number"><span>PLC model / program</span><strong id="selectedValues">—</strong></div><button id="applySelection" class="primary">Save model selection</button></div>
+<section class="adapter-panel" aria-labelledby="adapterTitle">
+<div class="adapter-heading"><div><h3 id="adapterTitle">Adapter selection</h3><p id="adapterMapping" class="muted"></p></div><strong id="adapterCount" class="adapter-count">0 selected</strong></div>
+<div id="adapterList" class="adapter-list" role="group" aria-labelledby="adapterTitle"></div>
+<p id="adapterStatus" class="muted" role="status"></p></section>
 <div class="model-selection-footer"><span>Saved preference: <strong id="savedSelection">Not selected</strong></span><p id="selectionStatus" role="status"></p></div></section>
 <section class="card model-editor" id="modelEditor" hidden><div class="panel-heading"><h2>Model configuration</h2><span id="modelCount" class="muted"></span></div>
 <div class="model-editor-grid"><aside class="model-list-panel"><div class="model-list-heading"><strong>Models</strong><button id="addModel">+ Add model</button></div><div id="modelList" class="model-list" aria-label="Configured models"></div></aside>
 <div class="model-detail" id="models"></div></div>
-<div class="model-settings"><label class="model-plc-option"><input type="checkbox" id="writeToPlc"> Enable automatic PLC model/program download</label><p id="serialMasterHint" class="muted"></p><p id="mapHint" class="muted"></p></div>
+<section class="adapter-master"><div class="adapter-heading"><div><h3>Adapter master Excel</h3><p class="muted">One column: Adapter Name. Row 2 = bit 0; subsequent rows follow in order.</p></div><button id="adapterTemplate" type="button">Excel template / export</button></div>
+<div class="adapter-import"><label for="adapterFile">Excel file (.xlsx)<input id="adapterFile" type="file" accept=".xlsx"></label><button id="importAdapters" type="button">Import adapters</button></div>
+<p id="adapterImportStatus" role="status" class="muted"></p></section>
+<div class="model-settings"><label class="model-plc-option"><input type="checkbox" id="writeToPlc"> Enable automatic PLC model/program/adapter download</label><p id="serialMasterHint" class="muted"></p><p id="mapHint" class="muted"></p></div>
 <div class="model-save-bar"><p id="catalogStatus" role="status"></p><div class="model-actions"><button id="discardCatalog">Discard changes</button><button id="saveCatalog" class="primary">Save catalog</button></div></div></section>
-</main><script type="module" src="/assets/tools/models.js"></script></body></html>
+</main><script type="module" src="/assets/tools/models.js?v=2"></script></body></html>
