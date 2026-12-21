@@ -66,6 +66,7 @@ class RealPLC(SimPLC):
                 source=r["source"] or r["name"]
                 if source in events:raise ValueError("Duplicate PC write binding")
                 events.add(source)
+                if source=="adapter_selection" and (dev!="M" or kind!="boolean"):raise ValueError("adapter_selection requires an M Boolean field")
                 if source=="serial_swapped" and (dev!="D" or kind!="string"):raise ValueError("serial_swapped requires a D STRING field (count in bytes)")
                 if source=="pc_heartbeat" and (dev!="D" or kind not in HEARTBEAT_WORD_TYPES or n!=1):raise ValueError("pc_heartbeat requires D INT16/UINT16/INT32/UINT32/REAL32 count 1")
                 if source=="pc_ack" and (dev!="D" or kind not in ("uint16","real32") or n!=1):raise ValueError("pc_ack requires D UINT16/REAL32 count 1")
@@ -170,3 +171,4 @@ class RealTransport:
                     "plc_bench_status_code":raw_bench,"plc_machine_mode_code":raw_mode,
                     "mapped_tags":{**values,**decoded},"digital_io":plc.digital_cache,"analog_io":plc.analog_cache,
                     "io":{**plc.digital_cache,**plc.analog_cache}}
+
