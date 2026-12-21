@@ -40,23 +40,29 @@ function svg(tag,attrs={},text){const n=document.createElementNS(NS,tag);for(con
 function button(text,title,fn){const n=el('button',text,'quiet');n.type='button';n.title=title;n.setAttribute('aria-label',title);n.addEventListener('click',fn);return n}
 let clipId=0;
 export function curvePanel(side,data){
-    const panel=el('div',undefined,'servo-curve-card'),heading=el('h3',side+' Servo Press');panel.append(heading);
+    const panel=el('div',undefined,'servo-curve-card'),heading=el('h3',side+' Servo Press'),header=el('div',undefined,'servo-curve-header');header.append(heading);panel.append(header);
     const points=data?.points||[];
     if(!points.length){panel.append(el('p',data?.status||'No matching drive data'));return panel}
     const base=graphBounds(points),key='servoReportGraphStyle-v1-'+side;
     let prefs;try{prefs=sanitizeStyle(side,JSON.parse(localStorage.getItem(key)||'{}')||{})}catch{prefs=defaults(side)}
     let view={...base},drag=null;
     const plot=svg('svg',{viewBox:'0 0 '+W+' '+H,role:'img','aria-label':side+' press distance in mm versus load in N',class:'servo-curve-plot'});
-    const controls=el('div',undefined,'servo-graph-toolbar'),settings=el('div',undefined,'servo-graph-settings');
-    settings.hidden=true;settings.id='servoProps-'+(++clipId);
-    const props=button('Properties',side+' graph properties',()=>{settings.hidden=!settings.hidden;props.setAttribute('aria-expanded',String(!settings.hidden));if(!settings.hidden)syncRange()});
-    props.setAttribute('aria-expanded','false');props.setAttribute('aria-controls',settings.id);
+    const controls=el('div',undefined,'servo-graph-toolbar'),settings=el('dialog',undefined,'servo-graph-settings');
+    settings.id='servoProps-'+(++clipId);
+    const modalHeader=el('div',undefined,'servo-property-header'),title=el('h2',side+' graph properties');title.id=settings.id+'-title';
+    settings.setAttribute('aria-labelledby',title.id);
+    const close=()=>settings.close();
+    modalHeader.append(title,button('Close',side+' close graph properties',close));
+    const props=button('Properties',side+' graph properties',()=>{if(settings.open)return;syncRange();syncStyle();message.textContent='';settings.showModal();props.setAttribute('aria-expanded','true')});
+    props.setAttribute('aria-haspopup','dialog');props.setAttribute('aria-expanded','false');props.setAttribute('aria-controls',settings.id);
+    settings.addEventListener('close',()=>{props.setAttribute('aria-expanded','false');props.focus()});
     controls.append(button('+',side+' zoom in',()=>zoom(.75)),button('−',side+' zoom out',()=>zoom(1/.75)),button('Fit',side+' fit all data',fit),props);
-    panel.append(controls,settings,plot,el('small',(data.status==='Synthetic demo data'?'Synthetic demo · ':'')+points.length+' samples'));
-    const hint=el('small','Scroll to zoom · Drag to pan · Double-click to fit','servo-graph-hint');panel.append(hint);
+    header.append(controls);panel.append(plot);
+    const footer=el('div',undefined,'servo-curve-footer');
+    footer.append(el('small',(data.status==='Synthetic demo data'?'Synthetic demo · ':'')+points.length+' samples'),el('small','Scroll to zoom · Drag to pan · Double-click to fit','servo-graph-hint'));panel.append(footer,settings);
     const inputs={};
     function field(name,label,type,value,attributes={}){
-        const l=el('label',label),input=el('input');input.type=type;
+        const l=el('label',label),input=el('input');input.type=type;if(type==='checkbox')l.className='servo-checkbox';
         for(const [k,v] of Object.entries(attributes))input.setAttribute(k,v);
         if(type==='checkbox')input.checked=value;else input.value=value;
         inputs[name]=input;l.append(input);return l;
@@ -69,9 +75,13 @@ export function curvePanel(side,data){
     const rangeGroup=el('div',undefined,'servo-property-grid');
     for(const [name,label] of [['xmin','X min (mm)'],['xmax','X max (mm)'],['ymin','Y min (N)'],['ymax','Y max (N)']])rangeGroup.append(field(name,label,'number',view[name],{step:'any'}));
     const message=el('small',undefined,'servo-property-message');message.setAttribute('role','status');
-    const actions=el('div',undefined,'servo-graph-toolbar');
-    actions.append(button('Apply',side+' apply axis ranges and properties',apply),button('Reset style',side+' reset graph appearance',()=>{prefs=defaults(side);syncStyle();saveStyle();draw();message.textContent=''}),button('Autoscale',side+' automatic axis scale',fit));
-    settings.append(styleGroup,rangeGroup,actions,message);
+    const appearance=el('section',undefined,'servo-property-section'),axes=el('section',undefined,'servo-property-section'),body=el('div',undefined,'servo-property-body');
+    appearance.append(el('h3','Plot appearance'),styleGroup,button('Reset style',side+' reset graph appearance',()=>{prefs=defaults(side);syncStyle();saveStyle();draw();message.textContent=''}));
+    axes.append(el('h3','Axis limits'),rangeGroup,button('Autoscale',side+' automatic axis scale',fit));
+    body.append(appearance,axes);
+    const actions=el('div',undefined,'servo-property-actions'),applyButton=button('Apply ranges',side+' apply axis ranges and properties',apply);applyButton.className='primary';
+    actions.append(message,applyButton,button('Done',side+' finish graph properties',close));
+    settings.append(modalHeader,body,actions);
     for(const name of ['color','width','style','grid','xticks','yticks'])inputs[name].addEventListener('change',()=>{readStyle();draw()});
     function syncStyle(){for(const k of ['color','width','style','xticks','yticks'])inputs[k].value=prefs[k];inputs.grid.checked=prefs.grid}
     function saveStyle(){try{localStorage.setItem(key,JSON.stringify(prefs))}catch{}}
