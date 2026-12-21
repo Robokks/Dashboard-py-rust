@@ -29,7 +29,7 @@ from fastapi.responses import JSONResponse
 import sqlite3
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .operator.barcode import BarcodeReader
-from .configuration import model_catalog
+from .configuration import model_catalog, adapter_workbook
 from .diagnostics.resources import ResourceMonitor
 from .configuration.display_config import DisplayConfig, parameter_catalog
 from .plc.io_diagnostics import IODiagnostics
@@ -1715,6 +1715,7 @@ def model_catalog_response(r,value,user):
     return {**value,"revision":model_catalog.revision(value),
             "can_edit":True,  # TEMPORARY: authenticated model viewers may edit
             "plc_bindings":model_catalog.bindings(r.sim_plc.mapping),
+            "adapter_binding":model_catalog.adapter_binding(r.sim_plc.mapping),
             "serial_master":{"keys":sorted(r.settings.value["barcode"]["mapping"]),"start":r.settings.value["barcode"]["serial_start"],"length":r.settings.value["barcode"]["serial_length"]}}
 
 @app.get("/api/model-catalog")
@@ -1740,15 +1741,42 @@ async def put_model_catalog(a:dict,user=Depends(require_model_access)):
         r.audit.add(user["name"],"model catalog saved",{"models":len(value["models"]),"write_to_plc":value["write_to_plc"]})
         return model_catalog_response(r,value,user)
 
+@app.get("/api/model-catalog/adapters/template")
+async def adapter_template(user=Depends(require_model_access)):
+    names=app.state.runtime.models.read().get("adapter_names",[])
+    return Response(adapter_workbook.template(names),media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition":"attachment; filename=Adapter_Master.xlsx"})
+
+@app.post("/api/model-catalog/adapters")
+async def import_model_adapters(request:Request,revision:str,user=Depends(require_model_access)):
+    data=bytearray()
+    async for chunk in request.stream():
+        if len(data)+len(chunk)>adapter_workbook.LIMIT:raise HTTPException(413,"Adapter workbook exceeds 4 MB")
+        data.extend(chunk)
+    try:names=await asyncio.to_thread(adapter_workbook.import_xlsx,bytes(data))
+    except Exception as exc:raise HTTPException(400,str(exc) if isinstance(exc,ValueError) else "Invalid adapter Excel workbook") from exc
+    r=app.state.runtime
+    async with r.lock:
+        if r.telegram.get("sequence_on") or getattr(r,"pending_ack",None):
+            raise HTTPException(409,"Finish the active sequence before importing adapters")
+        try:value=r.models.import_adapters(revision,names)
+        except (ValueError,OSError) as exc:raise HTTPException(409,str(exc)) from exc
+        r.model_selection_revision=getattr(r,"model_selection_revision",0)+1
+        r.audit.add(user["name"],"adapter master imported",{"count":len(names)})
+        return model_catalog_response(r,value,user)
+
 @app.post("/api/model-selection")
 async def select_model(a:dict,user=Depends(require_model_access)):
-    if set(a)!={"revision","model","program"}:raise HTTPException(400,"Invalid model selection")
+    if set(a)-{"adapter_selection"}!={"revision","model","program"}:raise HTTPException(400,"Invalid model selection")
     r=app.state.runtime
     async with r.lock:
         value=r.models.read()
         try:
             if a["revision"]!=model_catalog.revision(value):raise ValueError("Model catalog changed; reload before selecting")
             selected=model_catalog.selection(value["models"],a["model"],a["program"])
+            if value.get("adapter_names"):
+                selected["adapter_selection"]=model_catalog.normalize_adapter_selection(a.get("adapter_selection"),len(value["adapter_names"]))
+            elif "adapter_selection" in a:raise ValueError("Import adapter names first")
             # Do not change a preference while an already-prepared request awaits ACK.
             if getattr(r,"pending_ack",None):raise ValueError("Wait for the current PLC acknowledgement before changing the selection")
             value=r.models.select(value,selected)
