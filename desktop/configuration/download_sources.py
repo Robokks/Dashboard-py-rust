@@ -120,9 +120,9 @@ def retrieve(recipe,paths,groups,calibration_mapping=None):
             if is_dtlg:
                 from .dtlg_setup import read,mapped_values
                 if calibration_mapping is None:raise ValueError("Active PLC setup and trip mapping required")
-                combined=mapped_values(read(source),calibration_mapping)
+                combined=mapped_values(read(source),calibration_mapping,groups=tuple(g for g in groups if g in ("setup","trip_limits")))
             else:combined=read_source(source)
-            if not isinstance(combined,dict) or not {"setup","trip_limits"}<=set(combined):
+            if not isinstance(combined,dict) or not set(groups).intersection(("setup","trip_limits"))<=set(combined):
                 raise ValueError("Combined file requires setup and trip_limits sections")
         except Exception as exc:raise ValueError(f"Cannot retrieve combined setup/trip file: {exc}") from exc
     for group in groups:
