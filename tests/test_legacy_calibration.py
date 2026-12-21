@@ -102,3 +102,69 @@ def test_shared_polynomial_registers_use_linear_xls_coefficients(tmp_path):
     assert scalar["A9.polynomial_b"]==.003617
     assert scalar["A0.polynomial_a"]==.125
     assert next(b for b in trace if b["source"]=="A9.polynomial_c")["xls_source"]=="A9.linear_offset"
+
+
+def test_named_sml_calibration_with_separate_offset(tmp_path):
+    import struct
+    # Deliberately distinct values prevent writing offset to both C and Offset.
+    rows=parse(fixture().replace(b"0.000000\t1.000000\t0.000000",b"0.125000\t8.000000\t9.000000"))
+    names=["LH SERVO PRESS LOAD","RH SERVO PRESS LOAD",*[f"AI_SPARE {i}" for i in range(1,9)]]
+    for row,name in zip(rows,names):row["parameter"]=name
+    fields=[]
+    for i,name in enumerate(names):
+        for suffix,addr,kind in (
+            ("A",f"D{200+2*i}","real32"),
+            ("B",f"D{220+2*i}","real32"),
+            ("C",f"D{240+2*i}","real32"),
+            ("Offset",f"D{260+2*i}","real32"),
+            ("Signed bit",f"M{900+i}","boolean"),
+            ("ABS bit",f"M{910+i}","boolean")):
+            source=f"{name} - {suffix}"
+            fields.append(dict(sheet="Calibration",name=source,source=source,address=addr,type=kind,count=1))
+    mapping={"rows":fields}
+    values,bindings=mapped_values(rows,mapping)
+    assert len(values)==len(bindings)==60
+    assert values["LH SERVO PRESS LOAD - A"]==.125
+    assert values["LH SERVO PRESS LOAD - B"]==.003617
+    assert values["LH SERVO PRESS LOAD - C"]==9.
+    assert values["AI_SPARE 8 - Offset"]==1.
+    assert values["AI_SPARE 8 - C"]==9.
+    assert values["LH SERVO PRESS LOAD - Signed bit"] is True
+    assert values["RH SERVO PRESS LOAD - ABS bit"] is False
+    assert [b["xls_source"] for b in bindings[:6]]==[
+        "A0.polynomial_a","A0.linear_m","A0.polynomial_c","A0.linear_offset","A0.invert","A0.absolute"]
+    transfers=plan_writes(fields,{r["name"]:values[r["source"]] for r in fields})
+    memory={t.device+str(t.start+i):word for t in transfers for i,word in enumerate(t.payload)}
+    def real_at(addr):
+        return struct.unpack("<f",struct.pack("<HH",memory[f"D{addr}"],memory[f"D{addr+1}"]))[0]
+    assert real_at(200)==.125
+    assert real_at(220)==pytest.approx(.003617)
+    assert real_at(258)==9.
+    assert real_at(278)==1.
+    assert memory["M900"] is True and memory["M911"] is False
+    with pytest.raises(ValueError,match="Missing calibration bindings"):
+        mapped_values(rows,{"rows":fields[:-1]})
+    with pytest.raises(ValueError,match="Duplicate write binding"):
+        mapped_values(rows,{"rows":fields+[{**fields[0],"source":"A0.polynomial_a","address":"D500"}]})
+    with pytest.raises(ValueError,match="exactly one XLS row"):
+        mapped_values(rows,{"rows":[{**fields[0],"source":"Unknown - A"},*fields[1:]]})
+    with pytest.raises(ValueError,match="exactly one XLS row"):
+        mapped_values([{**rows[0]}, {**rows[1],"parameter":names[0]},*rows[2:]],mapping)
+    with pytest.raises(ValueError,match="count"):
+        mapped_values(rows,{"rows":[{**fields[0],"count":2},*fields[1:]]})
+
+
+def test_array_sml_calibration_with_separate_offset():
+    rows=parse(fixture().replace(b"0.000000\t1.000000\t0.000000",b"0.125000\t8.000000\t9.000000"))
+    fields=[{"sheet":"Calibration","name":key,"source":key,"address":f"D{200+20*i}",
+             "type":"real32","count":10}
+            for i,key in enumerate(("polynomial_a","polynomial_b","polynomial_c","linear_offset"))]
+    fields += [
+        {"sheet":"Calibration","name":key,"source":key,"address":f"M{900+10*i}",
+         "type":"boolean","count":10} for i,key in enumerate(("invert","absolute"))]
+    values,bindings=mapped_values(rows,{"rows":fields})
+    assert values["polynomial_a"]==[.125]*10
+    assert values["polynomial_b"]==[.003617]*10
+    assert values["polynomial_c"]==[9.]*10
+    assert values["linear_offset"]==[0.]*9+[1.]
+    assert [b["xls_source"] for b in bindings[:4]]==["polynomial_a","linear_m","polynomial_c","linear_offset"]
