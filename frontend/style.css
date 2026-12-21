@@ -1221,3 +1221,8 @@ body.light,.light body{--display-above:#ac2035}
 .operator.light #digital .digital-indicator[data-state="stale"] .digital-value,
 .operator.light .trend-legend strong[data-state="stale"],
 .operator.light #result[data-feedback="unavailable"] td:last-child{color:#b91c1c}
+
+/* I/O diagnostics: unknown feedback must not look like digital OFF or numeric zero. */
+.io-window [data-feedback="unavailable"]{color:#f87171;font-weight:650}
+.light.io-window [data-feedback="unavailable"]{color:#b91c1c}
+.io-window .io-indicator[data-feedback="unavailable"]::before{background:transparent;border:1px dashed currentColor;box-shadow:none}
