@@ -231,3 +231,27 @@ body.report-window{height:100vh;display:flex;flex-direction:column;overflow:hidd
   }
   @media(max-width:650px){.report-layout{grid-template-columns:1fr}.report-date-range{grid-template-columns:repeat(2,minmax(0,1fr))}}
 }
+
+/* Individual servo plots are larger than summary mini-charts. */
+#servoCurveSection{margin-top:24px}
+#servoCurveSection>h2{font-size:18px;margin:0 0 8px}
+#servoCurves .servo-curve-card{padding:14px;min-width:0}
+#servoCurves .servo-curve-card h3{margin:0 0 8px;font-size:14px}
+#servoCurves .servo-curve-plot{max-height:345px;width:100%;height:auto;cursor:grab;touch-action:none;user-select:none}
+#servoCurves .servo-curve-plot.dragging{cursor:grabbing}
+.servo-graph-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:5px 0 8px}
+.servo-graph-toolbar button{min-width:36px;padding:5px 10px;font-size:12px}
+.servo-graph-settings{padding:10px;border:1px solid var(--line);border-radius:6px;margin-bottom:8px;background:var(--raised)}
+.servo-graph-settings[hidden]{display:none!important}
+.servo-property-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:8px}
+.servo-property-grid label{display:flex;flex-direction:column;gap:4px;font-size:12px;min-width:0}
+.servo-property-grid input:not([type=checkbox]),.servo-property-grid select{width:100%;min-width:0;box-sizing:border-box}
+.servo-property-grid input[type=color]{height:32px;padding:3px}
+.servo-property-grid input[type=checkbox]{width:18px;height:18px;margin:5px 0;align-self:flex-start}
+.servo-property-message{display:block;color:#bf382d}
+.servo-graph-hint{display:block;margin-top:4px;color:var(--muted);font-size:11px}
+@media print{
+    .servo-graph-toolbar,.servo-graph-settings,.servo-graph-hint{display:none!important}
+    #servoCurves .servo-curve-plot{max-height:260px}
+    #servoCurveSection{margin-top:12px}
+}
