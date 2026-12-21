@@ -5,6 +5,7 @@ No network connection or physical device access exists in this adapter.
 """
 from copy import deepcopy
 from ..configuration import model_catalog
+from ..configuration.dtlg_setup import AvailableValues
 from datetime import datetime,timezone
 from .tag_editor import compile_map, default_map
 from .digital_acquisition import format_device_address
@@ -218,6 +219,9 @@ class SimPLC:
                 fields=[r for r in fields if (r["source"] or r["name"]) not in owned]
                 if not fields:continue
             value=recipe[group]
+            if group in ("setup","trip_limits") and isinstance(value,AvailableValues):
+                fields=[r for r in fields if (r["source"] or r["name"]) not in value.skipped]
+                if not fields:continue
             vals={}
             for row in fields:
                 key=row["source"] or row["name"]
@@ -270,17 +274,24 @@ class SimPLC:
         return True
 
     async def download(self,recipe,groups,events=None,*,before_commit=None,guard=None):
-        operations=self.prepare(recipe,groups,events=events)+self.prepare_events(events or {})
+        if not groups and not events:raise ValueError("Select download groups")
+        operations=(self.prepare(recipe,groups,events=events) if groups else [])+self.prepare_events(events or {})
+        skipped=[{"group":g,"address":r["address"],"count":r["count"],"verified":False,"status":"skipped",
+                  "error":(r["source"] or r["name"])+": "+recipe[g].skipped[r["source"] or r["name"]]}
+                 for g in groups if g in ("setup","trip_limits") and isinstance(recipe[g],AvailableValues)
+                 for r in self.mapping["rows"] if r["sheet"]==GROUPS[g] and (r["source"] or r["name"]) in recipe[g].skipped]
         receipts=[{"group":group,"address":t.address,"count":len(t.payload),"verified":False,"status":"not_sent"}
                   for group,transfers in operations for t in transfers]
         try:
-            return await self.execute(operations, before_commit=before_commit, download_receipts=receipts,guard=guard,display_values=events)
+            result=await self.execute(operations, before_commit=before_commit, download_receipts=receipts,guard=guard,display_values=events)
+            self.last_transfers=result+skipped
+            return self.last_transfers
         except Exception as exc:
             if self.wire is None:
                 for receipt in receipts:
                     if receipt["verified"]:receipt.update(status="not_committed",verified=False)
-            self.last_transfers=receipts
-            raise DownloadVerificationError(str(exc) or type(exc).__name__,receipts) from exc
+            self.last_transfers=receipts+skipped
+            raise DownloadVerificationError(str(exc) or type(exc).__name__,self.last_transfers) from exc
 
     async def events(self,values,*,before_commit=None):
         return await self.execute(self.prepare_events(values), before_commit=before_commit,display_values=values)
