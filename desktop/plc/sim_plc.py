@@ -269,12 +269,12 @@ class SimPLC:
                     self.memory.update({(transfer.device,transfer.start+i):v for i,v in enumerate(transfer.payload)})
         return True
 
-    async def download(self,recipe,groups,events=None,*,before_commit=None):
+    async def download(self,recipe,groups,events=None,*,before_commit=None,guard=None):
         operations=self.prepare(recipe,groups,events=events)+self.prepare_events(events or {})
         receipts=[{"group":group,"address":t.address,"count":len(t.payload),"verified":False,"status":"not_sent"}
                   for group,transfers in operations for t in transfers]
         try:
-            return await self.execute(operations, before_commit=before_commit, download_receipts=receipts,display_values=events)
+            return await self.execute(operations, before_commit=before_commit, download_receipts=receipts,guard=guard,display_values=events)
         except Exception as exc:
             if self.wire is None:
                 for receipt in receipts:
