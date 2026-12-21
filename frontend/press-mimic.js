@@ -29,7 +29,7 @@ export function createPressMimic(doc,config){
         waiting:'Awaiting presence input',
         unmapped:'Presence input unmapped',
         unavailable:'Presence unavailable',
-        stale:'Presence feedback stale',
+        stale:'Presence feedback unavailable',
         invalid:'Presence feedback invalid',
         on:'Part present',
         off:'Fixture empty'
@@ -38,7 +38,7 @@ export function createPressMimic(doc,config){
     const fixtureLabels={
         up:'UP CONFIRMED',down:'DOWN CONFIRMED',
         conflict:'LIMIT SWITCH CONFLICT',unconfirmed:'POSITION UNCONFIRMED',
-        stale:'STALE · POSITION HELD',invalid:'INVALID FEEDBACK',
+        stale:'FEEDBACK UNAVAILABLE · POSITION HELD',invalid:'INVALID FEEDBACK',
         unmapped:'LIMIT INPUT UNMAPPED',waiting:'AWAITING LIMIT INPUTS',
         unavailable:'FEEDBACK UNAVAILABLE'
     };
@@ -68,8 +68,14 @@ export function createPressMimic(doc,config){
         towerFeedback.classList.toggle('tower-feedback-announcement',!!active);
     }
     function stale(){
-        el('pressFeedbackStatus').textContent='STALE FEEDBACK · last valid geometry held';
-        for(const [side] of axes)el(side+'Feedback').textContent='STALE';
+        const status=el('pressFeedbackStatus');
+        status.textContent='POSITION FEEDBACK UNAVAILABLE · last valid geometry held';
+        status.dataset.feedback='unavailable';
+        for(const [side] of axes){
+            const label=el(side+'Feedback');
+            label.textContent='--';
+            label.dataset.feedback='unavailable';
+        }
         renderTower('stale');
     }
     return {
@@ -94,6 +100,7 @@ export function createPressMimic(doc,config){
                 const value=axis?sample[axis.tag]:undefined;
                 const n=fraction(value,axis);
                 const label=el(side+'Feedback');
+                label.dataset.feedback='good';
                 if(n===null){label.textContent='INVALID / UNMAPPED';continue;}
                 const travel=54*n;
                 el(side+'Head').setAttribute('transform','translate('+dir*travel+' 0)');
@@ -103,6 +110,7 @@ export function createPressMimic(doc,config){
                 label.textContent=value.toFixed(2)+(axis.unit?' '+axis.unit:'');
                 good++;
             }
+            el('pressFeedbackStatus').dataset.feedback='good';
             el('pressFeedbackStatus').textContent=good===2?'LIVE POSITION FEEDBACK':good===1?'PARTIAL FEEDBACK · invalid axis held':'INVALID FEEDBACK · geometry held';
         }
     };
