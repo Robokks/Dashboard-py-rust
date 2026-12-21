@@ -493,6 +493,7 @@ class Runtime:
                 if (self.telegram.get("pc_command")!=cmd or self.key()!=key[0]
                         or cmd==1 and (self.barcode_occurrence!=key[2] or getattr(self,"scan_attempt",0)!=key[4])):continue
                 attempts+=1;self.command_retries=attempts;self.command_error=str(exc) or type(exc).__name__
+                self.audit.add(self.sequence_actor or "system","PC command failed",{"command":cmd,"attempt":attempts,"error":self.command_error})
                 await asyncio.sleep(min(2,.2*attempts))
     async def monitor(self):
         while True:
@@ -516,6 +517,7 @@ class Runtime:
         event=self.scanner.take()
         while event:
             generation,value=event
+            self.audit.add("system","Barcode scanner received",{"value":value,"request_active":generation is not None})
             if self.settings.value["barcode"]["scanner_enabled"] and generation is not None and generation==self.barcode_occurrence and value:
                 field="part" if self.settings.value["barcode"]["scan_order"]=="part_serial" and "part" not in self.scan_fields else "serial"
                 if field not in self.scan_fields:self.scan_fields[field]=value
@@ -562,6 +564,7 @@ class Runtime:
             self.cycle_reset_pending=False
 
     async def poll(self):
+        previous_event_state={}
         while True:
             start=monotonic()
             if self.last_poll is not None:self.poll_interval=(start-self.last_poll)*1000
@@ -615,6 +618,18 @@ class Runtime:
                         await asyncio.sleep(.5)
                         try:await self.recover_simulator()
                         except Exception as recovery:self.error=type(recovery).__name__
+            # Event transitions only; never persist the telegram or heartbeat samples.
+            connected=bool(self.telegram.get("connected")) and not bool(self.error)
+            state={"PLC connection":connected}
+            if connected:
+                state.update({"PC command":self.telegram.get("pc_command"),"Sequence active":self.telegram.get("sequence_on")})
+            for event,value in state.items():
+                if event not in previous_event_state or previous_event_state[event]!=value:
+                    self.audit.add("system",event,{"previous":previous_event_state.get(event),"value":value})
+                    previous_event_state[event]=value
+            if not connected:
+                previous_event_state.pop("PC command",None)
+                previous_event_state.pop("Sequence active",None)
             remaining=self.profile["poll_ms"]/1000-(monotonic()-start)
             if remaining<0:self.poll_overruns+=1
             await asyncio.sleep(max(0,remaining))
@@ -947,6 +962,7 @@ class Runtime:
         selected=self.sequence_operator or ({**operator,"account":actor} if operator else self.operator_context if self.operator_context and self.operator_context.get("account")==actor else None)
         name=selected["name"] if selected else self.sequence_actor or actor
         registered=await self.db(self.store.register,key,*component,name,self.shifts.current())
+        self.audit.add(actor,"Master log registered",{"record_id":registered["id"],"serial":component[0]})
         self.audit.add(actor,"production operator registered",{"record_id":registered["id"],"operator_name":name,"operator_id":selected.get("id") if selected else None,"production_account":selected.get("account") if selected else self.sequence_actor or actor})
         return registered
     async def register_timestamp(self,actor,*,token=None,operator=None):
@@ -1031,6 +1047,7 @@ class Runtime:
                 if not self.datalog_available(self.telegram) or self.telegram.get("request_id")!=request_id or (self.real and not self.fault_feedback_good()):raise ValueError("Obsolete datalog acknowledgement")
         if self.virtual and not self.sim_plc.prepare_events({"pc_ack":command}):raise ValueError("PC acknowledgement is not mapped")
         self.transfer_receipts+=await self.sim_plc.events({"pc_ack":command}, before_commit=before_commit)
+        self.audit.add("system","PC ACK write returned",{"command":command,"request_id":request_id})
         if self.virtual:
             for _ in range(5 if self.real else 1):
                 s=await self.exchange({"action":"ack","command":command,"request_id":request_id})
