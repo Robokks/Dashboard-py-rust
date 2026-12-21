@@ -102,3 +102,31 @@ def report_curves(general, root=None):
         return {side: {"status": "No valid serial/repeat", "points": []} for side in FOLDERS}
     root = Path(root) if root is not None else documents_folder()
     return {side: _side(root, side, serial, repeat) for side in FOLDERS}
+
+
+def demo_curves(row):
+    """Synthetic press strokes for isolated demo reports, not drive measurements."""
+    result = {}
+    for side in FOLDERS:
+        end_x = row.get(side + "_press_position")
+        end_y = row.get(side + "_press_load")
+        if not row.get("datalog_received") or end_x is None or end_y is None:
+            result[side] = {"status": "No demo sampling data", "points": []}
+            continue
+        # Approach with a small negative baseline, then a rising compression
+        # load near contact. Finish at the demo report's recorded endpoint.
+        n = 960
+        phase = sum(ord(c) for c in str(row.get("id", ""))) + (0 if side == "lh" else 19)
+        travel = 9.6
+        contact = .88
+        points = []
+        for i in range(n):
+            t = i / (n - 1)
+            x = end_x - travel * (1 - t)
+            compression = max(0.0, (t - contact) / (1 - contact))
+            baseline = (-220 + 65 * math.sin(35 * t + phase)) * (1 - compression)
+            y = baseline + end_y * compression ** 1.8
+            points.append([round(x, 3), round(y, 2)])
+        points[-1] = [end_x, end_y]
+        result[side] = {"status": "Synthetic demo data", "points": points}
+    return result
