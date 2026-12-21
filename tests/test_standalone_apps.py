@@ -170,3 +170,40 @@ def test_native_opaque_origin_is_scoped_and_one_use(project,kind):
         assert c.post("/api/native-login",headers={"Origin":"null","X-Native-Login":ticket},follow_redirects=False).headers["location"]=="/login"
         assert c.post("/api/logout").status_code==200
         assert viewer.prepare() is None and c.get("/api/me").status_code==401
+
+
+def test_standalone_servo_curves_and_exports(project, tmp_path, monkeypatch):
+    from io import BytesIO
+    from openpyxl import load_workbook
+    from desktop.recording import servo_curves
+
+    root,uid=project
+    documents=tmp_path/"Documents"
+    for side in servo_curves.FOLDERS.values():
+        folder=documents/side
+        folder.mkdir(parents=True)
+        (folder/"001.csv").write_text(
+            'Workpiece Serial Number,001\nCounter,0\nNumber of Sampling Data,2\n'
+            'Position,Load\n[mm],[N]\n125,0\n126,8000\n',encoding="utf8")
+    monkeypatch.setattr(servo_curves,"documents_folder",lambda:documents)
+    with TestClient(create_app("report_viewer")) as c:
+        assert c.get("/api/reports/demo-13/servo-curves?demo=true").status_code==401
+        assert sign_in(c,"reader","test-reader-password").status_code==200
+        demo=c.get("/api/reports/demo-13/servo-curves?demo=true")
+        assert demo.status_code==200
+        assert all(len(v["points"])==960 for v in demo.json().values())
+        assert c.get("/api/reports/demo-999/servo-curves?demo=true").status_code==404
+        assert c.get("/api/reports/"+uid+"/servo-curves?demo=true").status_code==404
+        actual=c.get("/api/reports/"+uid+"/servo-curves")
+        assert actual.status_code==200
+        assert actual.json()["lh"]["points"]==[[125,0],[126,8000]]
+        export=c.get("/api/reports/"+uid+"/export/xlsx")
+        book=load_workbook(BytesIO(export.content))
+        assert len(book["LH Distance Load"]._charts)==1
+        demo_export=c.post("/api/reports/bulk/xlsx",json={"demo":True,"filters":{"serial":"DEMO-0014"},"mode":"reports"})
+        assert demo_export.status_code==200
+        book=load_workbook(BytesIO(demo_export.content))
+        assert len(book["LH Distance Load"]._charts)==1
+        assert len(book["RH Distance Load"]._charts)==1
+        demo_pdf=c.post("/api/reports/bulk/pdf",json={"demo":True,"filters":{"serial":"DEMO-0014"},"mode":"reports"})
+        assert demo_pdf.status_code==200 and demo_pdf.content.startswith(b"%PDF-")
