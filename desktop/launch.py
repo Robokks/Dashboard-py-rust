@@ -28,7 +28,7 @@ def dashboard_icon():
 
 
 TOOL_WINDOW_SIZES = {
-    "/tools/models": (960, 700),
+    "/tools/models": (1200, 780),
     "/tools/fault": (1440, 900),
     "/tools/backup": (860, 580),
     "/tools/sequence_ids": (1100, 700),
