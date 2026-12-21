@@ -36,6 +36,9 @@ class Element{
     getScreenCTM(){return {inverse(){return {}}}}
     createSVGPoint(){return {matrixTransform(){return this}}}
     setPointerCapture(){}
+    showModal(){this.open=true}
+    close(){this.open=false;this.events.close?.({})}
+    focus(){this.focused=true}
 }
 globalThis.document={createElement:t=>new Element(t),createElementNS:(_,t)=>new Element(t)};
 const saved=new Map();globalThis.localStorage={getItem:k=>saved.get(k)||null,setItem:(k,v)=>saved.set(k,v)};
@@ -57,6 +60,8 @@ plot.events.pointermove({pointerId:1,clientX:320,clientY:130});
 assert.notEqual(curve(lh).attrs.points,initial);plot.events.pointerup({pointerId:1});
 plot.events.dblclick({clientX:300,clientY:120});assert.equal(curve(lh).attrs.points,initial);
 label(lh,'LH graph properties').click();assert.equal(label(lh,'LH graph properties').attrs['aria-expanded'],'true');
+const dialog=find(lh,n=>n.tag==='dialog');assert.equal(dialog.open,true);assert.equal(find(rh,n=>n.tag==='dialog').open,undefined);
+assert(lh.children.indexOf(plot)<lh.children.indexOf(dialog));
 const input=(panel,name)=>find(panel,n=>n.tag==='label'&&n.textContent===name).children[0];
 input(lh,'Plot color').value='#ff0000';input(lh,'Plot color').events.change();assert.equal(curve(lh).attrs.stroke,'#ff0000');assert.equal(curve(rh).attrs.stroke,'#b56b16');
 input(lh,'Line thickness (px)').value='4';input(lh,'Line thickness (px)').events.change();assert.equal(curve(lh).attrs['stroke-width'],'4');
@@ -64,4 +69,5 @@ input(lh,'X min (mm)').value='120';input(lh,'X max (mm)').value='125';label(lh,'
 const zoomed=curve(lh).attrs.points;input(lh,'X min (mm)').value='130';label(lh,'LH apply axis ranges and properties').click();assert.equal(curve(lh).attrs.points,zoomed);
 const next=m.curvePanel('LH',{points:[[0,0],[1,1]]});assert.equal(curve(next).attrs.stroke,'#ff0000');assert.equal(curve(next).attrs['stroke-width'],'4');
 label(lh,'LH reset graph appearance').click();assert.equal(curve(lh).attrs.stroke,'#1769b0');
+label(lh,'LH finish graph properties').click();assert.equal(dialog.open,false);assert.equal(label(lh,'LH graph properties').attrs['aria-expanded'],'false');assert.equal(label(lh,'LH graph properties').focused,true);
 console.log('PASS: servo graph transforms, independent view controls, ranges, and persisted style');
