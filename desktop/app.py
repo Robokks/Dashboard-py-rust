@@ -2239,6 +2239,8 @@ async def report_bulk(fmt:str,a:dict,user=Depends(require("reports"))):
         f=press_reports.filters(a.get("filters",{}));mode=a.get("mode","reports")
         if mode not in ("reports","summary","spc"):raise ValueError("Invalid report mode")
         rows=press_reports.demo_rows(f) if a.get('demo') is True else await r.db(press_reports.query,r.store,f)
+        if a.get("demo") is True and mode=="reports" and len(rows)==1:
+            rows[0]["servo_curves"]=servo_curves.demo_curves(rows[0])
         if fmt=="pdf" and mode=="reports" and len(rows)>1000:raise ValueError("Narrow PDF export to at most 1000 tests")
         content=await asyncio.to_thread(report_exports.export_excel if fmt=="xlsx" else report_exports.export_pdf,rows,mode,{**f,"demo_data":"SYNTHETIC - NOT FOR PRODUCTION"} if a.get("demo") is True else f)
     except ValueError as e:raise HTTPException(400,str(e)) from e
@@ -2251,7 +2253,16 @@ async def detail(uid:str,user=Depends(require("reports"))):
     return {**data,"inspection":press_reports.inspection(data)}
 
 @app.get("/api/reports/{uid}/servo-curves")
-async def individual_servo_curves(uid:str,user=Depends(require("reports"))):
+async def individual_servo_curves(uid:str,demo:bool=False,user=Depends(require("reports"))):
+    if demo:
+        # Never consult the production store or drive folders for demo curves.
+        if not uid.startswith("demo-") or not uid[5:].isascii() or not uid[5:].isdigit() or len(uid)>9:
+            raise HTTPException(404,"Demo report not found")
+        serial=f"DEMO-{int(uid[5:])+1:04}"
+        rows=await asyncio.to_thread(press_reports.demo_rows,{"serial":serial})
+        row=next((item for item in rows if item["id"]==uid),None)
+        if row is None:raise HTTPException(404,"Demo report not found")
+        return servo_curves.demo_curves(row)
     r=app.state.runtime;data=await r.db(r.store.detail,uid)
     if data is None:raise HTTPException(404,"Not found")
     return await asyncio.to_thread(servo_curves.report_curves,data["general"])
