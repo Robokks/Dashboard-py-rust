@@ -28,26 +28,27 @@ const labels = {
     waiting: 'Waiting',
     unmapped: 'Unmapped',
     unavailable: 'Unavailable',
-    stale: 'Stale',
+    stale: 'Feedback unavailable',
     invalid: 'Invalid',
     on: 'ON',
     off: 'OFF'
 };
 
 function statusFor(channel, connected) {
+    if (!connected) return 'stale';
     if (!channel) return 'unmapped';
-    if (!connected || channel.quality === 'stale') return 'stale';
+    if (channel.quality === 'stale') return 'stale';
     if (channel.quality === 'good' && typeof channel.value === 'boolean') {
         return channel.value ? 'on' : 'off';
     }
     return channel.quality === 'invalid' ? 'invalid' : 'unavailable';
 }
 
-function updateIndicator(indicator, state) {
+export function updateIndicator(indicator, state) {
     if (indicator.dataset.state === state) return;
     const label = labels[state];
     indicator.dataset.state = state;
-    indicator.textContent = indicator.closest('.press-io') && state !== 'on' && state !== 'off' ? '—' : label;
+    indicator.textContent = state === 'stale' || state === 'unavailable' ? '--' : indicator.closest('.press-io') && state !== 'on' && state !== 'off' ? '—' : label;
     const description = indicator.dataset.channel + ' ' + groupNames[indicator.dataset.group] + ' · ' + label;
     indicator.title = description;
     indicator.setAttribute('aria-label', description);
