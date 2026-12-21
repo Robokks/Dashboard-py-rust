@@ -9,7 +9,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.drawing.image import Image as ExcelImage
 from openpyxl.worksheet.page import PageMargins
-from openpyxl.chart import BarChart,LineChart,Reference
+from openpyxl.chart import BarChart,LineChart,Reference,ScatterChart,Series
 from openpyxl.utils import get_column_letter
 from reportlab.platypus import SimpleDocTemplate,Paragraph,Spacer,Table,TableStyle,PageBreak
 from reportlab.lib import colors
@@ -194,6 +194,25 @@ def export_excel(rows,mode,filters):
                 chart=LineChart();chart.title=m["label"]+" - preliminary I chart";chart.y_axis.title=m["unit"];chart.add_data(Reference(ws,min_col=3,max_col=8,min_row=5,max_row=ws.max_row),titles_from_data=True);chart.set_categories(Reference(ws,min_col=1,min_row=6,max_row=ws.max_row));ws.add_chart(chart,"J5");ws.print_area=f"A1:R{max(ws.max_row,22)}"
     elif len(rows)==1:
         inspection_sheet(book,rows[0],demo)
+        if "servo_curves" in rows[0]:
+            for side,curve in rows[0]["servo_curves"].items():
+                ws=book.create_sheet(side.upper()+" Distance Load")
+                ws.append(["Distance (mm)","Load (N)"])
+                points=curve["points"]
+                if not points:
+                    ws.append([curve["status"]])
+                    continue
+                for point in points:ws.append(point)
+                chart=ScatterChart();chart.title=side.upper()+" Servo Press"
+                chart.x_axis.title="Distance (mm)";chart.y_axis.title="Load (N)"
+                x=Reference(ws,min_col=1,min_row=2,max_row=ws.max_row)
+                y=Reference(ws,min_col=2,min_row=2,max_row=ws.max_row)
+                series=Series(y,x,title="Load")
+                series.graphicalProperties.line.solidFill="1769B0" if side=="lh" else "B56B16"
+                if len(points)==1:series.marker.symbol="circle"
+                chart.series.append(series);chart.legend=None
+                ws.column_dimensions["A"].width=22;ws.column_dimensions["B"].width=18
+                ws.add_chart(chart,"D2")
     # Repeat remains available for selection and traceability, but is not printed
     # anywhere in individual report workbooks.
     columns=[(k,h) for k,h in zip(KEYS,HEADERS) if mode!="reports" or k!="repeat_no"]
@@ -275,6 +294,33 @@ def failure_daily_plot(a):
     d.add(String(58,145,"Daily parameter events - red: NOT OK | amber: outside recorded limits",fontSize=10))
     return d
 
+def servo_curve_drawing(side,points,width):
+    """Plot actual XY samples in original acquisition order."""
+    d=Drawing(width,155)
+    xmin=min(p[0] for p in points);xmax=max(p[0] for p in points)
+    ymin=min(p[1] for p in points);ymax=max(p[1] for p in points)
+    if xmin==xmax:xmin-=.5;xmax+=.5
+    if ymin==ymax:ymin-=.5;ymax+=.5
+    left,right,bottom,top=70,width-16,32,126
+    def X(v):return left+(v-xmin)/(xmax-xmin)*(right-left)
+    def Y(v):return bottom+(v-ymin)/(ymax-ymin)*(top-bottom)
+    d.add(String(width/2,140,side.upper()+" Servo Press",textAnchor="middle",fontSize=10))
+    for i in range(5):
+        x=xmin+(xmax-xmin)*i/4;y=ymin+(ymax-ymin)*i/4
+        d.add(Line(X(x),bottom,X(x),top,strokeColor=colors.lightgrey,strokeWidth=.4))
+        d.add(Line(left,Y(y),right,Y(y),strokeColor=colors.lightgrey,strokeWidth=.4))
+        d.add(String(X(x),bottom-12,f"{x:.2f}",textAnchor="middle",fontSize=8))
+        d.add(String(left-4,Y(y)-3,f"{y:.1f}",textAnchor="end",fontSize=8))
+    d.add(Line(left,bottom,right,bottom));d.add(Line(left,bottom,left,top))
+    d.add(String((left+right)/2,5,"Distance (mm)",textAnchor="middle",fontSize=9))
+    d.add(String(3,top+4,"Load (N)",fontSize=9))
+    color=colors.HexColor("#1769B0" if side=="lh" else "#B56B16")
+    coords=[v for x,y in points for v in (X(x),Y(y))]
+    if len(points)==1:
+        d.add(Rect(coords[0]-1,coords[1]-1,2,2,fillColor=color,strokeColor=color))
+    else:d.add(PolyLine(coords,strokeColor=color,strokeWidth=.8))
+    return d
+
 def export_pdf(rows,mode,filters):
     stream=BytesIO();styles=getSampleStyleSheet()
     body=ParagraphStyle("Report body",parent=styles["BodyText"],fontName="Helvetica",fontSize=10,leading=14,textColor=colors.HexColor("#"+NAVY))
@@ -324,6 +370,12 @@ def export_pdf(rows,mode,filters):
         overall=Table([[para("OVERALL TEST RESULT",label_style),para(r.get("overall_result"),large)]],colWidths=[width*.52,width*.48],hAlign="LEFT")
         overall.setStyle(TableStyle([("BACKGROUND",(0,0),(0,0),colors.HexColor("#"+LIGHT)),("BACKGROUND",(1,0),(1,0),colors.HexColor("#"+bg)),("BOX",(0,0),(-1,-1),.6,colors.HexColor("#"+LINE)),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("TOPPADDING",(0,0),(-1,-1),13),("BOTTOMPADDING",(0,0),(-1,-1),13),("LEFTPADDING",(0,0),(-1,-1),10)]))
         story.extend([Spacer(1,8),overall,Spacer(1,14),para(r.get("status_detail","Recorded test result")+". All times are shown in IST.",small)])
+        if "servo_curves" in r:
+            story.append(PageBreak());section("DISTANCE VS LOAD")
+            for side,curve in r["servo_curves"].items():
+                if curve["points"]:story.append(servo_curve_drawing(side,curve["points"],width))
+                else:story.append(para(side.upper()+" Servo Press: "+curve["status"],small))
+                story.append(Spacer(1,12))
     if mode in ("summary","spc"):
         s=summary(rows,{k:v for k,v in filters.items() if k!='demo_data'});c=s["counts"]
         selection=", ".join(f"{k.replace('_',' ').title()}: {v}" for k,v in filters.items() if k!="demo_data") or "All matching tests"
