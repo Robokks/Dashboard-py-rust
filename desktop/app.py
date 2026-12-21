@@ -2255,14 +2255,9 @@ async def detail(uid:str,user=Depends(require("reports"))):
 @app.get("/api/reports/{uid}/servo-curves")
 async def individual_servo_curves(uid:str,demo:bool=False,user=Depends(require("reports"))):
     if demo:
-        # Never consult the production store or drive folders for demo curves.
-        if not uid.startswith("demo-") or not uid[5:].isascii() or not uid[5:].isdigit() or len(uid)>9:
-            raise HTTPException(404,"Demo report not found")
-        serial=f"DEMO-{int(uid[5:])+1:04}"
-        rows=await asyncio.to_thread(press_reports.demo_rows,{"serial":serial})
-        row=next((item for item in rows if item["id"]==uid),None)
-        if row is None:raise HTTPException(404,"Demo report not found")
-        return servo_curves.demo_curves(row)
+        curves=await asyncio.to_thread(servo_curves.demo_report_curves,uid)
+        if curves is None:raise HTTPException(404,"Demo report not found")
+        return curves
     r=app.state.runtime;data=await r.db(r.store.detail,uid)
     if data is None:raise HTTPException(404,"Not found")
     return await asyncio.to_thread(servo_curves.report_curves,data["general"])
