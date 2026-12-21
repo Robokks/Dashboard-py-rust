@@ -1,5 +1,5 @@
 import {$,api,node} from './common.js';
-import {engineeringReading} from './engineering-trend.js?v=2';
+import {engineeringReading} from './engineering-trend.js?v=3';
 const empty=()=>({tag:'',alias:'',minimum:null,maximum:null,decimals:2,background:'#163c35',text_color:'#8ee3b3'});
 const duration=ms=>{const s=Math.max(0,Math.floor(ms/1000));return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,'0')).join(':')};
 const colors=['#2686c8','#198754','#d97706','#9b59b6','#dc5264','#178d94'];
@@ -19,7 +19,7 @@ export async function createDisplayConfig(profile,user,onTrend){
             c.style.setProperty('--indicator-bg',slot.background);
             c.style.setProperty('--indicator-fg',slot.text_color);
             if(slot.tag){
-                if(!good){status='stale';text='STALE'}
+                if(!good){status='stale';text='--'}
                 else if(v==null||(typeof v==='number'&&!Number.isFinite(v))||typeof v==='object'){status='missing'}
                 else if(typeof v==='number'){
                     const reading=engineeringReading(v,slot.minimum,slot.maximum,true,slot.decimals);
@@ -33,7 +33,7 @@ export async function createDisplayConfig(profile,user,onTrend){
             c.title=slot.tag?slot.tag+' · Signal min: '+(slot.minimum??'Off')+' · Signal max: '+(slot.maximum??'Off')+
                 (limitLabel?' · '+limitLabel:''):'Unassigned';
         });
-        const h=$('digitalHealth');h.textContent=!good?'COMMUNICATION LOST · VALUES STALE':latest.bench_status===3?'EMERGENCY STOP':latest.bench_status===2?'MACHINE FAULT':latest.bench_status===1?'TEST RUNNING':latest.bench_status===0?'SYSTEM ONLINE · IDLE':'MACHINE STATUS UNAVAILABLE';const faultNotice=$('digitalFaultArrayStatus');faultNotice.hidden=faultGood&&!activeFault&&good;faultNotice.dataset.state=good&&faultGood?'active':'stale';faultNotice.textContent=!good||!faultGood?'FAULT ARRAY FEEDBACK UNAVAILABLE':'ACTIVE FAULTS · See Fault Viewer';
+        const h=$('digitalHealth');h.textContent=!good?'COMMUNICATION LOST · VALUES UNAVAILABLE':latest.bench_status===3?'EMERGENCY STOP':latest.bench_status===2?'MACHINE FAULT':latest.bench_status===1?'TEST RUNNING':latest.bench_status===0?'SYSTEM ONLINE · IDLE':'MACHINE STATUS UNAVAILABLE';const faultNotice=$('digitalFaultArrayStatus');faultNotice.hidden=faultGood&&!activeFault&&good;faultNotice.dataset.state=good&&faultGood?'active':'stale';faultNotice.textContent=!good||!faultGood?'FAULT ARRAY FEEDBACK UNAVAILABLE':'ACTIVE FAULTS · See Fault Viewer';
         h.dataset.state=!good?'stale':latest.bench_status===3||latest.bench_status===2?'fault':latest.bench_status===1?'running':latest.bench_status===0?'idle':'stale';
     }
     function refresh(){page=Math.min(page,state.digital.pages.length-1);options($('digitalPage'),state.digital.pages,page);render();onTrend(state.trend.plots,state.trend.x_axis,tags,state.trend.y_axes||{})}
