@@ -1,19 +1,61 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Model selection | Dashboard</title><link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/model-selection.css?v=2"></head>
-<body class="tool-window model-window"><header class="tool-header"><h1>Model selection</h1><div class="model-header-actions"><button id="reload">Refresh</button><button id="closeTool">Close window</button></div></header>
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Model selection | Dashboard</title><link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/model-selection.css?v=3"></head>
+<body class="tool-window model-window">
+<header class="tool-header model-header">
+  <h1>Model selection</h1>
+  <div class="model-header-actions"><button id="reload" type="button">Refresh</button><button id="closeTool" type="button">Close window</button></div>
+</header>
 <main class="model-workspace">
-<section class="card model-select-card"><div class="panel-heading"><h2>Model &amp; drive program</h2><span class="model-state" id="plcDestination">Local only</span></div>
-<div class="model-select-grid"><label for="modelSelect">Model<select id="modelSelect"></select></label><label for="programSelect">Drive program<select id="programSelect"></select></label><div class="model-number"><span>PLC model / program</span><strong id="selectedValues">—</strong></div><button id="applySelection" class="primary">Save model selection</button></div>
-<section class="adapter-panel" aria-labelledby="adapterTitle">
-<div class="adapter-heading"><div><h3 id="adapterTitle">Adapter selection</h3><p id="adapterMapping" class="muted"></p></div><strong id="adapterCount" class="adapter-count">0 selected</strong></div>
-<div id="adapterList" class="adapter-list" role="group" aria-labelledby="adapterTitle"></div>
-<p id="adapterStatus" class="muted" role="status"></p></section>
-<div class="model-selection-footer"><span>Saved preference: <strong id="savedSelection">Not selected</strong></span><p id="selectionStatus" role="status"></p></div></section>
-<section class="card model-editor" id="modelEditor" hidden><div class="panel-heading"><h2>Model configuration</h2><span id="modelCount" class="muted"></span></div>
-<div class="model-editor-grid"><aside class="model-list-panel"><div class="model-list-heading"><strong>Models</strong><button id="addModel">+ Add model</button></div><div id="modelList" class="model-list" aria-label="Configured models"></div></aside>
-<div class="model-detail" id="models"></div></div>
-<section class="adapter-master"><div class="adapter-heading"><div><h3>Adapter master Excel</h3><p class="muted">One column: Adapter Name. Row 2 = bit 0; subsequent rows follow in order.</p></div><button id="adapterTemplate" type="button">Excel template / export</button></div>
-<div class="adapter-import"><label for="adapterFile">Excel file (.xlsx)<input id="adapterFile" type="file" accept=".xlsx"></label><button id="importAdapters" type="button">Import adapters</button></div>
-<p id="adapterImportStatus" role="status" class="muted"></p><div id="adapterExportPath" hidden><label for="adapterExportFile">Saved workbook (copy this path into File Explorer)<input id="adapterExportFile" type="text" readonly style="width:100%;box-sizing:border-box"></label></div></section>
-<div class="model-settings"><label class="model-plc-option"><input type="checkbox" id="writeToPlc"> Enable automatic PLC model/program/adapter download</label><p id="serialMasterHint" class="muted"></p><p id="mapHint" class="muted"></p></div>
-<div class="model-save-bar"><p id="catalogStatus" role="status"></p><div class="model-actions"><button id="discardCatalog">Discard changes</button><button id="saveCatalog" class="primary">Save catalog</button></div></div></section>
-</main><script type="module" src="/assets/tools/models.js?v=3"></script></body></html>
+  <nav class="model-tabs" aria-label="Model selection sections">
+    <button type="button" id="selectionTab" data-model-view="selection" aria-pressed="true" aria-controls="selectionPanel">Production selection</button>
+    <button type="button" id="catalogTab" data-model-view="catalog" aria-pressed="false" aria-controls="modelEditor" hidden>Model master</button>
+    <button type="button" id="masterTab" data-model-view="master" aria-pressed="false" aria-controls="masterPanel" hidden>Adapter master</button>
+  </nav>
+  <p id="modelNotice" class="model-notice" role="status" hidden></p>
+  <section id="selectionPanel" class="model-view" aria-labelledby="selectionTab">
+    <div class="selection-layout">
+      <section class="card model-select-card">
+        <h2>Model &amp; drive program</h2>
+        <div class="model-select-grid">
+          <label for="modelSelect">Model<select id="modelSelect"></select></label>
+          <label for="programSelect">Drive program<select id="programSelect"></select></label>
+        </div>
+        <div class="model-number"><span>PLC model / program number</span><strong id="selectedValues">—</strong><small id="plcDestination">Local only</small></div>
+        <div class="saved-model"><span>Saved preference</span><strong id="savedSelection">Not selected</strong></div>
+      </section>
+      <section class="card adapter-panel" aria-labelledby="adapterTitle">
+        <div class="adapter-heading"><div><h2 id="adapterTitle">Adapter selection</h2><p id="adapterModelName" class="muted">Select a model</p></div><strong id="adapterCount" class="adapter-count" role="status" aria-atomic="true">0 selected</strong></div>
+        <p id="adapterMapping" class="adapter-mapping" hidden></p>
+        <div id="adapterList" class="adapter-list" role="group" aria-labelledby="adapterTitle"></div>
+        <p id="adapterStatus" class="muted" role="status"></p>
+      </section>
+    </div>
+    <footer class="card model-save-bar"><p id="selectionStatus" role="status"></p><button type="button" id="applySelection" class="primary">Save model selection</button></footer>
+  </section>
+  <section class="card model-editor model-view" id="modelEditor" aria-labelledby="catalogTab" hidden>
+    <div class="panel-heading"><h2>Model master</h2><span id="modelCount" class="muted"></span></div>
+    <div class="model-editor-grid"><aside class="model-list-panel"><div class="model-list-heading"><strong>Models</strong><button type="button" id="addModel">+ Add model</button></div><div id="modelList" class="model-list" aria-label="Configured models"></div></aside>
+    <div class="model-detail" id="models"></div></div>
+    <div class="model-settings"><label class="model-plc-option"><input type="checkbox" id="writeToPlc"> Enable automatic PLC model/program/adapter download</label><p id="serialMasterHint" class="muted"></p><p id="mapHint" class="muted"></p></div>
+    <footer class="model-save-bar"><p id="catalogStatus" role="status"></p><div class="model-actions"><button type="button" id="discardCatalog">Discard changes</button><button type="button" id="saveCatalog" class="primary">Save catalog</button></div></footer>
+  </section>
+  <section class="model-view" id="masterPanel" aria-labelledby="masterTab" hidden>
+    <div class="master-layout">
+      <section class="card adapter-master">
+        <h2>Adapter master Excel</h2>
+        <p class="muted">One common list for every model. Column A: Adapter Name; row 2 = bit 0.</p>
+        <div class="master-upload"><label for="adapterFile">Excel file (.xlsx)<input id="adapterFile" type="file" accept=".xlsx"></label><button type="button" id="importAdapters" class="primary">Import adapters</button></div>
+        <div class="master-export"><h3>Template and export</h3><button type="button" id="adapterTemplate">Excel template / export</button><div id="adapterExportPath" hidden><label for="adapterExportFile">Saved workbook path<input id="adapterExportFile" type="text" readonly></label></div></div>
+        <p id="adapterImportStatus" role="status"></p>
+      </section>
+      <section class="card master-preview">
+        <div class="panel-heading"><h2>Common adapter list</h2><strong id="masterCount" class="adapter-count">0 adapters</strong></div>
+        <p id="masterMapping" class="muted"></p>
+        <div class="master-table-scroll"><table class="engineering-table"><thead><tr><th>Bit</th><th>Adapter name</th><th>PLC address</th></tr></thead><tbody id="masterRows"></tbody></table></div>
+      </section>
+    </div>
+  </section>
+</main>
+<script type="module" src="/assets/tools/models.js?v=4"></script>
+</body></html>
