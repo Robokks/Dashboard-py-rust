@@ -1,0 +1,104 @@
+"""Read-only JP-S2 drive sampling curves for an individual press report."""
+import csv
+import math
+import os
+import re
+from pathlib import Path
+
+MAX_FILE_BYTES = 128 * 1024 * 1024
+MAX_SAMPLES = 100_000
+FOLDERS = {"lh": "LH servo Press", "rh": "RH servo Press"}
+
+
+def documents_folder():
+    """Resolve the current user's Documents, including Windows redirection."""
+    if os.name == "nt":
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as key:
+                value, _ = winreg.QueryValueEx(key, "Personal")
+            return Path(os.path.expandvars(value))
+        except OSError:
+            pass
+    return Path.home() / "Documents"
+
+
+def _rows(stream, serial, repeat):
+    """A sampling-only block can inherit serial metadata from the preceding run."""
+    reader = iter(csv.reader(stream))
+    current_serial = None
+    counter = count = None
+    for row in reader:
+        if not row:
+            continue
+        row = [v.strip() for v in row]
+        if row[0] == "Workpiece Serial Number":
+            current_serial = row[1] if len(row) == 2 else None
+            counter = count = None
+        elif row[0] == "Counter" and len(row) == 2:
+            counter = int(row[1]) if row[1].isdigit() else None
+            count = None
+        elif row[0] == "Number of Sampling Data" and len(row) == 2:
+            count = int(row[1]) if row[1].isdigit() else None
+        elif row == ["Position", "Load"]:
+            wanted = current_serial == serial and counter == repeat
+            counter = None
+            if not wanted:
+                continue
+            if count is None or not 1 <= count <= MAX_SAMPLES:
+                raise ValueError("Invalid sampling count")
+            if next(reader, None) != ["[mm]", "[N]"]:
+                raise ValueError("Unexpected sampling units")
+            points = []
+            for _ in range(count):
+                pair = next(reader, None)
+                if pair is None or len(pair) != 2:
+                    raise ValueError("Incomplete sampling block")
+                x, y = map(float, pair)
+                if not (math.isfinite(x) and math.isfinite(y)):
+                    raise ValueError("Invalid sampling value")
+                points.append([x, y])
+            yield points
+
+
+def _side(root, side, serial, repeat):
+    folder = root / FOLDERS[side]
+    # Accept the drive filename and Windows duplicate-download suffixes only.
+    pattern = re.compile(re.escape(serial) + r"(?:\s*\(\d+\))?\.csv", re.I)
+    try:
+        files = [p for p in folder.iterdir() if pattern.fullmatch(p.name) and p.is_file()]
+    except FileNotFoundError:
+        return {"status": "Drive folder not found", "points": []}
+    except OSError:
+        return {"status": "Drive folder unavailable", "points": []}
+    if not files:
+        return {"status": "Serial CSV not found", "points": []}
+    match = None
+    try:
+        for path in files:
+            if path.stat().st_size > MAX_FILE_BYTES:
+                raise ValueError("Drive file too large")
+            with path.open("r", encoding="utf-8-sig", newline="") as stream:
+                for points in _rows(stream, serial, repeat):
+                    if match is not None and points != match:
+                        return {"status": "Multiple different curves for this counter", "points": []}
+                    match = points
+    except (OSError, UnicodeError, ValueError, csv.Error):
+        return {"status": "Drive CSV incomplete or unreadable", "points": []}
+    if match is None:
+        return {"status": "No matching drive counter", "points": []}
+    return {"status": "Available", "points": match}
+
+
+def report_curves(general, root=None):
+    """Only exact serial and repeat/counter matches; never substitute a nearby run."""
+    serial, repeat = general.get("serial"), general.get("repeat_no")
+    # Serial is a database value; never permit directory traversal or glob syntax.
+    if (not isinstance(serial, str) or not serial or len(serial) > 200
+            or any(c in serial for c in '/\\<>:"|?*') or serial in (".", "..")
+            or any(ord(c) < 32 for c in serial)
+            or type(repeat) is not int or repeat < 0):
+        return {side: {"status": "No valid serial/repeat", "points": []} for side in FOLDERS}
+    root = Path(root) if root is not None else documents_folder()
+    return {side: _side(root, side, serial, repeat) for side in FOLDERS}
