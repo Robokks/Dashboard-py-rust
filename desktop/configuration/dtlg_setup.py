@@ -4,6 +4,7 @@ Unknown schemas are rejected, never interpreted using guessed offsets.
 """
 import hashlib
 import math
+import re
 import struct
 from pathlib import Path
 
@@ -100,34 +101,88 @@ def issues(arrays):
             errors.append("Communication bypass must remain disabled")
     return errors
 
+class AvailableValues(dict):
+    """Validated named bindings with explicit unavailable-file destinations."""
+    def __init__(self):
+        super().__init__()
+        self.skipped={}
+
+def _name(value):
+    return " ".join(value.casefold().split())
+
+TRIP_SUFFIXES={
+    "min":"fault_min","minimum":"fault_min","low limit":"fault_min","low limit (real)":"fault_min","fault min":"fault_min",
+    "max":"fault_max","maximum":"fault_max","high limit":"fault_max","high limit (real)":"fault_max","fault max":"fault_max",
+    "delay":"fault_delay","set delay":"fault_delay","set delay (sec)":"fault_delay",
+    "fault delay":"fault_delay","fault delay (sec)":"fault_delay","delay (sec)":"fault_delay",
+}
+
+def _source_rows(source,field,arrays,group):
+    expected=SOURCE_KEYS[group]
+    if source in expected:return source,arrays[source]
+    match=re.fullmatch(r"(misc_bool|misc_real|misc_int|fault_min|fault_max|fault_delay)\[(0|[1-9]\d*)\]",source)
+    if match and match[1] in expected:
+        key=match[1];idx=int(match[2])
+        return key, [arrays[key][idx]] if idx<len(arrays[key]) else []
+    if group=="trip_limits":
+        name=re.fullmatch(r"(.+)\s*[-–—]\s*(.+)",source)
+        if not name:return None,[]
+        key=TRIP_SUFFIXES.get(_name(name[2]))
+        if key is None:return None,[]
+        matches=[(key,r) for r in arrays[key] if r["name"] and _name(r["name"])==_name(name[1])]
+    else:
+        matches=[(key,r) for key in expected for r in arrays[key] if r["name"] and _name(r["name"])==_name(source)]
+    if len(matches)>1:raise ValueError("Ambiguous DTLG source: "+source)
+    if not matches:return None,[]
+    key,row=matches[0]
+    return key,[row]
+
 def mapped_values(arrays,mapping,groups=("setup","trip_limits")):
-    """Map exactly six approved source arrays. No padding/truncation or inferred addresses."""
-    errors=issues(arrays)
+    """Resolve configured source arrays or exact named scalar values.
+    Absent named values are explicitly skipped, not padded or guessed.
+    """
+    errors=[]
+    if "setup" in groups:
+        for item in arrays["misc_bool"]:
+            if item["value"] and (item["index"]==0 or "communication bypass" in item["name"].casefold()):
+                errors.append("Communication bypass must remain disabled")
+    if "trip_limits" in groups:
+        for lo,hi in zip(arrays["fault_min"],arrays["fault_max"]):
+            if lo["value"]>hi["value"]:errors.append(f"Fault index {lo['index']}: MIN {lo['value']:g} exceeds MAX {hi['value']:g}")
+        for item in arrays["fault_delay"]:
+            if item["value"]<0:errors.append(f"Fault delay index {item['index']} is negative")
     if errors:raise ValueError("; ".join(errors))
     result={}
     for group in groups:
         sheet={"setup":"SystemSetup","trip_limits":"TripLimits"}[group]
-        expected=set(SOURCE_KEYS[group])
         fields=[f for f in mapping["rows"] if f["sheet"]==sheet]
-        mapped={}
+        if not fields:raise ValueError("No configured "+sheet+" tags")
+        mapped=AvailableValues();covered=set()
         for field in fields:
             source=field["source"] or field["name"]
-            if source not in expected or source in mapped:raise ValueError("Unknown or duplicate "+sheet+" source: "+source)
-            vals=[r["value"] for r in arrays[source]]
-            if not vals or field["count"]!=len(vals):
+            if source in mapped or source in mapped.skipped:raise ValueError("Duplicate "+sheet+" source: "+source)
+            key,rows=_source_rows(source,field,arrays,group)
+            if not rows:
+                if source in SOURCE_KEYS[group]:raise ValueError(source+": file array is empty")
+                mapped.skipped[source]="No matching value in DTLG file"
+                continue
+            vals=[r["value"] for r in rows]
+            if field["count"]!=len(vals):
                 raise ValueError(f"{source}: file length {len(vals)} differs from PLC count {field['count']}")
+            points={(key,r["index"]) for r in rows}
+            if points & covered:raise ValueError("Duplicate "+sheet+" source binding: "+source)
+            covered.update(points)
             kind=field["type"]
-            if source=="misc_bool":
+            if key=="misc_bool":
                 if kind=="boolean":pass
                 elif kind in ("int16","uint16","int32","uint32"):vals=[int(v) for v in vals]
                 else:raise ValueError("Invalid BOOL mapping: "+source)
-            elif source=="misc_int":
+            elif key=="misc_int":
                 if kind not in ("int16","uint16","int32","uint32","int64","uint64"):
                     raise ValueError("Integer PLC mapping required: "+source)
                 if any(not float(v).is_integer() for v in vals):raise ValueError("MISC INT contains nonintegral values")
                 vals=[int(v) for v in vals]
             elif kind!="real32":raise ValueError("REAL32 PLC mapping required: "+source)
             mapped[source]=vals[0] if len(vals)==1 else vals
-        if set(mapped)!=expected:raise ValueError("Missing "+sheet+" sources: "+", ".join(sorted(expected-set(mapped))))
         result[group]=mapped
     return result
