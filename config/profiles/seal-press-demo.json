@@ -131,13 +131,13 @@
     },
     {
       "id": "T0_LH SERVO TORQUE",
-      "label": "LH Servo Torque",
-      "unit": ""
+      "label": "LH Servo Load",
+      "unit": "N"
     },
     {
       "id": "T0_RH SERVO TORQUE",
-      "label": "RH Servo Torque",
-      "unit": ""
+      "label": "RH Servo Load",
+      "unit": "N"
     }
   ],
   "details": [
