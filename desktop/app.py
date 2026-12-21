@@ -23,7 +23,7 @@ from .recording import automatic_outputs
 from .operator.workflow import choose_recipe, PopupManager, sequence_available, PLCResetCommand
 from .operator.popup_config import normalize_popups, MEDIA_TYPES, operator_popup, resolve_media, validate_button_binding, validate_popup_bindings
 from .security.audit import Audit
-from .recording import viewers, press_reports, report_exports, report_paths
+from .recording import viewers, press_reports, report_exports, report_paths, servo_curves
 from fastapi import Request, Response, Depends
 from fastapi.responses import JSONResponse
 import sqlite3
@@ -2250,9 +2250,17 @@ async def detail(uid:str,user=Depends(require("reports"))):
     if data is None:raise HTTPException(404,"Not found")
     return {**data,"inspection":press_reports.inspection(data)}
 
+@app.get("/api/reports/{uid}/servo-curves")
+async def individual_servo_curves(uid:str,user=Depends(require("reports"))):
+    r=app.state.runtime;data=await r.db(r.store.detail,uid)
+    if data is None:raise HTTPException(404,"Not found")
+    return await asyncio.to_thread(servo_curves.report_curves,data["general"])
+
 @app.get("/api/reports/{uid}/export/{fmt}")
 async def report_export(uid:str,fmt:str,user=Depends(require("reports"))):
     data=await detail(uid,user)
+    if fmt in ("xlsx","pdf"):
+        data["inspection"]["servo_curves"]=await asyncio.to_thread(servo_curves.report_curves,data["general"])
     if fmt=="xlsx":
         content=await asyncio.to_thread(report_exports.export_excel,[data["inspection"]],"reports",{});mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     elif fmt=="pdf":content=await asyncio.to_thread(report_exports.export_pdf,[data["inspection"]],"reports",{});mime="application/pdf"
