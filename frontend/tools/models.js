@@ -1,6 +1,6 @@
-import {$,api,node,applyTheme} from '../common.js';
+import {$,api,node,applyTheme,download} from '../common.js';
 applyTheme();window.addEventListener('storage',applyTheme);
-let active=null,rows=[],busy=false,dirty=false,editorIndex=0;
+let active=null,rows=[],busy=false,dirty=false,editorIndex=0,adapterDirty=false,currentModel=null;
 const text=(id,value,error=false)=>{const n=$(id);n.textContent=value;n.dataset.state=error?'error':'ok'};
 const option=(label,value)=>{const n=node('option',label);n.value=value;return n};
 function buttons(){
@@ -11,6 +11,10 @@ function buttons(){
  $('modelSelect').disabled=busy||!loaded||!active?.models.length;
  $('programSelect').disabled=busy||!active?.models.length;
  $('writeToPlc').disabled=busy;
+ $('importAdapters').disabled=busy||dirty||adapterDirty||!loaded||!$('adapterFile').files.length;
+ $('adapterTemplate').disabled=busy||!loaded;
+ $('adapterFile').disabled=busy||dirty||adapterDirty;
+ for(const el of $('adapterList').querySelectorAll('input'))el.disabled=busy||!selected;
  for(const el of document.querySelectorAll('#models input,#models select,#models button,#modelList button'))el.disabled=busy;
 }
 function programs(){
@@ -18,7 +22,24 @@ function programs(){
  const items=model?.programs??[];
  $('programSelect').replaceChildren(option('Select drive program',''),...items.map(p=>option(p.label+'  →  '+p.value,p.label)));
  $('programSelect').value=model?.preferred??'';
- updateSelectedValues();buttons();
+ currentModel=model?.name??null;adapterDirty=false;renderAdapters(model);updateSelectedValues();buttons();
+}
+function adapterBits(){return Array.from($('adapterList').querySelectorAll('input'),el=>el.checked)}
+function updateAdapterCount(){const bits=adapterBits();$('adapterCount').textContent=bits.filter(Boolean).length+' / '+bits.length+' selected'}
+function renderAdapters(model){
+ const names=active?.adapter_names??[],bind=active?.adapter_binding,list=$('adapterList');
+ list.replaceChildren();
+ if(!names.length){list.append(node('p','No adapters imported. Use Adapter master Excel below.'));$('adapterMapping').textContent='PLC source: adapter_selection';$('adapterStatus').textContent='';updateAdapterCount();return}
+ const valid=bind&&bind.count===names.length;
+ $('adapterMapping').textContent=valid?bind.address+' · Boolean['+bind.count+']':'Map adapter_selection as M Boolean['+names.length+'] in Tag config → PLC write.';
+ $('adapterStatus').textContent=model?.adapter_selection?'Saved selection restored. Changes are saved with the model.':'Not saved for this model. Select required adapters, then save the model selection.';
+ const base=valid?Number(bind.address.slice(1)):null;
+ names.forEach((name,i)=>{
+   const label=node('label');label.className='adapter-choice';const input=node('input');input.type='checkbox';input.checked=model?.adapter_selection?.[i]===true;
+   const info=node('span');info.append(node('strong',name),node('small','Bit '+i+(base!==null?' · M'+(base+i):'')));
+   input.onchange=()=>{adapterDirty=true;updateAdapterCount();$('adapterStatus').textContent='Unsaved adapter selection for '+(currentModel??'model');buttons()};
+   label.append(input,info);list.append(label);
+ });updateAdapterCount();
 }
 function updateSelectedValues(){const model=active?.models.find(m=>m.name===$('modelSelect').value);const program=model?.programs.find(p=>p.label===$('programSelect').value);$('selectedValues').textContent=model?model.model_no+' / '+(program?.value??'—'):'—'}
 function renderSelection(){
@@ -29,7 +50,7 @@ function renderSelection(){
  $('savedSelection').textContent=saved?saved.model+' · '+saved.program+' → '+saved.program_value:'Not selected';
  const bindings=active.plc_bindings??{},m=bindings.model_no,p=bindings.drive_program_no;
  $('plcDestination').textContent=active.write_to_plc?(m&&p?m.address+' / '+p.address:'PLC tags not mapped'):'Disabled';
- $('applySelection').textContent='Save program selection';
+ $('applySelection').textContent='Save model selection';
  const master=active.serial_master??{};
  $('serialMasterHint').textContent=master.length?'Matching uses the existing serial extraction: start '+master.start+', length '+master.length+'.':'Matching uses the full serial number (serial extraction length is zero).';
  $('mapHint').textContent='PLC source '+(m?.source??'model_no')+': '+(m?m.address+' '+m.type:'not mapped')+' · '+(p?.source??'prg_no / drive_program_no')+': '+(p?p.address+' REAL32':'not mapped')+'. Configure under Tag config → Profile / recipe or PLC write.';
@@ -76,19 +97,20 @@ function renderEditorRows(){
    for(const el of [name,number,remove]){const td=node('td');td.append(el);tr.append(td)}body.append(tr);
  });buttons();
 }
-function loadData(data){active=data;rows=data.models.map(m=>({...m,programs:m.programs.map(p=>({...p}))}));editorIndex=Math.max(0,Math.min(editorIndex,rows.length-1));dirty=false;$('writeToPlc').checked=active.write_to_plc;renderEditor();renderSelection()}
+function loadData(data){active=data;rows=data.models.map(m=>({...m,programs:m.programs.map(p=>({...p})),...(m.adapter_selection?{adapter_selection:[...m.adapter_selection]}:{})}));editorIndex=Math.max(0,Math.min(editorIndex,rows.length-1));dirty=false;$('writeToPlc').checked=active.write_to_plc;renderEditor();renderSelection()}
 async function reload(){
  busy=true;buttons();try{loadData(await api('/api/model-catalog'));text('selectionStatus',active.models.length?'Select a program for the model before scanning.':'No models available. Engineering users can add models.');text('catalogStatus','All changes saved.')}
  catch(e){text('selectionStatus',e.message,true)}finally{busy=false;buttons()}
 }
-$('modelSelect').onchange=programs;$('programSelect').onchange=()=>{updateSelectedValues();buttons()};
+$('modelSelect').onchange=()=>{if(adapterDirty&&!confirm('Discard unsaved adapter choices for this model?')){$('modelSelect').value=currentModel;return}programs()};$('programSelect').onchange=()=>{updateSelectedValues();buttons()};
 $('addModel').onclick=()=>{rows.push({name:'',model_no:'',pattern:'',match_mode:'master',programs:[{label:'',value:''}],preferred:null});editorIndex=rows.length-1;renderEditorRows();changed();$('models').querySelector('input').focus()};
 $('writeToPlc').onchange=changed;$('discardCatalog').onclick=()=>{if(confirm('Discard unsaved catalog changes?'))reload()};
-$('reload').onclick=()=>{if(!dirty||confirm('Discard unsaved catalog changes?'))reload()};
-$('closeTool').onclick=()=>{if(!dirty||confirm('Discard unsaved catalog changes?'))window.close()};
-window.addEventListener('beforeunload',e=>{if(dirty&&!busy){e.preventDefault();e.returnValue=''}});
+$('reload').onclick=()=>{if(!(dirty||adapterDirty)||confirm('Discard unsaved changes?'))reload()};
+$('closeTool').onclick=()=>{if(!(dirty||adapterDirty)||confirm('Discard unsaved changes?'))window.close()};
+window.addEventListener('beforeunload',e=>{if((dirty||adapterDirty)&&!busy){e.preventDefault();e.returnValue=''}});
 $('saveCatalog').onclick=async()=>{
  if(!active||busy||!dirty)return;
+ if(adapterDirty&&!confirm('Save catalog and discard unsaved adapter choices?'))return;
  try{
    const seen=new Set(),length=active.serial_master?.length??0;
    const models=rows.map(r=>{
@@ -96,7 +118,7 @@ $('saveCatalog').onclick=async()=>{
      if(seen.has(key.toLowerCase()))throw Error('Duplicate serial master key: '+key);seen.add(key.toLowerCase());
      if(String(r.model_no).trim()==='')throw Error('Enter the numeric model number.');
      const programs=r.programs.map(p=>{if(!p.label.trim()||!/^\d+$/.test(String(p.value)))throw Error('Enter a name and numeric value for every drive program.');return {label:p.label.trim(),value:Number(p.value)}});
-     return {name:r.name.trim(),model_no:Number(r.model_no),pattern:r.pattern.trim(),match_mode:'master',programs,preferred:programs.some(p=>p.label===r.preferred)?r.preferred:null};
+     return {name:r.name.trim(),model_no:Number(r.model_no),pattern:r.pattern.trim(),match_mode:'master',programs,preferred:programs.some(p=>p.label===r.preferred)?r.preferred:null,...(r.adapter_selection?{adapter_selection:r.adapter_selection}:{})};
    });
    busy=true;buttons();loadData(await api('/api/model-catalog','PUT',{revision:active.revision,models,write_to_plc:$('writeToPlc').checked}));text('catalogStatus','Catalog saved.');
  }catch(e){text('catalogStatus',e.message,true)}finally{busy=false;buttons()}
@@ -104,8 +126,22 @@ $('saveCatalog').onclick=async()=>{
 $('applySelection').onclick=async()=>{
  if(!active||busy||dirty)return;
  const model=$('modelSelect').value,program=$('programSelect').value;
- busy=true;buttons();text('selectionStatus','Saving model program…');
- try{loadData(await api('/api/model-selection','POST',{revision:active.revision,model,program}));text('selectionStatus','Program saved for this model. It will be used by matching barcodes when PLC download is enabled.')}
+ const selectedAdapters=active.adapter_names?.length?{adapter_selection:adapterBits()}:{};
+ busy=true;buttons();text('selectionStatus','Saving model and adapters…');
+ try{loadData(await api('/api/model-selection','POST',{revision:active.revision,model,program,...selectedAdapters}));text('selectionStatus','Model, program and adapter selections saved. Downloaded when a matching barcode is accepted and automatic PLC download is enabled.')}
  catch(e){text('selectionStatus',e.message,true)}finally{busy=false;buttons()}
+};
+$('adapterFile').onchange=buttons;
+$('adapterTemplate').onclick=()=>download('/api/model-catalog/adapters/template');
+$('importAdapters').onclick=async()=>{
+ const file=$('adapterFile').files[0];if(!file||!active||busy||dirty||adapterDirty)return;
+ if(file.size>4*1024*1024){text('adapterImportStatus','Workbook exceeds 4 MB',true);return}
+ if(active.adapter_names?.length&&!confirm('If the adapter names or order change, all saved adapter selections will need to be confirmed again. Continue?'))return;
+ busy=true;buttons();text('adapterImportStatus','Importing adapter names…');
+ try{
+    const res=await fetch('/api/model-catalog/adapters?revision='+encodeURIComponent(active.revision),{method:'POST',headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},body:file});
+    const data=await res.json();if(!res.ok)throw Error(data.detail||'Adapter import failed');
+    loadData(data);$('adapterFile').value='';text('adapterImportStatus',data.adapter_names.length+' adapters imported in Excel row order. Confirm selections for each model.');
+ }catch(e){text('adapterImportStatus',e.message,true)}finally{busy=false;buttons()}
 };
 await reload();
