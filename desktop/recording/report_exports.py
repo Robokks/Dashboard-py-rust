@@ -370,13 +370,13 @@ def export_pdf(rows,mode,filters):
         large=ParagraphStyle("Overall",parent=body,fontName="Helvetica-Bold",fontSize=19,leading=23,textColor=colors.HexColor("#"+fg),alignment=TA_CENTER)
         overall=Table([[para("OVERALL TEST RESULT",label_style),para(r.get("overall_result"),large)]],colWidths=[width*.52,width*.48],hAlign="LEFT")
         overall.setStyle(TableStyle([("BACKGROUND",(0,0),(0,0),colors.HexColor("#"+LIGHT)),("BACKGROUND",(1,0),(1,0),colors.HexColor("#"+bg)),("BOX",(0,0),(-1,-1),.6,colors.HexColor("#"+LINE)),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("TOPPADDING",(0,0),(-1,-1),13),("BOTTOMPADDING",(0,0),(-1,-1),13),("LEFTPADDING",(0,0),(-1,-1),10)]))
-        story.extend([Spacer(1,8),overall,Spacer(1,14),para(r.get("status_detail","Recorded test result")+". All times are shown in IST.",small)])
         if "servo_curves" in r:
             story.append(PageBreak());section("DISTANCE VS LOAD"+(" — SYNTHETIC DEMO" if demo else ""))
             for side,curve in r["servo_curves"].items():
                 if curve["points"]:story.append(servo_curve_drawing(side,curve["points"],width))
                 else:story.append(para(side.upper()+" Servo Press: "+curve["status"],small))
                 story.append(Spacer(1,12))
+        story.extend([Spacer(1,8),overall,Spacer(1,14),para(r.get("status_detail","Recorded test result")+". All times are shown in IST.",small)])
     if mode in ("summary","spc"):
         s=summary(rows,{k:v for k,v in filters.items() if k!='demo_data'});c=s["counts"]
         selection=", ".join(f"{k.replace('_',' ').title()}: {v}" for k,v in filters.items() if k!="demo_data") or "All matching tests"
