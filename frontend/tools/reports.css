@@ -232,24 +232,39 @@ body.report-window{height:100vh;display:flex;flex-direction:column;overflow:hidd
   @media(max-width:650px){.report-layout{grid-template-columns:1fr}.report-date-range{grid-template-columns:repeat(2,minmax(0,1fr))}}
 }
 
-/* Individual servo plots are larger than summary mini-charts. */
+/* Servo plots stay aligned; graph properties use the dialog top layer. */
 #servoCurveSection{margin-top:24px}
-#servoCurveSection>h2{font-size:18px;margin:0 0 8px}
-#servoCurves .servo-curve-card{padding:14px;min-width:0}
-#servoCurves .servo-curve-card h3{margin:0 0 8px;font-size:14px}
-#servoCurves .servo-curve-plot{max-height:345px;width:100%;height:auto;cursor:grab;touch-action:none;user-select:none}
+#servoCurveSection>h2{font-size:19px;margin:0 0 12px}
+#servoCurves{align-items:start;gap:12px}
+#servoCurves .servo-curve-card{padding:14px;min-width:0;display:grid;gap:10px;align-content:start}
+.servo-curve-header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+#servoCurves .servo-curve-card h3{margin:0;font-size:16px}
+#servoCurves .servo-curve-plot{max-height:365px;width:100%;height:auto;cursor:grab;touch-action:none;user-select:none;margin:0}
 #servoCurves .servo-curve-plot.dragging{cursor:grabbing}
-.servo-graph-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:5px 0 8px}
-.servo-graph-toolbar button{min-width:36px;padding:5px 10px;font-size:12px}
-.servo-graph-settings{padding:10px;border:1px solid var(--line);border-radius:6px;margin-bottom:8px;background:var(--raised)}
-.servo-graph-settings[hidden]{display:none!important}
-.servo-property-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:8px}
-.servo-property-grid label{display:flex;flex-direction:column;gap:4px;font-size:12px;min-width:0}
-.servo-property-grid input:not([type=checkbox]),.servo-property-grid select{width:100%;min-width:0;box-sizing:border-box}
-.servo-property-grid input[type=color]{height:32px;padding:3px}
-.servo-property-grid input[type=checkbox]{width:18px;height:18px;margin:5px 0;align-self:flex-start}
-.servo-property-message{display:block;color:#bf382d}
-.servo-graph-hint{display:block;margin-top:4px;color:var(--muted);font-size:11px}
+.servo-graph-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0;user-select:none}
+.servo-graph-toolbar button{min-width:38px;min-height:38px;padding:7px 12px;font-size:13px}
+.servo-curve-footer{display:grid;gap:4px;border-top:1px solid var(--line);padding-top:8px;color:var(--muted)}
+.servo-graph-hint{display:block;color:var(--muted);font-size:12px}
+dialog.servo-graph-settings{width:min(720px,94vw);max-height:90vh;margin:auto;padding:0;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--fg);overflow:auto;box-shadow:0 14px 48px #101b3c40}
+dialog.servo-graph-settings:not([open]){display:none!important}
+dialog.servo-graph-settings::backdrop{background:#0f172a65}
+.servo-property-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
+.report-content .servo-property-header h2{margin:0;font-size:20px}
+.servo-property-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;padding:18px 20px}
+.servo-property-section{min-width:0}
+.servo-property-section h3{font-size:15px!important;margin:0 0 12px!important}
+.servo-property-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0 0 14px}
+.servo-property-grid label{display:flex;flex-direction:column;gap:5px;font-size:13px;min-width:0;margin:0}
+.servo-property-grid input:not([type=checkbox]),.servo-property-grid select{width:100%;min-width:0;min-height:42px;box-sizing:border-box;margin:0;padding:8px}
+.servo-property-grid input[type=color]{height:42px;padding:4px}
+.servo-property-grid .servo-checkbox{flex-direction:row;align-items:center;align-self:end;min-height:42px;gap:10px}
+.servo-property-grid input[type=checkbox]{width:19px;height:19px;margin:0;accent-color:var(--accent)}
+.servo-property-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding:14px 20px;border-top:1px solid var(--line);background:var(--raised)}
+.servo-property-actions button,.servo-property-section button,.servo-property-header button{min-height:42px}
+.servo-property-actions .primary{background:var(--primary);color:var(--text-primary);font-weight:650}
+.servo-property-message{flex:1;min-width:120px;overflow-wrap:anywhere;color:#f87171;font-size:13px}
+.light .servo-property-message{color:#a52a22}
+@media(max-width:640px){.servo-property-body{grid-template-columns:1fr;padding:14px}.servo-property-actions,.servo-property-header{padding:12px 14px}}
 @media print{
     .servo-graph-toolbar,.servo-graph-settings,.servo-graph-hint{display:none!important}
     #servoCurves .servo-curve-plot{max-height:260px}
