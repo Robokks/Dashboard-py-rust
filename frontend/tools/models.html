@@ -13,7 +13,7 @@
 <div class="model-detail" id="models"></div></div>
 <section class="adapter-master"><div class="adapter-heading"><div><h3>Adapter master Excel</h3><p class="muted">One column: Adapter Name. Row 2 = bit 0; subsequent rows follow in order.</p></div><button id="adapterTemplate" type="button">Excel template / export</button></div>
 <div class="adapter-import"><label for="adapterFile">Excel file (.xlsx)<input id="adapterFile" type="file" accept=".xlsx"></label><button id="importAdapters" type="button">Import adapters</button></div>
-<p id="adapterImportStatus" role="status" class="muted"></p></section>
+<p id="adapterImportStatus" role="status" class="muted"></p><div id="adapterExportPath" hidden><label for="adapterExportFile">Saved workbook (copy this path into File Explorer)<input id="adapterExportFile" type="text" readonly style="width:100%;box-sizing:border-box"></label></div></section>
 <div class="model-settings"><label class="model-plc-option"><input type="checkbox" id="writeToPlc"> Enable automatic PLC model/program/adapter download</label><p id="serialMasterHint" class="muted"></p><p id="mapHint" class="muted"></p></div>
 <div class="model-save-bar"><p id="catalogStatus" role="status"></p><div class="model-actions"><button id="discardCatalog">Discard changes</button><button id="saveCatalog" class="primary">Save catalog</button></div></div></section>
-</main><script type="module" src="/assets/tools/models.js?v=2"></script></body></html>
+</main><script type="module" src="/assets/tools/models.js?v=3"></script></body></html>
