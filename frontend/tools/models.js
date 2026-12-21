@@ -1,10 +1,31 @@
 import {$,api,node,applyTheme} from '../common.js';
 applyTheme();window.addEventListener('storage',applyTheme);
-let exporting=false;
+let exporting=false,view='selection',loadError='';
 let active=null,rows=[],busy=false,dirty=false,editorIndex=0,adapterDirty=false,currentModel=null;
 const text=(id,value,error=false)=>{const n=$(id);n.textContent=value;n.dataset.state=error?'error':'ok'};
 const option=(label,value)=>{const n=node('option',label);n.value=value;return n};
+const views={selection:'selectionPanel',catalog:'modelEditor',master:'masterPanel'};
+function showView(name){
+ if(!Object.hasOwn(views,name)||name!=='selection'&&!active?.can_edit||busy)return;
+ view=name;renderView();buttons();
+}
+function renderView(){
+ if(!active?.can_edit)view='selection';
+ for(const [name,id] of Object.entries(views))$(id).hidden=name!==view;
+ for(const b of document.querySelectorAll('[data-model-view]')){
+   b.hidden=b.dataset.modelView!=='selection'&&!active?.can_edit;
+   b.setAttribute('aria-pressed',String(b.dataset.modelView===view));
+ }
+}
+for(const b of document.querySelectorAll('[data-model-view]'))b.onclick=()=>showView(b.dataset.modelView);
 function buttons(){
+ const notice=$('modelNotice');
+ const notices=[];
+ if(loadError)notices.push(loadError);
+ if(dirty&&view!=='catalog')notices.push('Model master has unsaved changes. Save or discard them before continuing.');
+ if(adapterDirty&&view!=='selection')notices.push('Production selection has unsaved changes. Save it before importing adapters.');
+ notice.hidden=!notices.length;notice.textContent=notices.join(' ');
+ for(const b of document.querySelectorAll('[data-model-view]'))b.disabled=busy;
  const loaded=!!active,selected=$('modelSelect').value&&$('programSelect').value!=='';
  $('applySelection').disabled=busy||!loaded||dirty||!selected;
  $('saveCatalog').disabled=busy||!dirty||!loaded;$('discardCatalog').disabled=busy||!dirty;
@@ -30,15 +51,15 @@ function updateAdapterCount(){const bits=adapterBits();$('adapterCount').textCon
 function renderAdapters(model){
  const names=active?.adapter_names??[],bind=active?.adapter_binding,list=$('adapterList');
  list.replaceChildren();
- if(!names.length){list.append(node('p','No adapters imported. Use Adapter master Excel below.'));$('adapterMapping').textContent='PLC source: adapter_selection';$('adapterStatus').textContent='';updateAdapterCount();return}
+ $('adapterModelName').textContent=model?.name?'For '+model.name:'Select a model';
+ if(!names.length){const empty=node('p','No adapters imported.');if(active?.can_edit){const link=node('button','Open adapter master');link.type='button';link.onclick=()=>showView('master');list.append(empty,link)}else list.append(empty);$('adapterMapping').hidden=true;$('adapterMapping').textContent='';$('adapterStatus').textContent='';updateAdapterCount();return}
  const valid=bind&&bind.count===names.length;
- $('adapterMapping').textContent=valid?bind.address+' · Boolean['+bind.count+']':'Map adapter_selection as M Boolean['+names.length+'] in Tag config → PLC write.';
+ $('adapterMapping').hidden=Boolean(valid);$('adapterMapping').textContent=valid?'':'Adapter PLC mapping not configured for '+names.length+' adapters. Set it in Tag config → PLC write.';
  $('adapterStatus').textContent=model?.adapter_selection?'Saved selection restored. Changes are saved with the model.':'Not saved for this model. Select required adapters, then save the model selection.';
- const base=valid?Number(bind.address.slice(1)):null;
  names.forEach((name,i)=>{
    const label=node('label');label.className='adapter-choice';const input=node('input');input.type='checkbox';input.checked=model?.adapter_selection?.[i]===true;
-   const info=node('span');info.append(node('strong',name),node('small','Bit '+i+(base!==null?' · M'+(base+i):'')));
-   input.onchange=()=>{adapterDirty=true;updateAdapterCount();$('adapterStatus').textContent='Unsaved adapter selection for '+(currentModel??'model');buttons()};
+   const info=node('span');info.append(node('strong',name));
+   input.onchange=()=>{adapterDirty=true;updateAdapterCount();$('adapterStatus').textContent='Unsaved adapter selection for '+(currentModel??'model');text('selectionStatus','Unsaved selection');buttons()};
    label.append(input,info);list.append(label);
  });updateAdapterCount();
 }
@@ -66,9 +87,18 @@ function renderList(){
    b.onclick=()=>{editorIndex=i;renderEditorRows()};return b;
  }));
 }
-function renderEditor(){
- $('modelEditor').hidden=!active.can_edit;
- renderEditorRows();
+function renderEditor(){renderEditorRows()}
+function renderMaster(){
+ const names=active?.adapter_names??[],binding=active?.adapter_binding;
+ const valid=binding&&binding.count===names.length;
+ const base=valid?Number(binding.address.slice(1)):null;
+ $('masterCount').textContent=names.length+' adapter'+(names.length===1?'':'s');
+ $('masterMapping').textContent=valid?'Mapped: '+binding.address+' · Boolean['+binding.count+']':'PLC write binding: adapter_selection · M Boolean['+names.length+'].';
+ const body=$('masterRows');
+ body.replaceChildren(...names.map((name,i)=>{
+   const tr=node('tr');tr.append(node('td',String(i)),node('td',name),node('td',base===null?'—':'M'+(base+i)));return tr;
+ }));
+ if(!names.length){const tr=node('tr'),td=node('td','No adapter names imported');td.colSpan=3;tr.append(td);body.append(tr)}
 }
 function renderEditorRows(){
  renderList();const detail=$('models');detail.replaceChildren();
@@ -98,20 +128,20 @@ function renderEditorRows(){
    for(const el of [name,number,remove]){const td=node('td');td.append(el);tr.append(td)}body.append(tr);
  });buttons();
 }
-function loadData(data){active=data;rows=data.models.map(m=>({...m,programs:m.programs.map(p=>({...p})),...(m.adapter_selection?{adapter_selection:[...m.adapter_selection]}:{})}));editorIndex=Math.max(0,Math.min(editorIndex,rows.length-1));dirty=false;$('writeToPlc').checked=active.write_to_plc;renderEditor();renderSelection()}
+function loadData(data){active=data;rows=data.models.map(m=>({...m,programs:m.programs.map(p=>({...p})),...(m.adapter_selection?{adapter_selection:[...m.adapter_selection]}:{})}));editorIndex=Math.max(0,Math.min(editorIndex,rows.length-1));dirty=false;$('writeToPlc').checked=active.write_to_plc;renderEditor();renderMaster();renderSelection();renderView();buttons()}
 async function reload(){
- busy=true;buttons();try{loadData(await api('/api/model-catalog'));text('selectionStatus',active.models.length?'Select a program for the model before scanning.':'No models available. Engineering users can add models.');text('catalogStatus','All changes saved.')}
- catch(e){text('selectionStatus',e.message,true)}finally{busy=false;buttons()}
+ busy=true;loadError='';buttons();try{loadData(await api('/api/model-catalog'));text('selectionStatus',active.models.length?'Select a program for the model before scanning.':'No models available. Engineering users can add models.');text('catalogStatus','All changes saved.')}
+ catch(e){loadError=e.message;text('selectionStatus',e.message,true)}finally{busy=false;buttons()}
 }
-$('modelSelect').onchange=()=>{if(adapterDirty&&!confirm('Discard unsaved adapter choices for this model?')){$('modelSelect').value=currentModel;return}programs()};$('programSelect').onchange=()=>{updateSelectedValues();buttons()};
+$('modelSelect').onchange=()=>{if(adapterDirty&&!confirm('Discard unsaved program and adapter choices for this model?')){$('modelSelect').value=currentModel;return}programs();text('selectionStatus','Review the program and adapters, then save.')};$('programSelect').onchange=()=>{adapterDirty=true;updateSelectedValues();text('selectionStatus','Unsaved selection');buttons()};
 $('addModel').onclick=()=>{rows.push({name:'',model_no:'',pattern:'',match_mode:'master',programs:[{label:'',value:''}],preferred:null});editorIndex=rows.length-1;renderEditorRows();changed();$('models').querySelector('input').focus()};
-$('writeToPlc').onchange=changed;$('discardCatalog').onclick=()=>{if(confirm('Discard unsaved catalog changes?'))reload()};
+$('writeToPlc').onchange=changed;$('discardCatalog').onclick=()=>{if(confirm(adapterDirty?'Discard unsaved catalog and production selection changes?':'Discard unsaved catalog changes?'))reload()};
 $('reload').onclick=()=>{if(!(dirty||adapterDirty)||confirm('Discard unsaved changes?'))reload()};
 $('closeTool').onclick=()=>{if(!(dirty||adapterDirty)||confirm('Discard unsaved changes?'))window.close()};
 window.addEventListener('beforeunload',e=>{if((dirty||adapterDirty)&&!busy){e.preventDefault();e.returnValue=''}});
 $('saveCatalog').onclick=async()=>{
  if(!active||busy||!dirty)return;
- if(adapterDirty&&!confirm('Save catalog and discard unsaved adapter choices?'))return;
+ if(adapterDirty&&!confirm('Save catalog and discard unsaved production selection?'))return;
  try{
    const seen=new Set(),length=active.serial_master?.length??0;
    const models=rows.map(r=>{
@@ -129,7 +159,7 @@ $('applySelection').onclick=async()=>{
  const model=$('modelSelect').value,program=$('programSelect').value;
  const selectedAdapters=active.adapter_names?.length?{adapter_selection:adapterBits()}:{};
  busy=true;buttons();text('selectionStatus','Saving model and adapters…');
- try{loadData(await api('/api/model-selection','POST',{revision:active.revision,model,program,...selectedAdapters}));text('selectionStatus','Model, program and adapter selections saved. Downloaded when a matching barcode is accepted and automatic PLC download is enabled.')}
+ try{loadData(await api('/api/model-selection','POST',{revision:active.revision,model,program,...selectedAdapters}));text('selectionStatus','Saved. Applied on the next matching barcode when automatic download is enabled.')}
  catch(e){text('selectionStatus',e.message,true)}finally{busy=false;buttons()}
 };
 $('adapterFile').onchange=buttons;
