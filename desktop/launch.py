@@ -182,11 +182,14 @@ class DesktopWindow(FixedScaleWindow):
         screen = self.screen() or QApplication.primaryScreen()
         bounds = screen.availableGeometry()
         width, height = TOOL_WINDOW_SIZES.get(request.requestedUrl().path(), (1180, 780))
+        width = min(width, max(400, bounds.width()-32))
+        height = min(height, max(300, bounds.height()-64))
         if request.requestedUrl().path() == "/tools/download":
-            # Keep the controls visible while allowing normal resizing/maximizing.
-            child.setMinimumSize(min(800, max(400, bounds.width()-32)),
-                                 min(420, max(300, bounds.height()-64)))
-        child.resize(min(width, max(400, bounds.width()-32)), min(height, max(300, bounds.height()-64)))
+            # Fixed-size download window; retain the normal close action.
+            child.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, False)
+            child.setFixedSize(width, height)
+        else:
+            child.resize(width, height)
         child.move(bounds.center()-child.rect().center())
         self.root.children_windows.append(child)
         request.openIn(child.page())
