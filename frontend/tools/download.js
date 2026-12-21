@@ -20,14 +20,16 @@ const labels={calibration:'Calibration',setup:'System Setup',trip_limits:'Trip L
 const statuses={verified:'MATCH',mismatch:'MISMATCH',write_unconfirmed:'WRITE NOT CONFIRMED',readback_failed:'READBACK FAILED',not_sent:'NOT SENT',not_committed:'NOT COMMITTED',skipped:'SKIPPED — NO FILE VALUE'};
 function showResults(selected,receipts){
     for(const [id,groups] of selected){
-        let all=true,attempted=false,hasSkipped=false;
+        let all=true,attempted=false,skippedCount=0,verifiedCount=0,hasFailure=false;
         for(const g of groups){
             const blocks=receipts.filter(r=>g==='model'?['model_no','drive_program_no','adapter_selection'].includes(r.group):r.group===g);
-            hasSkipped=hasSkipped||blocks.some(r=>r.status==='skipped');
-            const ok=blocks.length>0&&blocks.every(r=>r.verified===true);
-            all=all&&ok;
+            const skipped=blocks.filter(r=>r.status==='skipped').length,checked=blocks.filter(r=>r.status!=='skipped');
+            const ok=checked.length>0&&checked.every(r=>r.verified===true);
+            skippedCount+=skipped;verifiedCount+=checked.filter(r=>r.verified===true).length;
+            hasFailure=hasFailure||!blocks.length||checked.some(r=>r.verified!==true);
+            all=all&&ok&&!skipped;
             attempted=attempted||blocks.some(r=>r.status!=='not_sent');
-            log((labels[g]||g)+': '+(ok?'MATCH — PLC readback verified':blocks.length?'NOT VERIFIED':'No readback receipt'));
+            log((labels[g]||g)+': '+(ok?(skipped?'AVAILABLE VALUES VERIFIED — '+skipped+' skipped':'MATCH — PLC readback verified'):skipped&&!checked.length?'NO FILE VALUES — '+skipped+' skipped':blocks.length?'NOT VERIFIED':'No readback receipt'));
             for(const r of blocks){
                 if(r.status==='skipped'){log(r.address+' · SKIPPED — '+r.error);continue}
                 log(r.address+' · '+r.count+' raw '+(r.address.startsWith('M')?'bits':'words')+' · '+(statuses[r.status]||(r.verified?'MATCH':'NOT VERIFIED')));
@@ -36,7 +38,7 @@ function showResults(selected,receipts){
                 if(r.error)log(r.error);
             }
         }
-        mark(id,all?'Verified — match':hasSkipped?'Incomplete — skipped tags':attempted?'Failed / incomplete':'Not sent',all?'ok':attempted?'error':'neutral');
+        mark(id,all?'Verified — match':hasFailure?(attempted?'Failed / incomplete':'Not sent'):skippedCount?(verifiedCount?'Verified available · '+skippedCount+' skipped':'No file values · '+skippedCount+' skipped'):'Not sent',all?'ok':hasFailure&&attempted?'error':'neutral');
     }
 }
 function showSources(){if(!activeFileSet){for(const id of ['dlCalibrationPath','dlSetupPath','dlTripPath'])$(id).textContent='Choose saved files in File configuration';return}const chosen=sources[activeFileSet]||{};$('dlCalibrationPath').textContent=chosen.calibration||'Internal calibration data, if configured';$('dlSetupPath').textContent=chosen.setup_trip||chosen.setup||'Internal setup data, if configured';$('dlTripPath').textContent=chosen.setup_trip||chosen.trip_limits||'Internal trip data, if configured';}
