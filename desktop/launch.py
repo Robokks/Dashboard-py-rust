@@ -32,7 +32,7 @@ TOOL_WINDOW_SIZES = {
     "/tools/fault": (1440, 900),
     "/tools/backup": (860, 580),
     "/tools/sequence_ids": (1100, 700),
-    "/tools/download": (920, 560),
+    "/tools/download": (1100, 700),
     "/tools/settings": (960, 480),
     "/tools/shifts": (760, 540),
     "/tools/barcode": (960, 640),
