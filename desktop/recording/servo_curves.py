@@ -130,3 +130,13 @@ def demo_curves(row):
         points[-1] = [end_x, end_y]
         result[side] = {"status": "Synthetic demo data", "points": points}
     return result
+
+
+def demo_report_curves(uid):
+    """Resolve only an isolated demo ID; never fall back to production data."""
+    if not re.fullmatch(r"demo-(?:0|[1-9][0-9]{0,2})", uid):
+        return None
+    from .press_reports import demo_rows
+    serial = f"DEMO-{int(uid[5:]) + 1:04}"
+    row = next((r for r in demo_rows({"serial": serial}) if r["id"] == uid), None)
+    return demo_curves(row) if row is not None else None
