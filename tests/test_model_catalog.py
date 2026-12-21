@@ -175,3 +175,21 @@ def test_diagnostic_model_preview_uses_production_match_and_never_writes():
     assert preview("XXAB1",{**value,"write_to_plc":False})["enabled"] is False
     assert preview("XXAB123456789")["status"]=="mapping_error"
     assert not getattr(plc,"write_history",[]) and plc.memory=={}
+
+
+def test_manual_download_model_only_keeps_verification_and_no_barcode_ack():
+    from desktop.plc.real_slmp import RealPLC
+    model={**row(),"preferred":"Test 11","adapter_selection":[True,False]}
+    mapping={"blocks":{},"rows":[
+        {"sheet":"Recipe","name":"Model","source":"model_no","address":"D4000","type":"real32","count":1},
+        {"sheet":"Recipe","name":"Program","source":"prg_no","address":"D4002","type":"real32","count":1},
+        {"sheet":"PCWrite","name":"Adapters","source":"adapter_selection","address":"M1000","type":"boolean","count":2},
+        {"sheet":"PCWrite","name":"ACK","source":"pc_ack","address":"D902","type":"real32","count":1}]}
+    plc=RealPLC(mapping)
+    selected=selection([model],"Model A",model["preferred"])
+    events=plc_values(selected,mapping)
+    receipts=asyncio.run(plc.download({},[],events))
+    assert {r["group"] for r in receipts}=={"model_no","drive_program_no","adapter_selection"}
+    assert all(r["verified"] for r in receipts)
+    assert plc.memory["M",1000] is True and plc.memory["M",1001] is False
+    assert ("D",902) not in plc.memory
