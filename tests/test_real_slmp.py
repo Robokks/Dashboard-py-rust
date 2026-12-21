@@ -797,3 +797,58 @@ def test_display_identity_clears_once_only_on_sequence_on_step_zero():
     r.read_healthy=lambda:True
     r.observe_identity_reset({"connected":True,"sequence_on":True,"step":0})
     assert not r.component_identity and r.test["id"]=="active-report"
+
+
+@pytest.mark.parametrize("bench,sequence,permit,healthy,write_enabled,allowed",[
+    (0,False,None,True,True,True),
+    (2,False,None,True,True,True),
+    (3,False,None,True,True,True),
+    (1,True,None,True,True,False),
+    (1,True,1.0,True,True,True),
+    (2,True,1,True,True,True),
+    (1,True,0,True,True,False),
+    (1,True,"1",True,True,False),
+    (0,False,0,True,True,False),
+    (1,True,1,False,True,False),
+    (1,True,1,True,False,False),
+])
+def test_manual_configuration_download_is_independent_of_fault_control(bench,sequence,permit,healthy,write_enabled,allowed):
+    from desktop.app import Runtime
+    r=Runtime.__new__(Runtime)
+    r.real=True
+    r.read_healthy=lambda:healthy
+    r.writes_enabled=lambda:write_enabled
+    r.invalidate_read=lambda:None
+    r.control_ready=lambda:False
+    r.sim_plc=SimpleNamespace(aliases={} if permit is None else {"configuration_download_ready":"Download ready"})
+    r.telegram={"bench_status":bench,"sequence_on":sequence,"faults":[1,2],
+                "configuration_download_ready":permit}
+    assert (not r.configuration_download_block_reason()) is allowed
+    if allowed:r.require_configuration_download()
+    else:
+        with pytest.raises(ValueError):r.require_configuration_download()
+    with pytest.raises(ValueError):r.require_healthy_read()
+
+
+def test_configuration_transfer_guard_preserves_default_machine_guard_and_readback():
+    from desktop.plc.sim_plc import SimPLC
+    plc=RealPLC({"blocks":{},"rows":[{"sheet":"Calibration","name":"Gain","source":"gain",
+              "address":"D3000","type":"real32","count":1}]})
+    calls=[];memory={};checks=[]
+    def default_guard():raise ValueError("Machine guard")
+    def transfer_guard():checks.append(True)
+    plc.write_guard=default_guard
+    async def write(addr,payload):
+        calls.append(addr);memory[addr]=tuple(payload)
+    async def read(addr,count):return memory[addr]
+    plc.wire=SimpleNamespace(write_block=write,read_block=read)
+    async def scenario():
+        recipe={"calibration":{"gain":1.0}}
+        receipts=await plc.download(recipe,["calibration"],guard=transfer_guard)
+        assert receipts[0]["verified"] is True
+        assert calls==["D3000"] and len(checks)>=2
+        assert plc.write_guard is default_guard
+        with pytest.raises(Exception,match="Machine guard"):
+            await plc.download(recipe,["calibration"])
+        assert calls==["D3000"]
+    asyncio.run(scenario())
