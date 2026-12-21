@@ -2,21 +2,36 @@ import {$,api,node,applyTheme,warn} from '../common.js';
 applyTheme();window.addEventListener('storage',applyTheme);$('closeTool').onclick=()=>window.close();
 const groups=['DI','DO','AI','AO'],types=['boolean','int16','uint16','int32','uint32','real32'];
 let latest=null,draft=[],closed=false,timer=null,saving=false;
-const format=v=>typeof v==='number'&&Number.isFinite(v)?v.toLocaleString('en-US',{maximumFractionDigits:4}):'—';
+const format=v=>typeof v==='number'&&Number.isFinite(v)?v.toLocaleString('en-US',{maximumFractionDigits:4}):'--';
+function qualityLabel(quality){
+    return quality==='stale'||quality==='unavailable'?'FEEDBACK UNAVAILABLE':String(quality||'unavailable').replaceAll('_',' ').toUpperCase();
+}
+function groupLabel(quality,connected){
+    return quality==='not_configured'?'NOT CONFIGURED':!connected?'FEEDBACK UNAVAILABLE':qualityLabel(quality);
+}
+function ioReading(row,group,connected){
+    const digital=group==='DI'||group==='DO';
+    const quality=!connected?'stale':row.quality||'unavailable';
+    const valid=quality==='good'&&(digital?typeof row.value==='boolean':typeof row.value==='number'&&Number.isFinite(row.value));
+    const state=valid?(digital?(row.value?'on':'off'):'good'):(quality==='good'?'invalid':quality);
+    return {state,valid,text:valid?(digital?(row.value?'ON':'OFF'):format(row.value)+(row.unit?' '+row.unit:'')):'--',
+        raw:valid&&Array.isArray(row.raw)?row.raw.join(' / '):'--',
+        description:valid?'Valid feedback':qualityLabel(state)};
+}
 function render(){
     const q=$('ioSearch').value.trim().toLowerCase(),health=$('ioHealth');
-    health.textContent=latest?.connected?'● '+(latest.mode||'PLC')+' CONNECTED':'● OFFLINE / STALE';health.dataset.state=latest?.connected?'ok':'error';
+    health.textContent=latest?.connected?'● '+(latest.mode||'PLC')+' CONNECTED':'● '+(latest?.mode||'PLC')+' OFFLINE';health.dataset.state=latest?.connected?'ok':'error';
     for(const g of groups){
         const rows=latest?.groups?.[g]??[],visible=rows.filter(r=>(r.name+' '+r.address).toLowerCase().includes(q)),target=$( 'rows'+g),fragment=document.createDocumentFragment();
-        $('count'+g).textContent=visible.length+' / '+rows.length+' channels'+(latest?.group_quality?.[g]?' · '+latest.group_quality[g].quality.replaceAll('_',' ').toUpperCase():'');
+        $('count'+g).textContent=visible.length+' / '+rows.length+' channels'+(latest?.group_quality?.[g]?' · '+groupLabel(latest.group_quality[g].quality,latest.connected):'');
         for(const r of visible){
             const tr=node('tr'),label=node('td'),name=node('strong',r.name),addr=node('small',r.address);addr.className='io-address';label.append(name,addr);tr.append(label);
-            const quality=latest.connected?r.quality:'stale',valid=quality==='good'&&r.value!=null;
+            const reading=ioReading(r,g,latest.connected);
             if(g==='DI'||g==='DO'){
-                const td=node('td'),indicator=node('span',valid?(r.value?'ON':'OFF'):quality.toUpperCase());indicator.className='io-indicator';indicator.dataset.state=valid?(r.value?'on':'off'):quality;td.append(indicator);tr.append(td);
+                const td=node('td'),indicator=node('span',reading.text);indicator.className='io-indicator';indicator.dataset.state=reading.state;indicator.title=reading.description;indicator.setAttribute('aria-label',reading.valid?reading.text:reading.description);if(!reading.valid)indicator.dataset.feedback='unavailable';td.append(indicator);tr.append(td);
             }else{
-                const raw=node('td',valid&&Array.isArray(r.raw)?r.raw.join(' / '):'—');raw.className='io-raw';
-                const value=node('td',valid?format(r.value)+(r.unit?' '+r.unit:''):quality.toUpperCase());value.className='io-scaled';tr.append(raw,value);
+                const raw=node('td',reading.raw);raw.className='io-raw';
+                const value=node('td',reading.text);value.className='io-scaled';if(!reading.valid){for(const cell of [raw,value]){cell.dataset.feedback='unavailable';cell.title=reading.description;cell.setAttribute('aria-label',reading.description)}}tr.append(raw,value);
             }
             fragment.append(tr);
         }
@@ -24,7 +39,7 @@ function render(){
         target.replaceChildren(fragment);
     }
 }
-async function poll(){try{latest=await api('/api/io');$('error').textContent=''}catch(e){if(latest)latest={...latest,connected:false};else latest={connected:false,groups:{}};warn(e)}finally{if(!closed){render();timer=setTimeout(poll,500)}}}
+async function poll(){try{latest=await api('/api/io','GET',undefined,AbortSignal.timeout(1500));$('error').textContent=''}catch(e){if(latest)latest={...latest,connected:false};else latest={connected:false,groups:{}};warn(e)}finally{if(!closed){render();timer=setTimeout(poll,500)}}}
 $('ioSearch').oninput=render;
 function edit(){
     const target=$('ioEditRows');target.replaceChildren();
