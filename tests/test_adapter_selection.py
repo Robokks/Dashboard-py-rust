@@ -2,7 +2,7 @@ from io import BytesIO
 from openpyxl import Workbook
 import pytest
 from desktop.configuration.model_catalog import ModelCatalog, revision, selection, match_serial, plc_values
-from desktop.configuration.adapter_workbook import import_xlsx, template
+from desktop.configuration.adapter_workbook import import_xlsx, template, save_template
 from desktop.plc.plc_transactions import plan_writes
 
 def model(name,pattern,number):
@@ -71,3 +71,17 @@ def test_adapter_readback_stops_before_ack():
             asyncio.run(plc.events(events))
             assert writes==["D910","D912","M600","D902"]
             assert memory["M600"]==(True,False,True)
+
+def test_save_adapter_template_without_overwriting(tmp_path):
+    folder=tmp_path/"adapter-exports"
+    blank=save_template(folder)
+    assert blank.name=="Adapter_Master.xlsx"
+    from openpyxl import load_workbook
+    book=load_workbook(blank)
+    assert book.active["A1"].value=="Adapter Name" and book.active.max_row==1
+    book.close()
+    original=blank.read_bytes()
+    second=save_template(folder,["Front","Rear"])
+    assert second.name=="Adapter_Master_2.xlsx"
+    assert import_xlsx(second.read_bytes())==["Front","Rear"]
+    assert blank.read_bytes()==original
