@@ -10,7 +10,7 @@ export function limitState(value, minimum, maximum) {
 // Readouts use the actual PLC engineering value, never its position within a scale.
 // Compare the unrounded value so display precision cannot hide a limit violation.
 export function engineeringReading(value, minimum, maximum, fresh = true, decimals = null) {
-    if (!fresh) return {state:'stale', text:'STALE'};
+    if (!fresh) return {state:'stale', text:'--'};
     const state = limitState(value, minimum, maximum);
     return {state, text:state === 'missing' ? '—' :
         decimals === null ? String(value) : value.toFixed(decimals)};
