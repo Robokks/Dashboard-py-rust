@@ -60,7 +60,7 @@ async function loadServoCurves(r){
         if(curveAbort!==abort||abort.signal.aborted)return;
         target.replaceChildren(curvePanel('LH',data.lh),curvePanel('RH',data.rh));
     }catch(e){
-        if(curveAbort===abort&&!abort.signal.aborted)target.replaceChildren(node('p','Unable to read drive sampling data'));
+        if(curveAbort===abort&&!abort.signal.aborted){console.error('Servo curve load failed',e);target.replaceChildren(node('p',(demo?'Unable to load demo curves: ':'Unable to read drive sampling data: ')+(e.message||'Unknown error')));}
     }
 }
 function graphQuality(c){const target=$('qualityGraph');target.replaceChildren();const s=svg();const colors=['#21875d','#d84f4f','#8794a4','#c69028','#64748b'];const vals=[c.ok,c.nok,c.unknown,c.incomplete,c.not_tested];let off=0;const circ=2*Math.PI*62;s.append(svgEl('circle',{cx:220,cy:98,r:62,fill:'none',stroke:'#8794a433','stroke-width':24}));if(c.total)vals.forEach((v,i)=>{const len=circ*v/c.total;if(v)s.append(svgEl('circle',{cx:220,cy:98,r:62,fill:'none',stroke:colors[i],'stroke-width':24,'stroke-dasharray':len+' '+circ,'stroke-dashoffset':-off,transform:'rotate(-90 220 98)'}));off+=len});s.append(svgEl('text',{x:220,y:96,'text-anchor':'middle',fill:'currentColor','font-size':25,'font-weight':'bold'},c.pass_rate===null?'—':c.pass_rate.toFixed(2)+'%'),svgEl('text',{x:220,y:115,'text-anchor':'middle',fill:'currentColor','font-size':11},'PASS RATE'));target.append(s);const l=node('div');l.className='quality-legend';vals.forEach((v,i)=>{const item=node('span');const dot=node('i');dot.style.backgroundColor=colors[i];item.append(dot,node('span',['OK','NOT OK','Unknown','Incomplete','Not tested'][i]+' '+v));l.append(item)});target.append(l)}
