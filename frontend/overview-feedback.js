@@ -7,3 +7,12 @@ export function servoTorqueFeedback(telegram,key){
     if(exact===undefined)return 'UNMAPPED';
     return typeof exact==='number'&&Number.isFinite(exact)?exact:'INVALID';
 }
+
+// Use the same unavailable state for invalid PLC feedback and socket loss.
+// Keep the quality state visible without presenting a last-known value as live.
+export function setOverviewFeedback(element,healthy,formattedValue){
+    element.textContent=healthy?(formattedValue??'—'):'--';
+    element.dataset.feedback=healthy?'good':'unavailable';
+    if(healthy)element.removeAttribute('title');
+    else element.title='PLC feedback unavailable';
+}
