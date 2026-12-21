@@ -1,5 +1,6 @@
-import {$,api,node,applyTheme,download} from '../common.js';
+import {$,api,node,applyTheme} from '../common.js';
 applyTheme();window.addEventListener('storage',applyTheme);
+let exporting=false;
 let active=null,rows=[],busy=false,dirty=false,editorIndex=0,adapterDirty=false,currentModel=null;
 const text=(id,value,error=false)=>{const n=$(id);n.textContent=value;n.dataset.state=error?'error':'ok'};
 const option=(label,value)=>{const n=node('option',label);n.value=value;return n};
@@ -12,7 +13,7 @@ function buttons(){
  $('programSelect').disabled=busy||!active?.models.length;
  $('writeToPlc').disabled=busy;
  $('importAdapters').disabled=busy||dirty||adapterDirty||!loaded||!$('adapterFile').files.length;
- $('adapterTemplate').disabled=busy||!loaded;
+ $('adapterTemplate').disabled=busy||exporting||!loaded;
  $('adapterFile').disabled=busy||dirty||adapterDirty;
  for(const el of $('adapterList').querySelectorAll('input'))el.disabled=busy||!selected;
  for(const el of document.querySelectorAll('#models input,#models select,#models button,#modelList button'))el.disabled=busy;
@@ -132,7 +133,20 @@ $('applySelection').onclick=async()=>{
  catch(e){text('selectionStatus',e.message,true)}finally{busy=false;buttons()}
 };
 $('adapterFile').onchange=buttons;
-$('adapterTemplate').onclick=()=>download('/api/model-catalog/adapters/template');
+$('adapterTemplate').onclick=async()=>{
+ if(!active||busy||exporting)return;
+ exporting=true;buttons();text('adapterImportStatus','Generating Excel workbook…');
+ $('adapterExportPath').hidden=true;
+ const controller=new AbortController();
+ const timer=setTimeout(()=>controller.abort(),15000);
+ try{
+    const data=await api('/api/model-catalog/adapters/export','POST',{},controller.signal);
+    $('adapterExportFile').value=data.path;
+    $('adapterExportPath').hidden=false;
+    text('adapterImportStatus','Excel workbook saved. Open the file using the path below.');
+ }catch(e){text('adapterImportStatus',e.name==='AbortError'?'Export timed out. Check the adapter-exports folder before retrying.':e.message,true)}
+ finally{clearTimeout(timer);exporting=false;buttons()}
+};
 $('importAdapters').onclick=async()=>{
  const file=$('adapterFile').files[0];if(!file||!active||busy||dirty||adapterDirty)return;
  if(file.size>4*1024*1024){text('adapterImportStatus','Workbook exceeds 4 MB',true);return}
