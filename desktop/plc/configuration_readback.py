@@ -58,6 +58,8 @@ async def compare(plc,recipe,groups,read_block):
             source=f["source"] or f["name"]
             if f["sheet"]!=GROUPS[group] or source not in value.skipped:continue
             rows.append({"group":group,"name":f["name"],"source":source,"index":None,"address":f["address"],"type":f["type"],
-                         "source_value":value.skipped[source],"expected":"—","actual":"Not read","expected_raw":[],"actual_raw":[],"match":False,"skipped":True})
-    matched=sum(row["match"] for row in rows)
-    return {"rows":rows,"matched":matched,"mismatched":len(rows)-matched,"total":len(rows)}
+                         "source_value":value.skipped[source],"expected":"—","actual":"Not read","expected_raw":[],"actual_raw":[],"match":None,"skipped":True})
+    compared=[row for row in rows if not row.get("skipped")]
+    matched=sum(row["match"] is True for row in compared)
+    return {"rows":rows,"matched":matched,"mismatched":len(compared)-matched,"total":len(rows),
+            "checked":len(compared),"skipped":len(rows)-len(compared)}
