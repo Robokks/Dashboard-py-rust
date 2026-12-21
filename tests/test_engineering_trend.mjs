@@ -80,7 +80,7 @@ test('trend and digital readouts share actual engineering values and raw limit c
     // Rounding for presentation must not affect the alarm.
     assert.deepEqual(engineeringReading(9.999,10,40,true,2), {state:'below',text:'10.00'});
     assert.deepEqual(engineeringReading(40.001,10,40,true,2), {state:'above',text:'40.00'});
-    assert.deepEqual(engineeringReading(250,0,100,false,2), {state:'stale',text:'STALE'});
+    assert.deepEqual(engineeringReading(250,0,100,false,2), {state:'stale',text:'--'});
     assert.deepEqual(engineeringReading(undefined,0,100), {state:'missing',text:'—'});
     assert.deepEqual(engineeringReading(Infinity,0,100), {state:'missing',text:'—'});
 });
