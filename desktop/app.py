@@ -1744,8 +1744,16 @@ async def put_model_catalog(a:dict,user=Depends(require_model_access)):
 @app.get("/api/model-catalog/adapters/template")
 async def adapter_template(user=Depends(require_model_access)):
     names=app.state.runtime.models.read().get("adapter_names",[])
-    return Response(adapter_workbook.template(names),media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    return Response(await asyncio.to_thread(adapter_workbook.template,names),media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition":"attachment; filename=Adapter_Master.xlsx"})
+
+@app.post("/api/model-catalog/adapters/export")
+async def save_adapter_template(user=Depends(require_model_access)):
+    r=app.state.runtime
+    names=r.models.read().get("adapter_names",[])
+    try:path=await asyncio.to_thread(adapter_workbook.save_template,r.layout.folder("downloads")/"adapter-exports",names)
+    except OSError as exc:raise HTTPException(500,"Unable to save adapter workbook: "+str(exc)) from exc
+    return {"path":str(path),"count":len(names)}
 
 @app.post("/api/model-catalog/adapters")
 async def import_model_adapters(request:Request,revision:str,user=Depends(require_model_access)):
