@@ -168,3 +168,45 @@ def test_array_sml_calibration_with_separate_offset():
     assert values["polynomial_c"]==[9.]*10
     assert values["linear_offset"]==[0.]*9+[1.]
     assert [b["xls_source"] for b in bindings[:4]]==["polynomial_a","linear_m","polynomial_c","linear_offset"]
+
+
+def test_named_calibration_only_mapped_lh_rh_channels():
+    rows=parse(fixture().replace(b"0.000000\t1.000000\t0.000000",b"0.125000\t8.000000\t9.000000"))
+    rows[0]["parameter"]="LH SERVO PRESS LOAD"
+    rows[1]["parameter"]="RH SERVO PRESS LOAD"
+    for i in range(2,len(rows)):rows[i]["parameter"]=f"AI_SPARE {i-1}"
+    fields=[]
+    for i in range(2):
+        for suffix,addr,kind in (
+            ("A",f"D{200+2*i}","real32"),
+            ("B",f"D{220+2*i}","real32"),
+            ("C",f"D{240+2*i}","real32"),
+            ("Offset",f"D{260+2*i}","real32"),
+            ("Signed bit",f"M{900+i}","boolean"),
+            ("ABS bit",f"M{910+i}","boolean")):
+            name=f"{rows[i]['parameter']} - {suffix}"
+            fields.append(dict(sheet="Calibration",name=name,source=name,address=addr,type=kind,count=1))
+    values,trace=mapped_values(rows,{"rows":fields})
+    assert len(values)==len(trace)==12
+    assert {b["xls_source"].split(".")[0] for b in trace}=={"A0","A1"}
+    assert values["LH SERVO PRESS LOAD - B"]==.003617
+    assert values["RH SERVO PRESS LOAD - C"]==9.
+    transfers=plan_writes(fields,{r["name"]:values[r["source"]] for r in fields})
+    touched={t.device+str(t.start+i) for t in transfers for i in range(len(t.payload))}
+    expected={f"D{a+i}" for a in (200,220,240,260) for i in range(4)}
+    expected|={"M900","M901","M910","M911"}
+    assert touched==expected
+    # A mapped RH channel with a missing coefficient is still rejected.
+    with pytest.raises(ValueError,match="A1.absolute"):
+        mapped_values(rows,{"rows":fields[:-1]})
+    # Adding part of a spare mapping likewise requires the rest of its fields.
+    spare={"sheet":"Calibration","name":"AI_SPARE 1 - A","source":"AI_SPARE 1 - A",
+           "address":"D204","type":"real32","count":1}
+    with pytest.raises(ValueError,match="A2"):
+        mapped_values(rows,{"rows":fields+[spare]})
+    # Explicit scalar bindings can select a subset too.
+    explicit=[{**field,"source":b["xls_source"].replace(".linear_m",".polynomial_b")
+              if field["name"].endswith(" - B") else b["xls_source"]}
+              for field,b in zip(fields,trace)]
+    explicit_values,explicit_trace=mapped_values(rows,{"rows":explicit})
+    assert len(explicit_values)==len(explicit_trace)==12
