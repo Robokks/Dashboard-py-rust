@@ -42,3 +42,46 @@ def test_binary_schema_and_six_arrays(tmp_path):
     with pytest.raises(ValueError,match="exceeds MAX"):mapped_values(selected(record(True)),mapping)
     for invalid in (raw[:-1],raw+b"x",raw[:25]+b"\0"+raw[26:]):
         with pytest.raises(ValueError):decode(invalid)
+
+
+def test_named_available_dtlg_values_and_missing_fields(tmp_path):
+    arrays=selected(record())
+    arrays["misc_bool"][0]["name"]="PLC PC Communication Bypass"
+    fields=[
+        {"sheet":"SystemSetup","name":"PLC PC Communication Bypass","source":"PLC PC Communication Bypass","type":"boolean","address":"M400","count":1},
+        {"sheet":"SystemSetup","name":"Missing","source":"Missing","type":"int16","address":"D400","count":1},
+        {"sheet":"SystemSetup","name":"Delay","source":"Delay","type":"real32","address":"D450","count":1},
+        {"sheet":"TripLimits","name":"Load1 - Low Limit","source":"Load1 - Low Limit","type":"real32","address":"D500","count":1},
+        {"sheet":"TripLimits","name":"Load2 - High Limit","source":"Load2 - High Limit","type":"real32","address":"D502","count":1},
+        {"sheet":"TripLimits","name":"Load1 - Fault Enable","source":"Load1 - Fault Enable","type":"real32","address":"D504","count":1}]
+    result=mapped_values(arrays,{"rows":fields})
+    assert result["setup"]=={"PLC PC Communication Bypass":False,"Delay":12.}
+    assert "Missing" in result["setup"].skipped
+    assert result["trip_limits"]=={"Load1 - Low Limit":1.,"Load2 - High Limit":2.}
+    assert "Load1 - Fault Enable" in result["trip_limits"].skipped
+    arrays["fault_max"][0]["value"]=0.
+    assert mapped_values(arrays,{"rows":fields},groups=("setup",))["setup"]==result["setup"]
+    with pytest.raises(ValueError,match="exceeds MAX"):mapped_values(arrays,{"rows":fields})
+    arrays["misc_bool"][0]["value"]=True
+    with pytest.raises(ValueError,match="bypass"):mapped_values(arrays,{"rows":fields},groups=("setup",))
+
+
+def test_named_dtlg_write_skips_missing_and_verifies_available():
+    import asyncio
+    from desktop.plc.real_slmp import RealPLC
+    from desktop.plc.configuration_readback import compare
+    fields=[
+        {"sheet":"SystemSetup","name":"Integer","source":"Integer","type":"int16","address":"D400","count":1},
+        {"sheet":"SystemSetup","name":"Unknown","source":"Unknown","type":"int16","address":"D401","count":1},
+        {"sheet":"SystemSetup","name":"Delay","source":"Delay","type":"real32","address":"D450","count":1}]
+    mapping={"rows":fields,"blocks":{}}
+    plc=RealPLC(mapping)
+    result=mapped_values(selected(record()),mapping,groups=("setup",))
+    receipts=asyncio.run(plc.download(result,["setup"]))
+    assert all(r["verified"] for r in receipts if r["status"]!="skipped")
+    assert [r["address"] for r in receipts if r["status"]=="skipped"]==["D401"]
+    assert ("D",401) not in plc.memory
+    async def read(addr,count):return tuple(plc.memory[(addr[0],int(addr[1:])+i)] for i in range(count))
+    report=asyncio.run(compare(plc,result,["setup"],read))
+    assert report["matched"]==2
+    assert next(r for r in report["rows"] if r["name"]=="Unknown")["skipped"]
