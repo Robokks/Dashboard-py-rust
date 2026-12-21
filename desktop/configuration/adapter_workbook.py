@@ -1,5 +1,6 @@
 """Import adapter names in exact Excel row order; no PLC access."""
 from io import BytesIO
+from pathlib import Path
 from zipfile import ZipFile
 from openpyxl import Workbook, load_workbook
 from .model_catalog import MAX_ADAPTERS, normalize_adapter_names
@@ -35,3 +36,22 @@ def template(names=()):
         ws.append([name]);ws.cell(ws.max_row,1).data_type="s"
     ws.column_dimensions["A"].width=42;ws.freeze_panes="A2"
     out=BytesIO();book.save(out);book.close();return out.getvalue()
+
+def save_template(folder, names=()):
+    """Save an export without a native file dialog or overwriting any existing file."""
+    content=template(names)
+    folder=Path(folder)
+    folder.mkdir(parents=True,exist_ok=True)
+    for number in range(1,10001):
+        name="Adapter_Master.xlsx" if number==1 else f"Adapter_Master_{number}.xlsx"
+        path=folder/name
+        try:stream=path.open("xb")
+        except FileExistsError:continue
+        try:
+            with stream:
+                stream.write(content)
+        except Exception:
+            path.unlink(missing_ok=True)
+            raise
+        return path.resolve()
+    raise OSError("Too many adapter exports in the folder")
