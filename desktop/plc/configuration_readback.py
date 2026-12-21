@@ -1,6 +1,7 @@
 """Read-only comparison against the same encoded payload used by download."""
 from .plc_blocks import BlockPlan, WIDTHS, checked_words
 from .plc_transactions import split_address
+from ..configuration.dtlg_setup import AvailableValues
 
 GROUPS={"calibration":"Calibration","setup":"SystemSetup","trip_limits":"TripLimits"}
 
@@ -37,6 +38,7 @@ async def compare(plc,recipe,groups,read_block):
             device,start=split_address(field["address"])
             kind,count=field["type"],field["count"]
             source=field["source"] or field["name"]
+            if isinstance(recipe[group],AvailableValues) and source in recipe[group].skipped:continue
             source_value=recipe[group][source] if isinstance(recipe[group],dict) else recipe[group]
             width=(count+1)//2 if kind=="string" else WIDTHS.get(kind,1)
             for i in range(1 if kind=="string" else count):
@@ -49,5 +51,13 @@ async def compare(plc,recipe,groups,read_block):
                     "source_value":str(source_value[i] if count>1 and kind!="string" else source_value),
                     "expected":display_value(want,kind,addr),"actual":display_value(got,kind,addr),
                     "expected_raw":list(want),"actual_raw":list(got),"match":want==got})
+    for group in groups:
+        value=recipe[group]
+        if not isinstance(value,AvailableValues):continue
+        for f in plc.mapping["rows"]:
+            source=f["source"] or f["name"]
+            if f["sheet"]!=GROUPS[group] or source not in value.skipped:continue
+            rows.append({"group":group,"name":f["name"],"source":source,"index":None,"address":f["address"],"type":f["type"],
+                         "source_value":value.skipped[source],"expected":"—","actual":"Not read","expected_raw":[],"actual_raw":[],"match":False,"skipped":True})
     matched=sum(row["match"] for row in rows)
     return {"rows":rows,"matched":matched,"mismatched":len(rows)-matched,"total":len(rows)}
