@@ -291,6 +291,28 @@ class Runtime:
         if self.real and not self.control_ready():
             raise ValueError("PLC control operation inhibited by invalid control feedback or emergency stop")
 
+    def configuration_download_block_reason(self):
+        if not self.read_healthy():return "PLC communication unavailable"
+        if not self.writes_enabled():return "PLC write access unavailable"
+        if not self.real:return ""
+        # Configuration transfers are separate from machine operation commands.
+        # A mapped PLC-owned permit can explicitly authorize a transfer during
+        # SEQ ON, including a sequence waiting for revised parameters.
+        if "configuration_download_ready" in self.sim_plc.aliases:
+            permit=self.telegram.get("configuration_download_ready")
+            if type(permit) in (bool,int,float) and permit==1:return ""
+            return "PLC configuration download permission not active"
+        # Legacy maps may download at a stopped sequence, including faults and
+        # E-stop. Never assume an absent permit authorizes a live transfer.
+        if self.telegram.get("sequence_on") is False and self.telegram.get("bench_status") in (0,2,3):
+            return ""
+        return "Live download requires PLC configuration_download_ready permission"
+
+    def require_configuration_download(self):
+        self.require_communication_write()
+        reason=self.configuration_download_block_reason()
+        if reason:raise ValueError(reason)
+
     async def selected_recipe(self,name,groups,*,model_events=None):
         recipe=self.settings.value["recipes"].get(name)
         if recipe is None:raise ValueError("Unknown profile")
@@ -792,17 +814,14 @@ class Runtime:
             elif name=="popup_response":
                 await self.respond_to_popup(a, actor)
             elif name=="download":
-                if s.get("sequence_on") or not s.get("connected"):raise ValueError("Download requires connected idle machine")
-                if self.real and (s.get("bench_status")!=0 or not self.fault_feedback_good() or any(x!=-1 for x in s.get("faults",[]))):
-                    raise ValueError("Downloads require fresh fault-free idle feedback")
-                self.require_healthy_read()
+                self.require_configuration_download()
                 groups=a.get("groups",[])
                 if not isinstance(groups,list) or not groups:raise ValueError("Select download groups")
                 if "profile" in groups and not self.settings.value["barcode"]["profile_download"]:
                     raise ValueError("Profile download is disabled in Barcode configuration")
                 recipe=await self.selected_recipe(a.get("recipe"),groups)
                 if not recipe or not groups or any(g not in recipe for g in groups):raise ValueError("Invalid download selection")
-                try:self.transfer_receipts=await self.sim_plc.download(recipe,groups)
+                try:self.transfer_receipts=await self.sim_plc.download(recipe,groups,guard=self.require_configuration_download)
                 except DownloadVerificationError as exc:
                     self.transfer_receipts=exc.receipts
                     self.audit.add(actor,"download verification failed",exc.receipts)
@@ -1059,7 +1078,7 @@ class Runtime:
         fault_good=quality is None or quality["Fault"]["quality"]=="good"
         telegram={**self.telegram,"io":self.io_diagnostics.read(self.sim_plc,self.telegram,self.read_healthy(),quality)}
         if not fault_good:telegram.update(faults_available=False,faults=[])
-        return {"map_revision":getattr(self,"map_revision",0),"result_monitor":self.result_monitor(),"command_protocol":("plc_reset_ack" if self.plc_reset_ack_mode() else "plc_reset_no_ack") if self.plc_reset_mode() else "request_id_ack","command_latch_status":self.command_latch.status if self.plc_reset_mode() else None,"acknowledged_faults":sorted(self.acknowledged_faults),"fault_reset_block_reason":self.fault_reset_block_reason(),"barcode_workflow":{k:self.settings.value["barcode"][k] for k in ("scanner_enabled","default_serial","scan_order","profile_download","combined_timestamp")},"group_quality":quality,"plc_online":self.plc_online(),"tcp_connected":tcp_connected,"data_available":bool(self.telegram.get("data_available",self.last_good_read is not None)),"current_shift":self.shifts.current(),"slmp_data_valid":self.read_healthy(),"control_ready":self.control_ready(),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":telegram,"active_fault_details":self.fault_catalog.active(telegram.get("faults",[])),"test":self.test,"component_identity":dict(getattr(self,"component_identity",{})),"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"scan_attempt":getattr(self,"scan_attempt",0),"barcode_rejection":getattr(self,"barcode_rejection",None),"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"write_verification_history":getattr(self.sim_plc,"write_history",[]),"barcode_scanner":self.scanner.snapshot(),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"scan_auto_ready":bool(self.auto_commands and self.sequence_actor and self.writes_enabled()),"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
+        return {"map_revision":getattr(self,"map_revision",0),"result_monitor":self.result_monitor(),"command_protocol":("plc_reset_ack" if self.plc_reset_ack_mode() else "plc_reset_no_ack") if self.plc_reset_mode() else "request_id_ack","command_latch_status":self.command_latch.status if self.plc_reset_mode() else None,"acknowledged_faults":sorted(self.acknowledged_faults),"fault_reset_block_reason":self.fault_reset_block_reason(),"configuration_download_block_reason":self.configuration_download_block_reason(),"barcode_workflow":{k:self.settings.value["barcode"][k] for k in ("scanner_enabled","default_serial","scan_order","profile_download","combined_timestamp")},"group_quality":quality,"plc_online":self.plc_online(),"tcp_connected":tcp_connected,"data_available":bool(self.telegram.get("data_available",self.last_good_read is not None)),"current_shift":self.shifts.current(),"slmp_data_valid":self.read_healthy(),"control_ready":self.control_ready(),"read_healthy":self.read_healthy(),"pc_heartbeat":{"value":self.pc_heartbeat,"status":self.heartbeat_status if self.read_healthy() else "blocked","interval_ms":self.profile["poll_ms"]},"mode":"REAL SLMP" if self.real else "VIRTUAL SLMP" if self.virtual else "SIMULATION ONLY","writes_enabled":self.writes_enabled(),"ipc":self.transport.mode,"database_backend":self.backend,"profile_id":self.profile["id"],"telegram":telegram,"active_fault_details":self.fault_catalog.active(telegram.get("faults",[])),"test":self.test,"component_identity":dict(getattr(self,"component_identity",{})),"probes":self.probes.snapshot(),"error":self.error,"logger":self.logger.status(),"popup":operator_popup(self.popup_manager.state()),"barcode_occurrence":self.barcode_occurrence,"scan_attempt":getattr(self,"scan_attempt",0),"barcode_rejection":getattr(self,"barcode_rejection",None),"recipe":self.recipe,"sim_writes":self.sim_writes,"transfer_receipts":self.transfer_receipts,"write_verification_history":getattr(self.sim_plc,"write_history",[]),"barcode_scanner":self.scanner.snapshot(),"scanned":dict(self.scan_fields),"resources":self.resource_data,"poll_target_ms":self.profile["poll_ms"],"poll_interval_ms":self.poll_interval,"poll_overruns":self.poll_overruns,"database_error":self.db_error,"auto_commands":self.auto_commands,"scan_auto_ready":bool(self.auto_commands and self.sequence_actor and self.writes_enabled()),"command_error":self.command_error,"command_retries":self.command_retries,"ack_retries":self.ack_retries,"simulator_restarts":self.restarts}
     async def close(self):
         """Release every started resource, including after partial startup failure."""
         errors=[]
