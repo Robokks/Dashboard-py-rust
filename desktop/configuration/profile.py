@@ -15,11 +15,11 @@ def profile_source(root: Path, name: str) -> Path:
 
 
 def apply_seal_press_torque_overview(profile):
-    """Upgrade only the SML overview cards, including restored profile definitions."""
+    """Preserve the SML PLC bindings while updating their operator display labels."""
     if profile.get("id")!="seal-press-demo":return
     replacements={
-        "lh_servo_press_load":{"id":"T0_LH SERVO TORQUE","label":"LH Servo Torque","unit":""},
-        "rh_servo_press_load":{"id":"T0_RH SERVO TORQUE","label":"RH Servo Torque","unit":""},
+        "lh_servo_press_load":{"id":"T0_LH SERVO TORQUE","label":"LH Servo Load","unit":"N"},
+        "rh_servo_press_load":{"id":"T0_RH SERVO TORQUE","label":"RH Servo Load","unit":"N"},
     }
     overview=profile.get("overview")
     if not isinstance(overview,list):return
@@ -30,6 +30,11 @@ def apply_seal_press_torque_overview(profile):
                 profile["tags"].append(dict(tag))
                 known.add(tag["id"])
             profile["overview"]=[tag["id"] if key==old else key for key in profile["overview"]]
+        # Already-migrated/restored definitions may still carry the old Torque label.
+        if tag["id"] in profile["overview"]:
+            for existing in profile["tags"]:
+                if existing["id"]==tag["id"]:
+                    existing.update(label=tag["label"],unit=tag["unit"])
 
 
 def load_profile(root: Path, name: str | None = None) -> dict:
