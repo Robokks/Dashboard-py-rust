@@ -56,35 +56,68 @@ def read(path):
     if not p.is_absolute() or p.suffix.lower()!=".xls":raise ValueError("Select an absolute path to a LabVIEW calibration XLS")
     with p.open("rb") as stream:return parse(stream.read(4*1024*1024+1))
 
+# Match named scalar tags to exact workbook parameter names, never to an address
+# or row position guessed from the configured PLC address.
+NAMED_SUFFIXES={
+    "a":"polynomial_a","b":"polynomial_b","c":"polynomial_c",
+    "m":"linear_m","offset":"linear_offset",
+    "signed bit":"invert","invert":"invert","abs bit":"absolute","absolute":"absolute",
+}
+
+def _parameter_key(name):
+    return " ".join(name.casefold().replace("_"," ").split())
+
+def _resolve_source(rows,field):
+    source=field["source"] or field["name"]
+    scalar=re.fullmatch(r"A(0|[1-9][0-9]*)\.([a-z_]+)",source)
+    if scalar:
+        idx,key=int(scalar[1]),scalar[2]
+        if idx>=len(rows) or key not in COLUMNS or field["count"]!=1:
+            raise ValueError("Invalid scalar calibration source "+source)
+        return idx,key
+    if source in COLUMNS:return None,source
+    named=re.fullmatch(r"(.+)\s*[-–—]\s*(.+)",source)
+    if named:
+        key=NAMED_SUFFIXES.get(_parameter_key(named[2]))
+        if key is not None:
+            matches=[i for i,r in enumerate(rows) if _parameter_key(r["parameter"])==_parameter_key(named[1])]
+            if len(matches)!=1:
+                raise ValueError("Calibration parameter must match exactly one XLS row: "+named[1])
+            if field["count"]!=1:raise ValueError(source+": named calibration tag count must be 1")
+            return matches[0],key
+    raise ValueError("Unmapped calibration source "+source+"; use explicit XLS field names or Parameter Name - coefficient")
+
 def mapped_values(rows,mapping):
-    """Explicit Source bindings: full arrays or A<n>.<field> scalars.
-    The configured tag map determines integer/Boolean storage of flags.
-    If neither linear field has a PLC binding, the polynomial B/C destinations
-    receive XLS M/offset, while A retains its XLS polynomial value.
-    No implicit padding, truncation, coefficient recomputation or default values.
+    """Resolve explicit arrays/scalars or exact workbook-parameter tag names.
+
+    A/B/C/Offset maps without a dedicated M register use XLS A, M, C,
+    offset respectively. Legacy A/B/C-only maps retain the previously
+    qualified A, M, offset rule. Full A/B/C/M/Offset maps remain explicit.
     """
     fields=[r for r in mapping["rows"] if r["sheet"]=="Calibration"]
     if not fields:raise ValueError("No configured Calibration PLC tags")
+    resolved=[(field,*_resolve_source(rows,field)) for field in fields]
     linear_keys={"linear_m","linear_offset"}
-    configured_keys={(field["source"] or field["name"]).rsplit(".",1)[-1] for field in fields}
-    shared_coefficients=not (configured_keys & linear_keys)
-    effective_fields={"polynomial_b":"linear_m","polynomial_c":"linear_offset"} if shared_coefficients else {}
+    configured_keys={key for _,_,key in resolved}
+    if "linear_m" in configured_keys:
+        # Dedicated M register: require all seven original fields per channel.
+        required=set(COLUMNS)
+        effective_fields={}
+    elif "linear_offset" in configured_keys:
+        # SML A/B/C/Offset layout: B is M, C remains the XLS polynomial C.
+        required=set(COLUMNS)-{"linear_m"}
+        effective_fields={"polynomial_b":"linear_m"}
+    else:
+        # Backward compatibility with a three-coefficient map (no Offset).
+        required=set(COLUMNS)-linear_keys
+        effective_fields={"polynomial_b":"linear_m","polynomial_c":"linear_offset"}
     result={};bindings=[];covered=set()
-    for field in fields:
+    for field,idx,key in resolved:
         source=field["source"] or field["name"]
-        scalar=re.fullmatch(r"A(0|[1-9][0-9]*)\.([a-z_]+)",source)
-        if scalar:
-            idx=int(scalar[1]);key=scalar[2]
-            if idx>=len(rows) or key not in COLUMNS or field["count"]!=1:
-                raise ValueError("Invalid scalar calibration source "+source)
-            values=[rows[idx][effective_fields.get(key,key)]]
-            channels=[idx]
-        else:
-            key=source
-            if key not in COLUMNS:raise ValueError("Unmapped calibration source "+source+"; use explicit XLS field names")
-            values=[r[effective_fields.get(key,key)] for r in rows]
-            channels=list(range(len(rows)))
-            if field["count"]!=len(values):raise ValueError(f"{source}: file has {len(values)} channels, PLC tag count is {field['count']}")
+        scalar=idx is not None
+        channels=[idx] if scalar else list(range(len(rows)))
+        values=[rows[i][effective_fields.get(key,key)] for i in channels]
+        if field["count"]!=len(values):raise ValueError(f"{source}: file has {len(values)} channels, PLC tag count is {field['count']}")
         for channel in channels:
             pair=(channel,key)
             if pair in covered:raise ValueError(f"Duplicate write binding A{channel}.{key}")
@@ -102,7 +135,6 @@ def mapped_values(rows,mapping):
         xls_key=effective_fields.get(key,key)
         xls_source=f"A{idx}.{xls_key}" if scalar else xls_key
         bindings.append({"source":source,"xls_source":xls_source,"values":values,"tag":field["name"],"address":field["address"],"type":kind,"count":field["count"]})
-    required=set(COLUMNS)-linear_keys if shared_coefficients else set(COLUMNS)
     missing={(i,k) for i in range(len(rows)) for k in required}-covered
     if missing:
         raise ValueError("Missing calibration bindings: "+", ".join(f"A{i}.{k}" for i,k in sorted(missing)[:12]))
