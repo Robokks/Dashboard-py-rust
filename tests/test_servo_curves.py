@@ -32,3 +32,19 @@ def test_truncated_and_ambiguous_curves(tmp_path):
     path.write_text(csv_block("ABC", 2, [(1, 2)]) + csv_block("ABC", 2, [(3, 4)]))
     assert "Multiple" in report_curves({"serial": "ABC", "repeat_no": 2}, tmp_path)["lh"]["status"]
     assert not report_curves({"serial": "../ABC", "repeat_no": 2}, tmp_path)["lh"]["points"]
+
+
+def test_demo_curves_are_deterministic_and_match_report_endpoints():
+    from desktop.recording.servo_curves import demo_curves
+
+    row = {"id": "demo-1", "datalog_received": True,
+           "lh_press_position": 125.4, "lh_press_load": 12450,
+           "rh_press_position": 125.3, "rh_press_load": 12380}
+    curves = demo_curves(row)
+    assert curves == demo_curves(row)
+    for side in ("lh", "rh"):
+        assert len(curves[side]["points"]) == 960
+        assert curves[side]["points"][-1] == [row[side + "_press_position"], row[side + "_press_load"]]
+        assert curves[side]["points"][0][1] < 0
+        assert curves[side]["status"] == "Synthetic demo data"
+    assert not demo_curves({**row, "datalog_received": False})["lh"]["points"]
