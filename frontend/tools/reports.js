@@ -1,5 +1,5 @@
 import {applicationSession} from './session.js';
-import {curvePanel} from './servo_graph.js?v=1';
+import {curvePanel} from './servo_graph.js?v=2';
 import {$,api,node,warn,download,applyTheme} from '../common.js';
 applyTheme();window.addEventListener('storage',applyTheme);$('closeTool').onclick=()=>window.close();
 let rows=[],selected=null,mode='reports',activeFilters={},summaryData=null,request=0,busy=false,demo=false,advancedFilters={},summaryReturn=null,detailPage=0;
