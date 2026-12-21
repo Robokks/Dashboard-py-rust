@@ -46,7 +46,8 @@ async def compare(plc,recipe,groups,read_block):
                 keys=[(device,point+j) for j in range(width)]
                 want=tuple(expected[key] for key in keys);got=tuple(memory[key] for key in keys)
                 addr=device+str(point)
-                rows.append({"group":group,"name":field["name"],"source":field["source"] or field["name"],
+                initialized=isinstance(recipe[group],AvailableValues) and source in recipe[group].padded and i>=recipe[group].padded[source]
+                rows.append({"group":group,"name":field["name"],"source":field["source"] or field["name"],"initialized":initialized,
                     "index":i if count>1 and kind!="string" else None,"address":addr,"type":kind,
                     "source_value":str(source_value[i] if count>1 and kind!="string" else source_value),
                     "expected":display_value(want,kind,addr),"actual":display_value(got,kind,addr),
@@ -62,4 +63,5 @@ async def compare(plc,recipe,groups,read_block):
     compared=[row for row in rows if not row.get("skipped")]
     matched=sum(row["match"] is True for row in compared)
     return {"rows":rows,"matched":matched,"mismatched":len(compared)-matched,"total":len(rows),
-            "checked":len(compared),"skipped":len(rows)-len(compared)}
+            "checked":len(compared),"skipped":len(rows)-len(compared),
+            "initialized":sum(bool(r.get("initialized")) for r in compared)}

@@ -38,7 +38,10 @@ def test_binary_schema_and_six_arrays(tmp_path):
         assert plan_writes([r for r in fields if r["sheet"]==sheet],expected[group])
     path=tmp_path/"data";path.write_bytes(raw)
     assert retrieve({},{"setup_trip":str(path)},["setup","trip_limits"],mapping)==expected
-    with pytest.raises(ValueError,match="differs"):mapped_values(arrays,{"rows":[*fields[:-1],{**fields[-1],"count":10}]})
+    padded=mapped_values(arrays,{"rows":[*fields[:-1],{**fields[-1],"count":10}]})
+    assert padded["trip_limits"]["fault_delay"]==[0,0,2]+[0]*7
+    assert padded["trip_limits"].padded=={"fault_delay":3}
+    with pytest.raises(ValueError,match="differs"):mapped_values(arrays,{"rows":[*fields[:-1],{**fields[-1],"count":2}]})
     with pytest.raises(ValueError,match="exceeds MAX"):mapped_values(selected(record(True)),mapping)
     for invalid in (raw[:-1],raw+b"x",raw[:25]+b"\0"+raw[26:]):
         with pytest.raises(ValueError):decode(invalid)
@@ -85,3 +88,27 @@ def test_named_dtlg_write_skips_missing_and_verifies_available():
     report=asyncio.run(compare(plc,result,["setup"],read))
     assert report["matched"]==2
     assert next(r for r in report["rows"] if r["name"]=="Unknown")["skipped"]
+
+def test_full_arrays_zero_filled_and_readback():
+    import asyncio
+    from desktop.plc.configuration_readback import compare
+    from types import SimpleNamespace
+    arrays=selected(record())
+    fields=[dict(sheet="SystemSetup",name=k,source=k,address=a,type=t,count=50)
+            for k,a,t in [("misc_bool","M400","boolean"),("misc_int","D400","int16"),("misc_real","D450","real32")]]
+    mapping={"rows":fields}
+    recipe=mapped_values(arrays,mapping,groups=("setup",))
+    assert recipe["setup"]["misc_bool"]==[False,True]+[False]*48
+    assert recipe["setup"]["misc_int"]==[10,2]+[0]*48
+    assert recipe["setup"]["misc_real"]==[12,1.5]+[0]*48
+    transfers=plan_writes(fields,recipe["setup"])
+    assert [(t.address,len(t.payload)) for t in transfers]==[("D400",150),("M400",50)]
+    plc=SimpleNamespace(mapping=mapping,prepare=lambda recipe,groups:[("setup",transfers)])
+    memory={(t.device,t.start+i):v for t in transfers for i,v in enumerate(t.payload)}
+    async def read(addr,count):return tuple(memory[(addr[0],int(addr[1:])+i)] for i in range(count))
+    report=asyncio.run(compare(plc,recipe,["setup"],read))
+    assert (report["checked"],report["matched"],report["initialized"])==(150,150,144)
+    memory["D",549]=1
+    report=asyncio.run(compare(plc,recipe,["setup"],read))
+    assert report["mismatched"]==1
+    assert any(r["initialized"] and not r["match"] for r in report["rows"])

@@ -282,6 +282,13 @@ class SimPLC:
                  for r in self.mapping["rows"] if r["sheet"]==GROUPS[g] and (r["source"] or r["name"]) in recipe[g].skipped]
         receipts=[{"group":group,"address":t.address,"count":len(t.payload),"verified":False,"status":"not_sent"}
                   for group,transfers in operations for t in transfers]
+        for g in groups:
+            value=recipe[g]
+            if not isinstance(value,AvailableValues) or not value.padded:continue
+            first=next((r for r in receipts if r["group"]==g),None)
+            if first is not None:
+                first["initialized_count"]=sum(r["count"]-value.padded[r["source"] or r["name"]]
+                    for r in self.mapping["rows"] if r["sheet"]==GROUPS[g] and (r["source"] or r["name"]) in value.padded)
         try:
             result=await self.execute(operations, before_commit=before_commit, download_receipts=receipts,guard=guard,display_values=events)
             self.last_transfers=result+skipped

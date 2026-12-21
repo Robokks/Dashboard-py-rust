@@ -210,3 +210,15 @@ def test_named_calibration_only_mapped_lh_rh_channels():
               for field,b in zip(fields,trace)]
     explicit_values,explicit_trace=mapped_values(rows,{"rows":explicit})
     assert len(explicit_values)==len(explicit_trace)==12
+
+def test_short_calibration_array_zero_fill():
+    rows=parse(fixture())[:2]
+    fields=[dict(sheet="Calibration",name=k,source=k,address=a,type=t,count=10)
+            for k,a,t in [("polynomial_a","D200","real32"),("polynomial_b","D220","real32"),
+            ("polynomial_c","D240","real32"),("linear_offset","D260","real32"),
+            ("invert","M900","boolean"),("absolute","M910","boolean")]]
+    values,bindings=mapped_values(rows,{"rows":fields})
+    assert values["polynomial_b"]==[.003617]*2+[0]*8
+    assert values["invert"]==[True,False]+[False]*8
+    assert all(b["initialized_count"]==8 for b in bindings)
+    assert [(t.address,len(t.payload)) for t in plan_writes(fields,values)]==[("D200",80),("M900",20)]

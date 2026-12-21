@@ -106,6 +106,7 @@ class AvailableValues(dict):
     def __init__(self):
         super().__init__()
         self.skipped={}
+        self.padded={}  # source -> number of original file values
 
 def _name(value):
     return " ".join(value.casefold().split())
@@ -139,7 +140,7 @@ def _source_rows(source,field,arrays,group):
 
 def mapped_values(arrays,mapping,groups=("setup","trip_limits")):
     """Resolve configured source arrays or exact named scalar values.
-    Absent named values are explicitly skipped, not padded or guessed.
+    Explicit arrays are zero-filled to their configured count; absent named scalars are skipped.
     """
     errors=[]
     if "setup" in groups:
@@ -162,14 +163,18 @@ def mapped_values(arrays,mapping,groups=("setup","trip_limits")):
             source=field["source"] or field["name"]
             if source in mapped or source in mapped.skipped:raise ValueError("Duplicate "+sheet+" source: "+source)
             key,rows=_source_rows(source,field,arrays,group)
-            if not rows:
-                if source in SOURCE_KEYS[group]:raise ValueError(source+": file array is empty")
+            array=source in SOURCE_KEYS[group]
+            if not rows and not array:
                 mapped.skipped[source]="No matching value in DTLG file"
                 continue
             vals=[r["value"] for r in rows]
-            if field["count"]!=len(vals):
-                raise ValueError(f"{source}: file length {len(vals)} differs from PLC count {field['count']}")
-            points={(key,r["index"]) for r in rows}
+            count=field["count"]
+            if len(vals)>count or (not array and count!=len(vals)):
+                raise ValueError(f"{source}: file length {len(vals)} differs from PLC count {count}")
+            points={(key,i) for i in range(count)} if array else {(key,r["index"]) for r in rows}
+            if len(vals)<count:
+                mapped.padded[source]=len(vals)
+                vals.extend([False if key=="misc_bool" else 0]*(count-len(vals)))
             if points & covered:raise ValueError("Duplicate "+sheet+" source binding: "+source)
             covered.update(points)
             kind=field["type"]

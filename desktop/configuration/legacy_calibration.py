@@ -7,6 +7,7 @@ import math
 import re
 from io import StringIO
 from pathlib import Path
+from .dtlg_setup import AvailableValues
 
 HEADER=("INDEX","PARAMETER NAME","MEASUREMENT UNIT","SENSITIVITY","SENSITIVITY","SENSITIVITY",
         "SENSOR SERIAL NO.","OUTPUT UNIT","RATED OUTPUT","MEASUREMENT UNIT","MEASUREMENT FULL SCALE",
@@ -111,13 +112,16 @@ def mapped_values(rows,mapping):
         # Backward compatibility with a three-coefficient map (no Offset).
         required=set(COLUMNS)-linear_keys
         effective_fields={"polynomial_b":"linear_m","polynomial_c":"linear_offset"}
-    result={};bindings=[];covered=set()
+    result=AvailableValues();bindings=[];covered=set()
     for field,idx,key in resolved:
         source=field["source"] or field["name"]
         scalar=idx is not None
-        channels=[idx] if scalar else list(range(len(rows)))
-        values=[rows[i][effective_fields.get(key,key)] for i in channels]
-        if field["count"]!=len(values):raise ValueError(f"{source}: file has {len(values)} channels, PLC tag count is {field['count']}")
+        count=field["count"]
+        channels=[idx] if scalar else list(range(count))
+        if not scalar and len(rows)>count:
+            raise ValueError(f"{source}: file has {len(rows)} channels, PLC tag count is {count}")
+        values=[rows[i][effective_fields.get(key,key)] if i<len(rows) else 0 for i in channels]
+        if not scalar and len(rows)<count:result.padded[source]=len(rows)
         for channel in channels:
             pair=(channel,key)
             if pair in covered:raise ValueError(f"Duplicate write binding A{channel}.{key}")
@@ -134,7 +138,7 @@ def mapped_values(rows,mapping):
         result[source]=value
         xls_key=effective_fields.get(key,key)
         xls_source=f"A{idx}.{xls_key}" if scalar else xls_key
-        bindings.append({"source":source,"xls_source":xls_source,"values":values,"tag":field["name"],"address":field["address"],"type":kind,"count":field["count"]})
+        bindings.append({"source":source,"xls_source":xls_source,"values":values,"tag":field["name"],"address":field["address"],"type":kind,"count":field["count"],"initialized_count":field["count"]-result.padded.get(source,field["count"])})
     # Scalar tags select the channels present in the active PLC tag map.
     # Unmapped XLS channels (e.g. unused AI spares) have no write destination.
     # Array bindings still cover every XLS channel and retain exact-count checks.

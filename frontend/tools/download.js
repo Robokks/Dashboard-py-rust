@@ -30,6 +30,8 @@ function showResults(selected,receipts){
             all=all&&ok&&!skipped;
             attempted=attempted||blocks.some(r=>r.status!=='not_sent');
             log((labels[g]||g)+': '+(ok?(skipped?'AVAILABLE VALUES VERIFIED — '+skipped+' skipped':'MATCH — PLC readback verified'):skipped&&!checked.length?'NO FILE VALUES — '+skipped+' skipped':blocks.length?'NOT VERIFIED':'No readback receipt'));
+            const initialized=blocks.reduce((n,r)=>n+(r.initialized_count||0),0);
+            if(initialized)log(initialized+' missing array elements initialized to zero / FALSE; included in full readback.');
             for(const r of blocks){
                 if(r.status==='skipped'){log(r.address+' · SKIPPED — '+r.error);continue}
                 log(r.address+' · '+r.count+' raw '+(r.address.startsWith('M')?'bits':'words')+' · '+(statuses[r.status]||(r.verified?'MATCH':'NOT VERIFIED')));

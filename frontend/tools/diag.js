@@ -186,7 +186,7 @@ function renderConfigRead(){
     const fragment=document.createDocumentFragment();
     for(const r of filtered){
         const tr=node('tr');
-        for(const value of [configGroupLabels[r.group]||r.group,r.name===r.source?r.name:r.name+' / '+r.source,r.index??'—',r.address,r.type.toUpperCase(),r.source_value,r.expected,r.actual])tr.append(node('td',String(value)));
+        for(const value of [configGroupLabels[r.group]||r.group,r.name===r.source?r.name:r.name+' / '+r.source,r.index??'—',r.address,r.type.toUpperCase(),r.initialized?r.source_value+' (initialized)':r.source_value,r.expected,r.actual])tr.append(node('td',String(value)));
         const td=node('td'),badge=node('span',r.skipped?'SKIPPED — NO FILE VALUE':r.match?'MATCH':'MISMATCH');badge.className='diag-status';badge.dataset.state=r.skipped?'neutral':r.match?'ok':'error';td.append(badge);tr.append(td);fragment.append(tr);
     }
     body.append(fragment);
@@ -202,7 +202,7 @@ $('configReadRun').onclick=async()=>{
     try{
         const d=await api('/api/diagnostics/configuration-readback','POST',{profile:profile.value,groups});
         configReadResult=d;const skipped=d.skipped??0,checked=d.checked??(d.total-skipped);status.textContent=d.mismatched?'MISMATCH':!checked?'NO VALUES COMPARED':skipped?'MATCHED AVAILABLE — SKIPPED TAGS':'ALL MATCHED';status.dataset.state=d.mismatched?'error':skipped||!checked?'neutral':'ok';
-        $('configReadMessage').textContent=d.matched+' matched / '+d.mismatched+' mismatched / '+checked+' checked / '+skipped+' skipped · '+d.mode+' · '+new Date(d.completed).toLocaleString();
+        $('configReadMessage').textContent=d.matched+' matched / '+d.mismatched+' mismatched / '+checked+' checked / '+skipped+' skipped / '+(d.initialized??0)+' initialized · '+d.mode+' · '+new Date(d.completed).toLocaleString();
         values('configReadSources',Object.entries(d.sources).map(([k,v])=>[configGroupLabels[k]||k,v]));renderConfigRead();
     }catch(e){status.textContent='READBACK FAILED';status.dataset.state='error';$('configReadMessage').textContent=e.message}
     finally{configReadBusy=false;button.disabled=profile.disabled=group.disabled=false}
