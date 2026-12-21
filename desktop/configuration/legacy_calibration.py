@@ -135,7 +135,12 @@ def mapped_values(rows,mapping):
         xls_key=effective_fields.get(key,key)
         xls_source=f"A{idx}.{xls_key}" if scalar else xls_key
         bindings.append({"source":source,"xls_source":xls_source,"values":values,"tag":field["name"],"address":field["address"],"type":kind,"count":field["count"]})
-    missing={(i,k) for i in range(len(rows)) for k in required}-covered
+    # Scalar tags select the channels present in the active PLC tag map.
+    # Unmapped XLS channels (e.g. unused AI spares) have no write destination.
+    # Array bindings still cover every XLS channel and retain exact-count checks.
+    # Never accept an incomplete set of coefficients for a configured channel.
+    configured_channels={i for i,_ in covered}
+    missing={(i,k) for i in configured_channels for k in required}-covered
     if missing:
         raise ValueError("Missing calibration bindings: "+", ".join(f"A{i}.{k}" for i,k in sorted(missing)[:12]))
     return result,bindings
