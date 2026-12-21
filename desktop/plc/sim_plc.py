@@ -117,6 +117,7 @@ class SimPLC:
                 raise ValueError("Write field exceeds block limit; segment explicitly")
             if row["sheet"]=="PCWrite":
                 key=row["source"] or row["name"]
+                if key=="adapter_selection" and (device!="M" or kind!="boolean"):raise ValueError("adapter_selection requires an M Boolean field")
                 if key=="serial_swapped" and (device!="D" or kind!="string"):
                     raise ValueError("serial_swapped requires a D STRING field (count in bytes)")
                 if key=="pc_heartbeat" and (n!=1 or not ((device=="M" and kind=="boolean") or (device=="D" and kind in HEARTBEAT_WORD_TYPES))):
@@ -363,3 +364,4 @@ class SimPLC:
         self.memory=stage
         self.last_transfers=receipts
         return receipts
+
