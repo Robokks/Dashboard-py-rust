@@ -1209,3 +1209,15 @@ body.light,.light body{--display-above:#ac2035}
 /* Never display stale PLC readings as live numeric values. */
 .operator [data-key] .number[data-feedback="unavailable"]{color:#f87171!important}
 .operator.light [data-key] .number[data-feedback="unavailable"]{color:#b91c1c!important}
+
+/* Unavailable feedback is a red dash, not a measurement or an OFF state. */
+.operator #pressMimic [data-feedback="unavailable"]{fill:#f87171;font-weight:650}
+.operator.light #pressMimic [data-feedback="unavailable"]{fill:#b91c1c}
+.operator .overview-io-state[data-state="unavailable"],
+.operator #digital .digital-indicator[data-state="stale"] .digital-value,
+.operator .trend-legend strong[data-state="stale"],
+.operator #result[data-feedback="unavailable"] td:last-child{color:#f87171}
+.operator.light .overview-io-state[data-state="unavailable"],
+.operator.light #digital .digital-indicator[data-state="stale"] .digital-value,
+.operator.light .trend-legend strong[data-state="stale"],
+.operator.light #result[data-feedback="unavailable"] td:last-child{color:#b91c1c}
