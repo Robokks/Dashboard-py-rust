@@ -199,16 +199,18 @@ let mappingRefresh=false;
 async function refreshMapping(){
  if(!active||busy||mappingRefresh)return;
  mappingRefresh=true;
+ const previous=active;
  try{
    const next=await api('/api/model-catalog');
-   if(busy||!active)return;
+   if(busy||active!==previous)return;
+   loadError='';
    if(JSON.stringify(next.adapter_names??[])!==JSON.stringify(active.adapter_names??[])){
      if(!dirty&&!adapterDirty)loadData(next);
      else {loadError='Adapter master changed in another window. Save or discard your edits and refresh.';buttons()}
      return;
    }
    active={...active,adapter_binding:next.adapter_binding,adapter_mapping_error:next.adapter_mapping_error,map_revision:next.map_revision,plc_bindings:next.plc_bindings};
-   renderAdapterMapping();renderMaster();
+   renderAdapterMapping();renderMaster();buttons();
  }catch(e){loadError='Unable to refresh active PLC mapping: '+e.message;buttons()}
  finally{mappingRefresh=false}
 }
