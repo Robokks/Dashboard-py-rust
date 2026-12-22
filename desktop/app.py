@@ -787,6 +787,7 @@ class Runtime:
                                     raise ValueError("Barcode request changed during master-log commit")
                                 self.test=registered
                                 self.update_identity_master(registered)
+                                await self.write_repeat_serial(registered,before_commit=before)
                                 # A combined request always creates the master log. Only
                                 # write a PLC timestamp/record ID if explicitly mapped.
                                 timestamp_mapped=any(r["sheet"]=="PCWrite" and (r["source"] or r["name"])=="timestamp" for r in self.sim_plc.mapping["rows"])
@@ -969,6 +970,19 @@ class Runtime:
                 "error":self.command_error,"last_saved":getattr(self,"last_result_report",None),
                 "dashboard_saved":getattr(self,"dashboard_result_report",None)}
 
+    async def write_repeat_serial(self, registered, before_commit=None):
+        """Write the drive serial using the committed master-log repeat before ACK."""
+        if not any(r["sheet"]=="PCWrite" and (r["source"] or r["name"])=="serial_swapped" for r in self.sim_plc.mapping["rows"]):
+            return
+        serial=registered["serial"]
+        repeat=registered["repeat_no"]
+        if type(repeat) is not int or repeat<0:
+            raise ValueError("Invalid master-log repeat number")
+        events={"serial_swapped":f"{serial}_{repeat}"}
+        self.sim_plc.prepare_events(events)
+        self.transfer_receipts+=await self.sim_plc.events(events,before_commit=before_commit)
+        self.sim_writes.update(events)
+
     async def register_master(self,key,component,actor,*,operator=None):
         selected=self.sequence_operator or ({**operator,"account":actor} if operator else self.operator_context if self.operator_context and self.operator_context.get("account")==actor else None)
         name=selected["name"] if selected else self.sequence_actor or actor
@@ -993,6 +1007,7 @@ class Runtime:
             self.transfer_receipts=await self.sim_plc.events({"timestamp":registered["id"]})
         else:
             self.transfer_receipts=await self.sim_plc.events({"timestamp":registered["id"]},before_commit=lambda: self.require_plc_command_occurrence(token,2))
+        await self.write_repeat_serial(registered,before_commit=(lambda: self.require_plc_command_occurrence(token,2)) if token is not None else None)
         self.sim_writes["timestamp"]=registered["id"]
     async def respond_to_popup(self, action, actor):
         manager = self.popup_manager
