@@ -1324,3 +1324,24 @@ body.light,.light body{--display-above:#ac2035}
   .operator #main .press-results .panel-heading h3 { font-size: 15px; }
   .operator #main .press-result-overall { padding: 4px 6px; font-size: 13px; }
 }
+
+/* Adapter presence beneath the press bed: selection and DI are independent. */
+.operator #main .adapter-presence { flex:none; min-width:0; }
+.adapter-presence-heading { display:flex; justify-content:space-between; align-items:center; gap:5px; margin-bottom:4px; font-size:12px; }
+#adapterPresenceModel { color:var(--muted); font-size:11px; overflow-wrap:anywhere; }
+.adapter-presence-layout { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr); gap:10px; }
+.adapter-presence-left,.adapter-presence-right { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; align-items:stretch; }
+.adapter-presence-right { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.adapter-presence-item { border:2px solid var(--line); border-radius:5px; padding:4px; background:var(--raised); min-width:0; display:grid; grid-template-rows:1fr auto auto; gap:2px; text-align:center; }
+.adapter-presence-name { font-size:11px; line-height:1.15; font-weight:650; overflow-wrap:anywhere; }
+.adapter-presence-state { font-size:14px; font-weight:750; color:var(--muted); }
+.adapter-presence-item[data-state=on] .adapter-presence-state { color:#22c55e; }
+.light .adapter-presence-item[data-state=on] .adapter-presence-state { color:#166534; }
+.adapter-presence-item:is([data-state=unavailable],[data-state=unmapped],[data-state=ambiguous]) .adapter-presence-state { color:#ef4444; font-size:11px; }
+.adapter-presence-required { font-size:10px; color:var(--muted); }
+.adapter-presence-item[data-required=true] { border-color:#d97706; animation:adapter-required 1.4s ease-in-out infinite; }
+.adapter-presence-item[data-required=true] .adapter-presence-required { color:var(--fg); font-weight:700; }
+@keyframes adapter-required { 50% { border-color:#fbbf24; box-shadow:inset 0 0 0 2px #f59e0b; } }
+@media(prefers-reduced-motion:reduce){.adapter-presence-item[data-required=true]{animation:none;}}
+@media(max-width:850px){.adapter-presence-layout{gap:5px}.adapter-presence-left{grid-template-columns:repeat(2,minmax(0,1fr))}.adapter-presence-right{grid-template-columns:minmax(0,1fr)}}
+@media(max-height:800px){.adapter-presence-item{padding:2px;gap:1px}.adapter-presence-name{font-size:10px}.adapter-presence-state{font-size:12px}.adapter-presence-required{font-size:9px}}

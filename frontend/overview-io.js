@@ -54,7 +54,7 @@ export function updateIndicator(indicator, state) {
     indicator.setAttribute('aria-label', description);
 }
 
-export function startOverviewIO(configuration, updatePresence, updateFixture) {
+export function startOverviewIO(configuration, updatePresence, updateFixture, updateAdapters) {
     const groups = ['DO', 'DI'];
     const configured = Object.fromEntries(groups.map(group => [
         group, new Set(configuration[group].map(keyOf))
@@ -147,6 +147,7 @@ export function startOverviewIO(configuration, updatePresence, updateFixture) {
     let timer;
     let closed = false;
     function render(data) {
+        updateAdapters?.(data);
         for (const group of groups) {
             const channels = new Map((data?.groups?.[group] ?? []).map(row => [keyOf(row.name), row]));
             const state = key => data ? statusFor(channels.get(key), data.connected) : 'unavailable';

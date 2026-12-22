@@ -1455,6 +1455,14 @@ async def read_io(user=Depends(require("view"))):
     connected=r.transport.client.connected if r.real else good
     return {"connected":connected,"mode":"REAL SLMP" if r.real else "VIRTUAL SLMP" if r.virtual else "SIMULATION ONLY","group_quality":quality,"groups":r.io_diagnostics.read(r.sim_plc,r.telegram,good,quality)}
 
+@app.get("/api/adapter-display")
+async def adapter_display(user=Depends(require("view"))):
+    """Read-only saved model selection for the adapter presence mimic."""
+    value=app.state.runtime.models.read()
+    selected=value.get("selected") or {}
+    return {"names":value.get("adapter_names",[]),"model":selected.get("model"),
+            "selection":selected.get("adapter_selection")}
+
 @app.get("/api/io/config")
 async def get_io_config(user=Depends(require("configure"))):
     r=app.state.runtime

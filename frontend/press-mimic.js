@@ -111,7 +111,7 @@ export function createPressMimic(doc,config){
                 good++;
             }
             el('pressFeedbackStatus').dataset.feedback='good';
-            el('pressFeedbackStatus').textContent=good===2?'LIVE POSITION FEEDBACK':good===1?'PARTIAL FEEDBACK · invalid axis held':'INVALID FEEDBACK · geometry held';
+            el('pressFeedbackStatus').textContent=good===2?'':good===1?'PARTIAL FEEDBACK · invalid axis held':'INVALID FEEDBACK · geometry held';
         }
     };
 }
