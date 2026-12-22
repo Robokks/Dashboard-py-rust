@@ -1,7 +1,7 @@
 from io import BytesIO
 from openpyxl import Workbook
 import pytest
-from desktop.configuration.model_catalog import ModelCatalog, revision, selection, match_serial, plc_values
+from desktop.configuration.model_catalog import ModelCatalog, revision, selection, match_serial, plc_values, adapter_binding, adapter_mapping_error
 from desktop.configuration.adapter_workbook import import_xlsx, template, save_template
 from desktop.plc.plc_transactions import plan_writes
 
@@ -85,3 +85,23 @@ def test_save_adapter_template_without_overwriting(tmp_path):
     assert second.name=="Adapter_Master_2.xlsx"
     assert import_xlsx(second.read_bytes())==["Front","Rear"]
     assert blank.read_bytes()==original
+
+
+def test_m861_six_adapter_active_mapping_and_payload():
+    from desktop.plc.real_slmp import RealPLC
+    config=mapping(6)
+    config["blocks"]={}
+    config["rows"][2]["address"]="M861"
+    plc=RealPLC(config)
+    assert adapter_binding(plc.mapping)=={
+        "address":"M861","type":"boolean","count":6,"source":"adapter_selection"}
+    assert adapter_mapping_error(plc.mapping,6) is None
+    bits=[True,False,False,True,False,False]
+    values=plc_values({"model_no":1,"program_value":2,"adapter_selection":bits},plc.mapping)
+    transfer=plan_writes([plc.mapping["rows"][2]],{"Adapters":values["adapter_selection"]},event=True)[0]
+    assert transfer.address=="M861" and transfer.payload==tuple(bits)
+    assert "Active M861 Boolean[6]; expected 5 adapters" in adapter_mapping_error(plc.mapping,5)
+    with pytest.raises(ValueError,match=r"Active M861 Boolean\[6\]; expected 5"):
+        plc_values({"model_no":1,"program_value":2,"adapter_selection":bits[:5]},plc.mapping)
+    missing={"rows":config["rows"][:2]}
+    assert "No adapter_selection binding in the active PLC map" in adapter_mapping_error(missing,6)
