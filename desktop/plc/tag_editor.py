@@ -119,9 +119,27 @@ def compile_map(value,*,partial=False):
     analog=AnalogReadPlan(compiled,rows)
     return PlcReadPlan(compiled, digital=DigitalReadPlan(rows, digital_arrays), analog=analog, partial=partial)
 
+def normalize_adapter_binding(value):
+    """Canonicalize only the explicitly configured adapter event identifier.
+
+    Text fields in old saved maps can contain invisible outer whitespace.
+    Never infer the binding from a display name or change any PLC address,
+    data type, count, or other event binding.
+    """
+    result=deepcopy(value)
+    if isinstance(result,dict) and isinstance(result.get("rows"),list):
+        for row in result["rows"]:
+            if not isinstance(row,dict) or row.get("sheet")!="PCWrite":continue
+            source=row.get("source")
+            if isinstance(source,str) and source.strip().casefold()=="adapter_selection":
+                row["source"]="adapter_selection"
+    return result
+
+
 def validate_map(value,*,partial=False):
+    value=normalize_adapter_binding(value)
     compile_map(value,partial=partial)
-    return deepcopy(value)
+    return value
 
 class MappingDraft:
     def __init__(self, path, profile, *, partial=False):

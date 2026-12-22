@@ -1,7 +1,7 @@
 from io import BytesIO
 from openpyxl import Workbook
 import pytest
-from desktop.configuration.model_catalog import ModelCatalog, revision, selection, match_serial, plc_values
+from desktop.configuration.model_catalog import ModelCatalog, revision, selection, match_serial, plc_values, adapter_binding, adapter_mapping_error
 from desktop.configuration.adapter_workbook import import_xlsx, template, save_template
 from desktop.plc.plc_transactions import plan_writes
 
@@ -85,3 +85,71 @@ def test_save_adapter_template_without_overwriting(tmp_path):
     assert second.name=="Adapter_Master_2.xlsx"
     assert import_xlsx(second.read_bytes())==["Front","Rear"]
     assert blank.read_bytes()==original
+
+
+def test_m861_six_adapter_active_mapping_and_payload():
+    from desktop.plc.real_slmp import RealPLC
+    config=mapping(6)
+    config["blocks"]={}
+    config["rows"][2]["address"]="M861"
+    plc=RealPLC(config)
+    assert adapter_binding(plc.mapping)=={
+        "address":"M861","type":"boolean","count":6,"source":"adapter_selection"}
+    assert adapter_mapping_error(plc.mapping,6) is None
+    bits=[True,False,False,True,False,False]
+    values=plc_values({"model_no":1,"program_value":2,"adapter_selection":bits},plc.mapping)
+    transfer=plan_writes([plc.mapping["rows"][2]],{"Adapters":values["adapter_selection"]},event=True)[0]
+    assert transfer.address=="M861" and transfer.payload==tuple(bits)
+    assert "Active M861 Boolean[6]; expected 5 adapters" in adapter_mapping_error(plc.mapping,5)
+    with pytest.raises(ValueError,match=r"Active M861 Boolean\[6\]; expected 5"):
+        plc_values({"model_no":1,"program_value":2,"adapter_selection":bits[:5]},plc.mapping)
+    missing={"rows":config["rows"][:2]}
+    assert "No adapter_selection binding in the active PLC map" in adapter_mapping_error(missing,6)
+
+
+@pytest.mark.parametrize("address",["M750","M861"])
+@pytest.mark.parametrize("source",["adapter_selection "," adapter_selection","ADAPTER_SELECTION","adapter_selection\u00a0"])
+def test_legacy_adapter_source_normalized_for_catalog_and_verified_write(tmp_path,address,source):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+    from desktop.plc.tag_editor import MappingDraft
+    from desktop.plc.real_slmp import RealPLC
+    config=mapping(6)
+    config["blocks"]={}
+    config["rows"][2].update(address=address,source=source)
+    path=tmp_path/"real-active-map.json"
+    path.write_text(json.dumps(config),encoding="utf8")
+    draft=MappingDraft(path,{},partial=True)
+    loaded=draft.load()
+    assert loaded["rows"][2]["source"]=="adapter_selection"
+    assert config["rows"][2]["source"]==source
+    draft.save(config)
+    assert json.loads(path.read_text())["rows"][2]["source"]=="adapter_selection"
+    plc=RealPLC(config)
+    assert adapter_binding(plc.mapping)["address"]==address
+    bits=[True,False,False,True,False,False]
+    events=plc_values({"model_no":1,"program_value":2,"adapter_selection":bits},plc.mapping)
+    memory={};writes=[]
+    async def write(addr,payload):
+        writes.append(addr);memory[addr]=tuple(payload)
+    async def read(addr,count):
+        return memory[addr]
+    plc.wire=SimpleNamespace(write_block=write,read_block=read)
+    asyncio.run(plc.events(events))
+    assert writes==["D910","D912",address]
+    assert memory[address]==tuple(bits)
+
+
+def test_normalization_preserves_duplicate_and_address_validation():
+    from desktop.plc.real_slmp import RealPLC
+    config=mapping(6)
+    config["blocks"]={}
+    config["rows"][2].update(address="M750",source="adapter_selection ")
+    config["rows"].append(dict(config["rows"][2],name="Duplicate",address="M861",source="adapter_selection"))
+    with pytest.raises(ValueError,match="Duplicate PC write binding"):
+        RealPLC(config)
+    config["rows"].pop()
+    config["rows"][2].update(address="D750",type="uint16")
+    with pytest.raises(ValueError,match="adapter_selection requires an M Boolean"):
+        RealPLC(config)

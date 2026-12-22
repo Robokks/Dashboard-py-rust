@@ -113,7 +113,7 @@ def plc_values(selected,mapping):
     configured=any(r["sheet"]=="PCWrite" and (r["source"] or r["name"])==ADAPTER_BINDING for r in mapping["rows"])
     if ADAPTER_BINDING in selected:
         bits=selected[ADAPTER_BINDING];row=adapter_binding(mapping)
-        if not row or row["count"]!=len(bits):raise ValueError("Map adapter_selection in PLC write as M Boolean with count matching the Excel adapter list")
+        if not row or row["count"]!=len(bits):raise ValueError(adapter_mapping_error(mapping,len(bits)))
         bits=normalize_adapter_selection(bits,row["count"])
         result[ADAPTER_BINDING]=bits[0] if len(bits)==1 else bits
     elif configured:raise ValueError("Adapter mapping exists but no adapter selection is saved for this model")
@@ -181,6 +181,19 @@ def adapter_binding(mapping):
     except ValueError:return None
     if device!="M" or r["type"]!="boolean" or type(r["count"]) is not int or not 1<=r["count"]<=MAX_ADAPTERS or start+r["count"]>1<<24:return None
     return {"address":r["address"],"count":r["count"],"type":r["type"],"source":ADAPTER_BINDING}
+
+
+def adapter_mapping_error(mapping,expected_count):
+    """Explain why the active map cannot serve the imported adapter list."""
+    prefix="Map adapter_selection in PLC write as M Boolean with count matching the Excel adapter list"
+    rows=[r for r in mapping["rows"] if r["sheet"]=="PCWrite" and (r["source"] or r["name"])==ADAPTER_BINDING]
+    if not rows:return prefix+". No adapter_selection binding in the active PLC map. Save and apply Tag config, then refresh."
+    if len(rows)!=1:return prefix+". Multiple adapter_selection bindings in the active PLC map."
+    row=adapter_binding(mapping)
+    if row is None:return prefix+". Active binding has an invalid M address, Boolean type or array range."
+    if row["count"]!=expected_count:
+        return prefix+f". Active {row['address']} Boolean[{row['count']}]; expected {expected_count} adapters."
+    return None
 
 
 def binding_row(mapping,source):

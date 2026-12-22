@@ -87,7 +87,8 @@ $('convertDigital').onclick=()=>{
   currentMap().blocks[group.toLowerCase()]={array_address:dev+pointText(dev,start)+'['+count+']'};
   list.forEach((r,i)=>{const m=parsed[i];r.index=(pointNumber(dev,m[2])-start)*(dev==='D'?16:1)+(dev==='D'?Number(m[3]):0);delete r.address});changed();render();$('error').textContent='Array created; verify start, length and indexes before saving.';
 };
-$('saveTags').onclick=async()=>{busy=true;$('saveTags').disabled=true;$('addTag').disabled=true;$('mappingMode').disabled=true;try{const result=await api('/api/tags/editor','PUT',{mode,value:mode==='simulator'?state.simulator:currentMap()});await load();$('error').textContent=result.applied?'Configuration saved and applied. No restart required.':'Configuration saved offline'}catch(e){warn(e)}finally{busy=false;$('mappingMode').disabled=false;render()}};
+function notifyMapApplied(result){if(result.applied){try{localStorage.setItem('plc-map-revision',String(result.map_revision)+'-'+Date.now())}catch(e){/* Focus refresh remains available. */}}}
+$('saveTags').onclick=async()=>{busy=true;$('saveTags').disabled=true;$('addTag').disabled=true;$('mappingMode').disabled=true;try{const result=await api('/api/tags/editor','PUT',{mode,value:mode==='simulator'?state.simulator:currentMap()});await load();notifyMapApplied(result);$('error').textContent=result.applied?'Configuration saved and applied. No restart required.':'Configuration saved offline — active PLC map unchanged.'}catch(e){warn('Configuration not applied: '+e.message)}finally{busy=false;$('mappingMode').disabled=false;render()}};
 $('applySimulator').onclick=async()=>{if(dirty||busy)return;busy=true;render();try{await api('/api/tags/apply-simulator','POST',{});await load();$('error').textContent='Array mapping applied to simulator'}catch(e){warn(e)}finally{busy=false;render()}};
 $('exportGroup').onclick=()=>{if(busy)return;if(dirty){warn('Save configuration before exporting');return}download('/api/tags/workbook?mode='+encodeURIComponent(mode)+'&group='+encodeURIComponent(group))};
 $('importGroup').onclick=async()=>{
@@ -106,7 +107,7 @@ $('importGroup').onclick=async()=>{
   finally{busy=false;$('mappingMode').disabled=false;render()}
 };
 $('exportTags').onclick=()=>{if(dirty){warn('Save configuration before exporting');return}download('/api/tags/workbook?mode='+mode)};
-$('importTags').onclick=async()=>{try{if(busy||!(await allowDiscard()))return;const f=$('tagFile').files[0];if(!f)throw Error('Select workbook');if(!window.confirm('Replace the saved '+mode.toUpperCase()+' mapping with this workbook?'))return;const r=await fetch('/api/tags/workbook?mode='+mode,{method:'PUT',body:f});const result=await r.json();if(!r.ok)throw Error(result.detail);await load();$('error').textContent=result.applied?'Workbook imported and applied. No restart required.':'Workbook imported offline'}catch(e){warn(e)}};
+$('importTags').onclick=async()=>{try{if(busy||!(await allowDiscard()))return;const f=$('tagFile').files[0];if(!f)throw Error('Select workbook');if(!window.confirm('Replace the saved '+mode.toUpperCase()+' mapping with this workbook?'))return;const r=await fetch('/api/tags/workbook?mode='+mode,{method:'PUT',body:f});const result=await r.json();if(!r.ok)throw Error(result.detail);await load();notifyMapApplied(result);$('error').textContent=result.applied?'Workbook imported and applied. No restart required.':'Workbook imported offline — active PLC map unchanged.'}catch(e){warn(e)}};
 try{await load()}catch(e){warn(e)}
 
 let connection,connectionBusy=false,connectionCompatible=false;

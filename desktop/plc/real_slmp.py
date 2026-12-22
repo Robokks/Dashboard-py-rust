@@ -3,7 +3,7 @@ import asyncio
 import math
 from copy import deepcopy
 from .sim_plc import SimPLC,GROUPS,CONTROL,FLAGS,RESERVED,SIGNALS,HEARTBEAT_WORD_TYPES
-from .tag_editor import compile_map
+from .tag_editor import compile_map, normalize_adapter_binding
 from .plc_blocks import address,WIDTHS
 from .plc_transactions import split_address, expand_serial_events
 from .slmp import SLMP3E
@@ -29,7 +29,7 @@ def control_integer(value):
 class RealPLC(SimPLC):
     real=True
     def __init__(self,mapping):
-        self.mapping=deepcopy(mapping);self.plan=compile_map(mapping,partial=True)
+        self.mapping=normalize_adapter_binding(mapping);self.plan=compile_map(self.mapping,partial=True)
         self.memory={};self.write_guard=None;self.wire=None;self.wire_failure=None
         self.digital_cache=self.plan.digital.decode({},False);self.analog_cache=self.plan.analog.decode({},False)
         self.last_transfers=[];self.report_plans=self.compile_reports();self.aliases={};self.plc_resets_command=False;self.command_ack_required=True

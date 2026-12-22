@@ -68,6 +68,19 @@ class LiveMapTests(unittest.TestCase):
         self.assertIsNone(r.last_good_read)
         self.assertEqual(r.command_latch.status,"waiting_zero")
 
+    def test_adapter_write_mapping_activated_without_plc_write(self):
+        from desktop.configuration.model_catalog import adapter_binding
+        r=runtime();config=mapping(1600)
+        config["rows"].append(dict(sheet="PCWrite",name="Adapters",
+            source="adapter_selection",address="M861",type="boolean",count=6))
+        saved=[]
+        self.assertIsNone(adapter_binding(r.sim_plc.mapping))
+        self.assertTrue(asyncio.run(apply_real_map(r,RealPLC(config),"new",saved.append)))
+        self.assertEqual(adapter_binding(r.sim_plc.mapping)["address"],"M861")
+        self.assertEqual(adapter_binding(r.sim_plc.mapping)["count"],6)
+        self.assertEqual(saved,[r.sim_plc.mapping])
+        self.assertEqual(r.transport.client.writes,[])
+
     def test_candidate_read_failure_retains_old_map_and_disk(self):
         r=runtime();old=r.sim_plc;saved=[]
         with self.assertRaisesRegex(MapReloadBlocked,"New PLC map readback failed"):
