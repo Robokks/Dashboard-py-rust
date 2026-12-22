@@ -3,7 +3,7 @@ import {curvePanel} from './servo_graph.js?v=2';
 import {$,api,node,warn,download,applyTheme} from '../common.js';
 applyTheme();window.addEventListener('storage',applyTheme);$('closeTool').onclick=()=>window.close();
 let rows=[],selected=null,mode='reports',activeFilters={},summaryData=null,request=0,busy=false,demo=false,advancedFilters={},summaryReturn=null,detailPage=0;
-let curveAbort=null;
+let curveAbort=null,followLatest=true;
 let filterTimer=null,filterPending=false,filterError=false,queryAbort=null,assistantBusy=false,choices={};
 const keys={from_date:'fromDate',to_date:'toDate',model:'reportModel',variant:'reportVariant',serial:'search',shift:'reportShift',operator:'reportOperator',result:'reportResult',repeat_no:'repeatNumber',group_by:'groupBy',metric:'metric',lsl:'lsl',usl:'usl',presentation:'presentation'};
 const general=[['serial','Serial number'],['model','Model'],['variant','Model variant'],['started','Test start (IST)'],['ended','Test end (IST)'],['shift','Shift'],['operator','Operator name'],['cycle_seconds','Duration (s)']];
@@ -153,21 +153,21 @@ function updateChoices(data,f){choices=data.choices||{};for(const [id,key,label]
     $('filterStatus').textContent=data.limited_choices?.length?'Choices limited: narrow the date range.':'Filters update automatically.'
 }
 function cancelFilterTimer(){clearTimeout(filterTimer);filterTimer=null;filterPending=false}
-function scheduleFilters(delay=0){cancelFilterTimer();filterPending=true;filterError=false;queryAbort?.abort();request++;busy=false;controls();$('filterStatus').textContent='Updating reports…';filterTimer=setTimeout(()=>{filterTimer=null;search(readFilters(),mode,{automatic:true})},delay)}
+function scheduleFilters(delay=0){followLatest=false;cancelFilterTimer();filterPending=true;filterError=false;queryAbort?.abort();request++;busy=false;controls();$('filterStatus').textContent='Updating reports…';filterTimer=setTimeout(()=>{filterTimer=null;search(readFilters(),mode,{automatic:true})},delay)}
 for(const id of ['fromDate','toDate','reportVariant','reportShift','repeatNumber','reportResult','groupBy','metric'])$(id).addEventListener('change',()=>scheduleFilters());
 for(const id of ['lsl','usl'])$(id).addEventListener('input',()=>scheduleFilters(300));
-async function search(f=readFilters(),next=mode,{automatic=false}={}){cancelFilterTimer();summaryReturn=null;const id=++request;queryAbort?.abort();const abort=new AbortController();queryAbort=abort;busy=true;filterError=false;controls();$('error').textContent='';$('filterStatus').textContent='Updating reports…';
-    try{const d=await api('/api/reports/query','POST',{filters:f,demo,choices:true},abort.signal);if(id!==request)return false;const oldSelected=selected?.id;activeFilters=f;rows=d.rows;detailPage=0;$('detailSearch').value='';$('detailScroll').scrollLeft=0;switchMode(next);updateChoices(d,f);
+async function search(f=readFilters(),next=mode,{automatic=false,live=false}={}){cancelFilterTimer();summaryReturn=null;const id=++request;queryAbort?.abort();const abort=new AbortController();queryAbort=abort;busy=true;filterError=false;controls();$('error').textContent='';$('filterStatus').textContent='Updating reports…';
+    try{const d=await api('/api/reports/query','POST',{filters:f,demo,choices:true},abort.signal);if(id!==request)return false;const oldSelected=selected?.id;const oldRow=selected;activeFilters=f;rows=d.rows;detailPage=0;$('detailSearch').value='';$('detailScroll').scrollLeft=0;switchMode(next);updateChoices(d,f);
         $('reportRepeat').replaceChildren(...rows.map(reportOption));
         $('matchCount').textContent=rows.length+' matching tests';
-        if(next==='summary')renderSummary(d.summary);else if(next==='spc')renderSPC(d.summary);else{const item=rows.find(r=>r.id===oldSelected)||rows[0];if(item)$('reportRepeat').value=item.id;renderIndividual(item)}return true
+        if(next==='summary')renderSummary(d.summary);else if(next==='spc')renderSPC(d.summary);else{const latest=rows.reduce((a,b)=>!a||String(b.started||"")>String(a.started||"")?b:a,null);const item=(followLatest&&!summaryReturn?latest:rows.find(r=>r.id===oldSelected))||latest;if(item)$('reportRepeat').value=item.id;if(!live||JSON.stringify(oldRow)!==JSON.stringify(item))renderIndividual(item)}return true
     }catch(e){if(id===request&&e.name!=='AbortError'){warn(e);if(automatic){filterError=true;$('filterStatus').textContent='Update failed — previous results shown';}else {filterError=true;$('filterStatus').textContent='Search failed — previous results shown'}}return false}
     finally{if(id===request){busy=false;queryAbort=null;controls()}}
 }
 async function exportFile(fmt,scope='selected'){if(!demo&&mode==='reports'&&scope==='selected'&&selected){download('/api/reports/'+encodeURIComponent(selected.id)+'/export/'+fmt);return}
 const response=await fetch('/api/reports/bulk/'+fmt,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({filters:demo&&mode==='reports'&&scope==='selected'&&selected?{serial:selected.serial,repeat_no:selected.repeat_no}:activeFilters,mode,demo})});if(!response.ok){let msg='Export failed';try{msg=(await response.json()).detail||msg}catch{}throw Error(msg)}const url=URL.createObjectURL(await response.blob());const a=node('a');a.href=url;const filename=response.headers.get('Content-Disposition')?.match(/filename=([A-Za-z0-9_.-]+)/)?.[1];a.download=filename||(demo?'DEMO_':'')+'bearing_'+mode+'.'+fmt;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000)}
 function printReport(){window.print()}
-$('reportRepeat').onchange=()=>renderIndividual(rows.find(r=>r.id===$('reportRepeat').value));
+$('reportRepeat').onchange=()=>{followLatest=false;renderIndividual(rows.find(r=>r.id===$('reportRepeat').value))};
 
 function openIndividual(id){if(busy||mode!=='summary')return;const r=rows.find(x=>x.id===id);if(!r)return;summaryReturn={rows,filters:{...activeFilters},summary:summaryData,detailPage,detailSearch:$('detailSearch').value,detailScroll:$('detailScroll').scrollLeft,scroll:document.querySelector('.report-content').scrollTop};const stamp=(r.started||'').slice(0,10);activeFilters={serial:r.serial,repeat_no:r.repeat_no,...(stamp?{from_date:stamp,to_date:stamp}:{})};setFilters(activeFilters);switchMode('reports');rows=[r];$('reportRepeat').replaceChildren(reportOption(r));$('matchCount').textContent='1 selected test';renderIndividual(r);document.querySelector('.report-content').scrollTop=0}
 
@@ -176,7 +176,7 @@ $('presentation').onchange=()=>{if(mode==='reports')return;activeFilters={...act
 $('clearAdvanced').onclick=()=>{advancedFilters={};$('advancedSelection').hidden=true;search()};
 $('displayReport').onclick=()=>{hideCombo();search()};
 for(const [id,next] of [['individualMode','reports'],['summaryMode','summary'],['spcMode','spc']])$(id).onclick=()=>{if(assistantBusy)return;hideCombo();switchMode(next);search(readFilters(),next)};
-$('clearReport').onclick=()=>{hideCombo();setFilters({});search()};
+$('clearReport').onclick=()=>{followLatest=true;hideCombo();setFilters({});search()};
 let suggestionIndex=-1,suggestions=[];
 const commandExamples=[...$('assistantHelpPanel').querySelectorAll('[data-command]')].map(b=>b.dataset.command);
 const suggestionRules=[
@@ -241,4 +241,9 @@ async function refreshNlpPolicy(){
 }
 await refreshNlpPolicy();setInterval(refreshNlpPolicy,3000);
 document.title='Report Viewer | SML Mahindra';
-try{const history=await api('/api/reports');if(history.length){const now=new Date();const local=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);const p=Object.fromEntries(local.map(x=>[x.type,x.value]));$('fromDate').value=p.year+'-'+p.month+'-01';$('toDate').value=p.year+'-'+p.month+'-'+p.day}await search()}catch(e){warn(e)}
+try{setFilters({});await search({},'reports')}catch(e){warn(e)}
+setInterval(()=>{
+    if(document.hidden||demo||mode!=='reports'||busy||filterPending||assistantBusy||summaryReturn||openedCombo)return;
+    if(Object.values(keys).some(id=>document.activeElement===$(id)))return;
+    search(readFilters(),'reports',{automatic:true,live:true});
+},5000);
