@@ -1747,6 +1747,8 @@ def model_catalog_response(r,value,user):
             "can_edit":True,  # TEMPORARY: authenticated model viewers may edit
             "plc_bindings":model_catalog.bindings(r.sim_plc.mapping),
             "adapter_binding":model_catalog.adapter_binding(r.sim_plc.mapping),
+            "adapter_mapping_error":model_catalog.adapter_mapping_error(r.sim_plc.mapping,len(value.get("adapter_names",[]))) if value.get("adapter_names") else None,
+            "map_revision":r.map_revision,
             "serial_master":{"keys":sorted(r.settings.value["barcode"]["mapping"]),"start":r.settings.value["barcode"]["serial_start"],"length":r.settings.value["barcode"]["serial_length"]}}
 
 @app.get("/api/model-catalog")
