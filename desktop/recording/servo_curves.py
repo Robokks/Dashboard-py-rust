@@ -24,28 +24,21 @@ def documents_folder():
     return Path.home() / "Documents"
 
 
-def _rows(stream, serial, repeat):
-    """A sampling-only block can inherit serial metadata from the preceding run."""
+def _rows(stream):
+    """Read sampling blocks without using internal serial or counter metadata."""
     reader = iter(csv.reader(stream))
-    current_serial = None
-    counter = count = None
+    count = None
     for row in reader:
         if not row:
             continue
         row = [v.strip() for v in row]
         if row[0] == "Workpiece Serial Number":
-            current_serial = row[1] if len(row) == 2 else None
-            counter = count = None
-        elif row[0] == "Counter" and len(row) == 2:
-            counter = int(row[1]) if row[1].isdigit() else None
             count = None
+        elif row[0] == "Counter" and len(row) == 2:
+            continue
         elif row[0] == "Number of Sampling Data" and len(row) == 2:
             count = int(row[1]) if row[1].isdigit() else None
         elif row == ["Position", "Load"]:
-            wanted = current_serial == serial and counter == repeat
-            counter = None
-            if not wanted:
-                continue
             if count is None or not 1 <= count <= MAX_SAMPLES:
                 raise ValueError("Invalid sampling count")
             if next(reader, None) != ["[mm]", "[N]"]:
@@ -59,15 +52,15 @@ def _rows(stream, serial, repeat):
                 if not (math.isfinite(x) and math.isfinite(y)):
                     raise ValueError("Invalid sampling value")
                 points.append([x, y])
+            count = None
             yield points
 
 
 def _side(root, side, serial, repeat):
     folder = root / FOLDERS[side]
-    # Accept the drive filename and Windows duplicate-download suffixes only.
-    pattern = re.compile(re.escape(serial) + r"(?:\s*\(\d+\))?\.csv", re.I)
+    filename = f"{serial}_{repeat}.csv"
     try:
-        files = [p for p in folder.iterdir() if pattern.fullmatch(p.name) and p.is_file()]
+        files = [p for p in folder.iterdir() if p.name == filename and p.is_file()]
     except FileNotFoundError:
         return {"status": "Drive folder not found", "points": []}
     except OSError:
@@ -80,19 +73,19 @@ def _side(root, side, serial, repeat):
             if path.stat().st_size > MAX_FILE_BYTES:
                 raise ValueError("Drive file too large")
             with path.open("r", encoding="utf-8-sig", newline="") as stream:
-                for points in _rows(stream, serial, repeat):
+                for points in _rows(stream):
                     if match is not None and points != match:
-                        return {"status": "Multiple different curves for this counter", "points": []}
+                        return {"status": "Multiple different sampling blocks in repeat CSV", "points": []}
                     match = points
     except (OSError, UnicodeError, ValueError, csv.Error):
         return {"status": "Drive CSV incomplete or unreadable", "points": []}
     if match is None:
-        return {"status": "No matching drive counter", "points": []}
+        return {"status": "No sampling data in repeat CSV", "points": []}
     return {"status": "Available", "points": match}
 
 
 def report_curves(general, root=None):
-    """Only exact serial and repeat/counter matches; never substitute a nearby run."""
+    """Use original serial and master-log repeat in the filename, never the CSV counter."""
     serial, repeat = general.get("serial"), general.get("repeat_no")
     # Serial is a database value; never permit directory traversal or glob syntax.
     if (not isinstance(serial, str) or not serial or len(serial) > 200
