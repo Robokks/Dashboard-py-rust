@@ -7,7 +7,7 @@ const option=(label,value)=>{const n=node('option',label);n.value=value;return n
 const views={selection:'selectionPanel',catalog:'modelEditor',master:'masterPanel'};
 function showView(name){
  if(!Object.hasOwn(views,name)||name!=='selection'&&!active?.can_edit||busy)return;
- view=name;renderView();buttons();
+ view=name;renderView();buttons();void refreshMapping();
 }
 function renderView(){
  if(!active?.can_edit)view='selection';
@@ -48,13 +48,18 @@ function programs(){
 }
 function adapterBits(){return Array.from($('adapterList').querySelectorAll('input'),el=>el.checked)}
 function updateAdapterCount(){const bits=adapterBits();$('adapterCount').textContent=bits.filter(Boolean).length+' / '+bits.length+' selected'}
+function renderAdapterMapping(){
+ const names=active?.adapter_names??[],bind=active?.adapter_binding;
+ const valid=Boolean(bind&&bind.count===names.length);
+ $('adapterMapping').hidden=!names.length;
+ $('adapterMapping').textContent=!names.length?'':valid?'Active PLC mapping: '+bind.address+'–M'+(Number(bind.address.slice(1))+bind.count-1)+' · Boolean['+bind.count+']':active?.adapter_mapping_error||'Adapter PLC mapping not configured for '+names.length+' adapters. Set it in Tag config → PLC write.';
+}
 function renderAdapters(model){
- const names=active?.adapter_names??[],bind=active?.adapter_binding,list=$('adapterList');
+ const names=active?.adapter_names??[],list=$('adapterList');
  list.replaceChildren();
  $('adapterModelName').textContent=model?.name?'For '+model.name:'Select a model';
  if(!names.length){const empty=node('p','No adapters imported.');if(active?.can_edit){const link=node('button','Open adapter master');link.type='button';link.onclick=()=>showView('master');list.append(empty,link)}else list.append(empty);$('adapterMapping').hidden=true;$('adapterMapping').textContent='';$('adapterStatus').textContent='';updateAdapterCount();return}
- const valid=bind&&bind.count===names.length;
- $('adapterMapping').hidden=Boolean(valid);$('adapterMapping').textContent=valid?'':'Adapter PLC mapping not configured for '+names.length+' adapters. Set it in Tag config → PLC write.';
+ renderAdapterMapping();
  $('adapterStatus').textContent=model?.adapter_selection?'Saved selection restored. Changes are saved with the model.':'Not saved for this model. Select required adapters, then save the model selection.';
  names.forEach((name,i)=>{
    const label=node('label');label.className='adapter-choice';const input=node('input');input.type='checkbox';input.checked=model?.adapter_selection?.[i]===true;
@@ -93,7 +98,7 @@ function renderMaster(){
  const valid=binding&&binding.count===names.length;
  const base=valid?Number(binding.address.slice(1)):null;
  $('masterCount').textContent=names.length+' adapter'+(names.length===1?'':'s');
- $('masterMapping').textContent=valid?'Mapped: '+binding.address+' · Boolean['+binding.count+']':'PLC write binding: adapter_selection · M Boolean['+names.length+'].';
+ $('masterMapping').textContent=valid?'Mapped: '+binding.address+' · Boolean['+binding.count+']':(active?.adapter_mapping_error||'PLC write binding: adapter_selection · M Boolean['+names.length+'].');
  const body=$('masterRows');
  body.replaceChildren(...names.map((name,i)=>{
    const tr=node('tr');tr.append(node('td',String(i)),node('td',name),node('td',base===null?'—':'M'+(base+i)));return tr;
@@ -188,4 +193,25 @@ $('importAdapters').onclick=async()=>{
     loadData(data);$('adapterFile').value='';text('adapterImportStatus',data.adapter_names.length+' adapters imported in Excel row order. Confirm selections for each model.');
  }catch(e){text('adapterImportStatus',e.message,true)}finally{busy=false;buttons()}
 };
+// Other engineering windows can change the live map. Refresh only mapping
+// metadata, never overwrite unsaved model/program/adapter choices.
+let mappingRefresh=false;
+async function refreshMapping(){
+ if(!active||busy||mappingRefresh)return;
+ mappingRefresh=true;
+ try{
+   const next=await api('/api/model-catalog');
+   if(busy||!active)return;
+   if(JSON.stringify(next.adapter_names??[])!==JSON.stringify(active.adapter_names??[])){
+     if(!dirty&&!adapterDirty)loadData(next);
+     else {loadError='Adapter master changed in another window. Save or discard your edits and refresh.';buttons()}
+     return;
+   }
+   active={...active,adapter_binding:next.adapter_binding,adapter_mapping_error:next.adapter_mapping_error,map_revision:next.map_revision,plc_bindings:next.plc_bindings};
+   renderAdapterMapping();renderMaster();
+ }catch(e){loadError='Unable to refresh active PLC mapping: '+e.message;buttons()}
+ finally{mappingRefresh=false}
+}
+window.addEventListener('focus',()=>void refreshMapping());
+window.addEventListener('storage',e=>{if(e.key==='plc-map-revision')void refreshMapping()});
 await reload();
