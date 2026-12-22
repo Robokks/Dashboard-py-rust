@@ -1226,3 +1226,101 @@ body.light,.light body{--display-above:#ac2035}
 .io-window [data-feedback="unavailable"]{color:#f87171;font-weight:650}
 .light.io-window [data-feedback="unavailable"]{color:#b91c1c}
 .io-window .io-indicator[data-feedback="unavailable"]::before{background:transparent;border:1px dashed currentColor;box-shadow:none}
+
+/* Bearing press overview: compact feedback, prominent final results.
+   Scoped to this panel; other I/O and report screens retain their layouts. */
+.operator #main .result-with-io:has(.press-results:not([hidden])) .overview-io {
+  flex: 0 1 auto;
+  min-height: 80px;
+  max-height: 46%;
+}
+.operator #main .result-with-io:has(.press-results:not([hidden])) .overview-io-groups {
+  flex: 1 1 auto;
+  height: auto;
+  contain: none;
+  min-height: 0;
+  overflow: auto;
+}
+.operator #main .overview-io-matrix ul { gap: 5px; }
+.operator #main .overview-io-matrix li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: 46px;
+  padding: 5px 7px;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.25;
+}
+.operator #main .overview-io-matrix .overview-io-state {
+  min-width: 46px;
+  min-height: 23px;
+  padding: 2px 4px;
+  font-size: 12px;
+  gap: 4px;
+}
+.operator #main .overview-io-matrix .overview-io-state::before {
+  width: 10px;
+  height: 10px;
+}
+.operator #main .press-results:not([hidden]) {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  margin-top: 8px;
+  padding-top: 8px;
+}
+.operator #main .press-results .panel-heading h3 { font-size: 18px; }
+.operator #main .press-result-table {
+  margin-top: 0;
+  flex: 1 0 auto;
+}
+.operator #main .press-result-table th,
+.operator #main .press-result-table td {
+  padding: 9px 4px;
+  text-align: center;
+  vertical-align: middle;
+}
+.operator #main .press-result-table th:first-child {
+  width: 40%;
+  text-align: left;
+  font-size: 13px;
+}
+.operator #main .press-result-table thead th { font-size: 14px; }
+.operator #main .press-result-table td {
+  font-size: clamp(18px, 1.55vw, 27px);
+  font-weight: 750;
+  line-height: 1.2;
+}
+.operator #main .press-result-table td[data-state="unavailable"] { color: var(--muted); }
+.operator #main .press-result-badge {
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 10px;
+  font-size: clamp(14px, 1.1vw, 20px);
+  overflow-wrap: anywhere;
+}
+.operator #main .press-result-overall {
+  flex: none;
+  padding: 10px 9px;
+  font-size: 16px;
+}
+.operator #main .press-result-overall .press-result-badge {
+  min-width: min(110px, 50%);
+  font-size: clamp(20px, 1.7vw, 30px);
+}
+@media (max-height: 800px) {
+  .operator #main .overview-io-matrix li { min-height: 39px; padding: 4px 5px; font-size: 11px; }
+  .operator #main .overview-io-matrix .overview-io-state { min-height: 20px; font-size: 11px; }
+  .operator #main .press-result-table th,
+  .operator #main .press-result-table td { padding: 6px 3px; }
+  .operator #main .press-result-overall { padding: 6px; }
+}
+@media (max-height: 650px) {
+  .operator #main .result-with-io:has(.press-results:not([hidden])) .overview-io { min-height: 65px; }
+  .operator #main .press-result-table th,
+  .operator #main .press-result-table td { padding: 4px 3px; }
+  .operator #main .press-result-table td { font-size: 17px; }
+  .operator #main .press-results .panel-heading h3 { font-size: 15px; }
+  .operator #main .press-result-overall { padding: 4px 6px; font-size: 13px; }
+}
