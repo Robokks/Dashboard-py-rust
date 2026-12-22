@@ -3,7 +3,8 @@ applyTheme();window.addEventListener('storage',applyTheme);
 let exporting=false,view='selection',loadError='';
 let active=null,rows=[],busy=false,dirty=false,editorIndex=0,adapterDirty=false,currentModel=null;
 let layoutOrder=[],layoutDirty=false,layoutNames=[];
-function swapAdapter(order,index,name){const other=order.indexOf(name);if(other<0||index<0||index>=order.length)return [...order];const next=[...order];[next[index],next[other]]=[next[other],next[index]];return next;}
+function adapterAvailable(order,index,name){return name===''||!order.some((assigned,i)=>i!==index&&assigned===name);}
+function layoutComplete(names,order){return order.length===names.length&&new Set(order).size===names.length&&order.every(n=>names.includes(n));}
 const text=(id,value,error=false)=>{const n=$(id);n.textContent=value;n.dataset.state=error?'error':'ok'};
 const option=(label,value)=>{const n=node('option',label);n.value=value;return n};
 const views={selection:'selectionPanel',catalog:'modelEditor',master:'masterPanel',layout:'layoutPanel'};
@@ -40,7 +41,7 @@ function buttons(){
  $('adapterTemplate').disabled=busy||exporting||!loaded;
  $('adapterFile').disabled=busy||dirty||adapterDirty||layoutDirty;
  $('importAdapters').disabled||=layoutDirty;
- $('saveLayout').disabled=busy||!loaded||!layoutDirty;
+ $('saveLayout').disabled=busy||!loaded||!layoutDirty||!layoutComplete(layoutNames,layoutOrder);
  $('resetLayout').disabled=busy||!loaded||!layoutNames.length;
  for(const el of document.querySelectorAll('#layoutPanel select'))el.disabled=busy;
  for(const el of $('adapterList').querySelectorAll('input'))el.disabled=busy||!selected;
@@ -145,8 +146,12 @@ function renderLayout(){
  layoutOrder.forEach((name,i)=>{
    const label=node('label',(i<4?'Left '+(i+1):'Right '+(i-3)));
    const ring=node('select');ring.setAttribute('aria-label',label.textContent);
-   ring.replaceChildren(...layoutNames.map(n=>option(n,n)));ring.value=name;
-   ring.onchange=()=>{layoutOrder=swapAdapter(layoutOrder,i,ring.value);layoutDirty=true;renderLayout();text('layoutStatus','Unsaved display order');};
+   ring.replaceChildren(option('— Unassigned —',''),...layoutNames.map(n=>{const o=option(n,n);o.disabled=!adapterAvailable(layoutOrder,i,n);return o;}));ring.value=name;
+   ring.onchange=()=>{
+     if(!adapterAvailable(layoutOrder,i,ring.value)){ring.value=layoutOrder[i];return;}
+     layoutOrder[i]=ring.value;layoutDirty=true;renderLayout();
+     text('layoutStatus',layoutComplete(layoutNames,layoutOrder)?'Unsaved display order':'Assign every position before saving.');
+   };
    label.append(ring);(i<4?left:right).append(label);
  });
  if(!layoutNames.length)left.append(node('p','Import the adapter master first.'));
@@ -155,7 +160,7 @@ function renderLayout(){
 }
 $('resetLayout').onclick=()=>{layoutOrder=[...layoutNames];layoutDirty=true;renderLayout();text('layoutStatus','Default display order — not saved');};
 $('saveLayout').onclick=async()=>{
- if(!active||busy||!layoutDirty)return;
+ if(!active||busy||!layoutDirty||!layoutComplete(layoutNames,layoutOrder))return;
  busy=true;buttons();
  try{
    const result=await api('/api/model-catalog/adapter-layout','PUT',{names:layoutNames,order:layoutOrder});

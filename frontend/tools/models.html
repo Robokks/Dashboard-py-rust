@@ -59,7 +59,7 @@
   </section>
   <section class="card model-view adapter-layout-panel" id="layoutPanel" aria-labelledby="layoutTab" hidden>
     <h2>Adapter position order</h2>
-    <p class="muted">Select an adapter for each display position. The other position swaps automatically. PLC bit order and DI addresses remain unchanged.</p>
+    <p class="muted">Each adapter can be assigned to only one position. Clear a position using Unassigned to make its adapter available elsewhere. Assign every position before saving. PLC bit order and DI addresses remain unchanged.</p>
     <div class="adapter-layout-columns">
       <section><h3>Left side</h3><div id="layoutLeft" class="adapter-layout-rings"></div></section>
       <section><h3>Right side</h3><div id="layoutRight" class="adapter-layout-rings"></div></section>
@@ -67,5 +67,5 @@
     <footer class="model-save-bar"><p id="layoutStatus" role="status"></p><div class="model-actions"><button type="button" id="resetLayout">Reset display order</button><button type="button" id="saveLayout" class="primary">Save mimic layout</button></div></footer>
   </section>
 </main>
-<script type="module" src="/assets/tools/models.js?v=5"></script>
+<script type="module" src="/assets/tools/models.js?v=6"></script>
 </body></html>
