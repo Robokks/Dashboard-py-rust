@@ -7,7 +7,7 @@ from copy import deepcopy
 from ..configuration import model_catalog
 from ..configuration.dtlg_setup import AvailableValues
 from datetime import datetime,timezone
-from .tag_editor import compile_map, default_map
+from .tag_editor import compile_map, default_map, normalize_adapter_binding
 from .digital_acquisition import format_device_address
 from .plc_blocks import address, BlockPlan, WIDTHS
 from .plc_transactions import plan_writes, write_verified, split_address, DownloadVerificationError, expand_serial_events
@@ -76,8 +76,8 @@ def demo_map(profile):
 
 class SimPLC:
     def __init__(self, mapping, memory=None):
-        self.mapping=deepcopy(mapping)
-        self.plan=compile_map(mapping)
+        self.mapping=normalize_adapter_binding(mapping)
+        self.plan=compile_map(self.mapping)
         t,f=self.plan.telegram,self.plan.fault
         # Rust demo has exactly these emulated ranges. Do not truncate the fault array.
         if not 1600<=address(t.start) or address(t.start)+t.count>1800:
