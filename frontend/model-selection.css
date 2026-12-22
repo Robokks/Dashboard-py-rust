@@ -86,3 +86,43 @@
 .adapter-layout-rings label{display:grid;gap:5px;font-weight:650}
 .adapter-layout-rings select{width:100%;min-width:0;min-height:44px;margin:0}
 @media(max-width:720px){.adapter-layout-columns{grid-template-columns:1fr}}
+
+/* Keep controls and footer visible inside a desktop tool window; only large lists scroll. */
+body.model-window{height:100vh;display:flex;flex-direction:column;overflow:hidden}
+.model-window .model-header{flex:none;padding:12px 22px}
+.model-window .model-workspace{flex:1;min-height:0;max-width:1440px;margin:0 auto;padding:12px 20px;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+.model-window .model-tabs,.model-window .model-notice{flex:none}
+.model-window .model-notice{padding:6px 10px;font-size:13px}
+.model-window .model-view{flex:1;min-height:0;gap:12px}
+.model-window #selectionPanel{grid-template-rows:minmax(0,1fr) auto}
+.model-window #selectionPanel .selection-layout,.model-window #masterPanel .master-layout{min-height:0}
+.model-window .model-select-card,.model-window .adapter-panel,.model-window .adapter-master,.model-window .master-preview{display:flex;flex-direction:column;padding:18px;min-height:0}
+.model-window .model-select-grid{gap:12px;margin-top:14px}
+.model-window .model-select-grid select{min-height:44px;font-size:16px;margin-top:5px}
+.model-window .saved-model{margin-top:auto;padding-top:12px}
+.model-window .adapter-heading{margin-bottom:10px}
+.model-window .adapter-list{flex:1;min-height:0;max-height:none;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-content:start}
+.model-window .adapter-choice{padding:10px;min-height:64px;gap:9px}
+.model-window .adapter-choice strong{font-size:14px}
+.model-window .model-editor{display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;padding:16px}
+.model-window .model-editor-grid{min-height:0}
+.model-window .model-list-panel{display:flex;flex-direction:column;min-height:0;padding:12px}
+.model-window .model-list{flex:1;min-height:0;max-height:none;align-content:start}
+.model-window .model-detail{overflow:auto;padding:16px}
+.model-window .model-detail-fields{grid-template-columns:minmax(110px,.7fr) minmax(0,1fr) minmax(0,1fr);margin-bottom:16px}
+.model-window .model-detail-fields select{display:block;width:100%;margin-top:8px;min-height:44px}
+.model-window .variant-adapter-summary{padding:14px;background:var(--raised);border:1px solid var(--line);border-radius:6px}
+.model-window .variant-adapter-summary p{overflow-wrap:anywhere}
+.model-window .program-panel{padding:16px;grid-template-rows:auto minmax(0,1fr) auto}
+.model-window .program-list-scroll{overflow:auto;min-height:0}
+.model-window .program-table th{position:sticky;top:0;background:var(--raised);z-index:1;text-align:left}
+.model-window .program-table td:first-child,.model-window .program-table th:first-child{width:190px}
+.model-window .program-table td:nth-child(2),.model-window .program-table th:nth-child(2){width:auto}
+.model-window .master-table-scroll{flex:1;min-height:0;max-height:none}
+.model-window .adapter-layout-panel{grid-template-rows:auto auto minmax(0,1fr) auto;padding:16px}
+.model-window .adapter-layout-columns{min-height:0;overflow:auto}
+.model-window .adapter-layout-rings{gap:8px;margin-top:8px}
+.model-window .model-save-bar{padding:10px 14px}
+.model-window .model-settings p:empty{display:none}
+@media(max-width:950px){.model-window .selection-layout,.model-window .master-layout{grid-template-columns:minmax(230px,.85fr) minmax(0,1.5fr)}.model-window .adapter-list{grid-template-columns:repeat(2,minmax(0,1fr))}.model-window .model-tabs button{padding-inline:12px}}
+@media(max-height:650px){.model-window .model-header{padding:8px 16px}.model-window .model-workspace{padding:8px 12px;gap:8px}.model-window .model-select-card,.model-window .adapter-panel{padding:12px}.model-window .model-select-grid{gap:8px;margin-top:8px}.model-window .adapter-layout-rings{gap:5px}.model-window .adapter-layout-rings select{min-height:38px}.model-window .model-save-bar{padding:6px 10px}}

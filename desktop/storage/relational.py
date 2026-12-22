@@ -5,7 +5,7 @@ rollover, audit and backups require separate qualification.
 import json
 import uuid
 from sqlalchemy import (create_engine, MetaData, Table, Column, Unicode, UnicodeText,
-                        Integer, UniqueConstraint, select, insert, update, func)
+                        Integer, UniqueConstraint, select, insert, update, func, inspect, text)
 from sqlalchemy.exc import IntegrityError
 from desktop.store import now
 
@@ -18,7 +18,7 @@ class RelationalStore:
             Column("request",Unicode(128),nullable=False,unique=True),
             Column("serial",Unicode(100),nullable=False),
             Column("repeat_no",Integer,nullable=False),
-            Column("part",Unicode(100)),Column("model",Unicode(100)),
+            Column("part",Unicode(100)),Column("model",Unicode(100)),Column("variant",Unicode(100)),
             Column("operator",Unicode(100)),Column("shift",Unicode(32)),
             Column("started",Unicode(40)),Column("ended",Unicode(40)),
             UniqueConstraint("serial","repeat_no",name="uq_dashboard_serial_repeat"))
@@ -36,6 +36,14 @@ class RelationalStore:
             Column("uncertain",Integer,nullable=False,default=0))
         try:
             if not read_only:m.create_all(self.engine)
+            has_variant=any(c["name"]=="variant" for c in inspect(self.engine).get_columns("dashboard_master"))
+            if not has_variant:
+                if read_only:
+                    self.master=Table("dashboard_master",MetaData(),autoload_with=self.engine)
+                else:
+                    dtype="NVARCHAR(100)" if self.engine.dialect.name=="mssql" else "VARCHAR(100)"
+                    with self.engine.begin() as c:c.execute(text("ALTER TABLE dashboard_master ADD variant "+dtype+" NULL"))
+
             self.rollover=None
             if self.engine.dialect.name in ('mysql','mssql'):
                 from .rollover import RemoteRollover
@@ -44,7 +52,7 @@ class RelationalStore:
             self.engine.dispose()
             raise
 
-    def register(self,key,serial,part,model,operator="Demo operator",shift="Demo"):
+    def register(self,key,serial,part,model,operator="Demo operator",shift="Demo",variant=None):
         """Use unique constraints + bounded retry on competing repeat allocations."""
         if not serial.strip() or max(len(serial),len(part),len(model)) > 100:
             raise ValueError("Invalid component identification")
@@ -54,11 +62,11 @@ class RelationalStore:
                 with self.engine.begin() as c:
                     row=c.execute(select(t).where(t.c.request==key)).mappings().first()
                     if row:
-                        if (row["serial"],row["part"],row["model"]) != (serial,part,model):
+                        if (row["serial"],row["part"],row["model"],row["variant"]) != (serial,part,model,variant):
                             raise ValueError("Request key already bound to different data")
                         return dict(row)
                     repeat=c.execute(select(func.coalesce(func.max(t.c.repeat_no),-1)).where(t.c.serial==serial)).scalar_one()+1
-                    result=dict(id=uuid.uuid4().hex,request=key,serial=serial,repeat_no=repeat,part=part,model=model,operator=operator,shift=shift,started=now(),ended=None)
+                    result=dict(id=uuid.uuid4().hex,request=key,serial=serial,repeat_no=repeat,part=part,model=model,variant=variant,operator=operator,shift=shift,started=now(),ended=None)
                     c.execute(insert(t).values(**result))
                     return result
             except IntegrityError:
@@ -118,6 +126,8 @@ class RelationalStore:
         from datetime import date,datetime,time,timedelta,timezone
         from desktop.configuration.shifts import IST
         t=self.master;query=select(t)
+        if filters.get("variant"):
+            query=query.where(func.lower(t.c.variant)==filters["variant"].lower()) if "variant" in t.c else query.where(False)
         for k in ("serial","model","shift","operator"):
             if k in filters:query=query.where(func.lower(t.c[k])==filters[k].lower())
         if "repeat_no" in filters:query=query.where(t.c.repeat_no==filters["repeat_no"])

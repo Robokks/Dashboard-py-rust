@@ -79,7 +79,7 @@ async function verifyModel(serial){
         status.dataset.state=matched?(p.enabled?'ok':'neutral'):'error';
         values('modelVerifyDetails',[
             ['Test serial',p.serial],['Extracted master key',p.master_key],['Serial extraction',p.serial_length?'Start '+p.serial_start+' / length '+p.serial_length:'Full serial'],
-            ['Matched model',p.model],['Configured model number',p.model_no],['Saved drive program',p.program],['Numeric drive program',p.program_value],
+            ['Matched model',p.model],['Model variant',p.variant],['Configured model number',p.model_no],['Test program no.',p.program_value],
             ['Model PLC address',p.mapping?.model_no?.address],['Drive program PLC address',p.mapping?.drive_program_no?.address],['Automatic model download',p.enabled?'Enabled':'Disabled']]);
         $('modelVerifyMessage').textContent=p.message+(p.enabled?'':' · Automatic transfer is disabled; this is only a hypothetical preview.');
         rows('modelVerifyFields',(p.fields??[]).map(f=>[f.source,f.address,f.value,wordPreview(f.words)]));

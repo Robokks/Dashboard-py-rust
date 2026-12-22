@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+const source=readFileSync(new URL('../frontend/adapter-presence.js',import.meta.url),'utf8');
+const css=readFileSync(new URL('../frontend/style.css',import.meta.url),'utf8');
+const sandbox={};
+vm.createContext(sandbox);
+vm.runInContext(source.slice(source.indexOf('export function adapterRows'),source.indexOf('// Display-only')).replace('export function','function')+';globalThis.rows=adapterRows;',sandbox);
+const config={names:['First','Second'],order:['Second','First'],selection:[true,false]};
+const io={connected:true,groups:{DI:[{name:'First',quality:'good',value:false,address:'M15'},{name:'Second',quality:'good',value:true,address:'M16'}]}};
+const rows=JSON.parse(JSON.stringify(sandbox.rows(config,io)));
+assert.deepEqual(rows.map(r=>[r.name,r.required,r.state]),[['Second',false,'on'],['First',true,'off']]);
+assert.ok(source.includes("on:'PARKED',off:'UNPARKED'"));
+assert.ok(css.includes('@keyframes adapter-required-fill-light'));
+assert.ok(css.includes('@keyframes adapter-required-fill'));
+assert.ok(css.includes('50%{background:#ffb633'));
+assert.ok(css.includes('prefers-reduced-motion:reduce'));
+console.log('PASS: parking indication remains independent of selection and display order; required-card fill animation present');

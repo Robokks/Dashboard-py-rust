@@ -1,7 +1,6 @@
 """Common repository factory; dialect-specific SQL stays inside adapters."""
 from typing import Protocol
 from pathlib import Path
-from .connection import connection_url
 
 class ReportRepository(Protocol):
     def history(self): ...
@@ -10,7 +9,7 @@ class ReportRepository(Protocol):
     def close(self): ...
 
 class Storage(ReportRepository,Protocol):
-    def register(self, key, serial, part, model): ...
+    def register(self, key, serial, part, model, operator="Demo operator", shift="Demo", variant=None): ...
     def report(self, key, test_id, snapshot): ...
     def fault(self, fid, snapshot): ...
     def fault_history(self, start=None, end=None, limit=100, offset=0): ...
@@ -34,6 +33,7 @@ def open_storage(path: Path, backend: str, *, read_only=False, rollover_mb=1024)
         store=Store(path,rollover_bytes=limit,read_only=read_only)
     else:
         from .relational import RelationalStore
+        from .connection import connection_url
         url=connection_url(backend,read_only=read_only)
         try:store=RelationalStore(url,read_only=read_only,rollover_bytes=limit)
         except Exception:

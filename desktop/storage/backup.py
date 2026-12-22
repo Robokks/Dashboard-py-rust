@@ -16,7 +16,7 @@ from sqlalchemy import select, insert, func
 SCHEMA = """
 PRAGMA foreign_keys=ON;
 CREATE TABLE master(id TEXT PRIMARY KEY,request TEXT NOT NULL UNIQUE,serial TEXT NOT NULL,
- repeat_no INTEGER NOT NULL,part TEXT,model TEXT,operator TEXT,shift TEXT,started TEXT,ended TEXT,UNIQUE(serial,repeat_no));
+ repeat_no INTEGER NOT NULL,part TEXT,model TEXT,operator TEXT,shift TEXT,started TEXT,ended TEXT,variant TEXT,UNIQUE(serial,repeat_no));
 CREATE TABLE legacy_report(request TEXT PRIMARY KEY,test_id TEXT NOT NULL REFERENCES master(id),captured TEXT,payload TEXT NOT NULL);
 CREATE TABLE fault(id TEXT PRIMARY KEY,fault_id INTEGER NOT NULL,captured TEXT,payload TEXT NOT NULL);
 CREATE TABLE gp_reference(request TEXT PRIMARY KEY,test_id TEXT NOT NULL REFERENCES master(id),database_name TEXT NOT NULL,captured TEXT NOT NULL);
@@ -25,7 +25,7 @@ CREATE TABLE gp_report(request TEXT PRIMARY KEY REFERENCES gp_reference(request)
 """
 TABLES=("master","legacy_report","fault","gp_reference","gp_report")
 INSERTS={
- "master":"INSERT INTO master VALUES(:id,:request,:serial,:repeat_no,:part,:model,:operator,:shift,:started,:ended)",
+ "master":"INSERT INTO master VALUES(:id,:request,:serial,:repeat_no,:part,:model,:operator,:shift,:started,:ended,:variant)",
  "legacy_report":"INSERT INTO legacy_report VALUES(:request,:test_id,:captured,:payload)",
  "fault":"INSERT INTO fault VALUES(:id,:fault_id,:captured,:payload)",
  "gp_reference":"INSERT INTO gp_reference VALUES(:request,:test_id,:database_name,:captured)",
@@ -73,7 +73,7 @@ def verify_db(db):
 def open_archive(folder):
     path=Path(folder)/"snapshot.sqlite"
     metadata=json.loads((path.parent/"manifest.json").read_text(encoding="utf8"))
-    if metadata.get("version")!=1 or metadata.get("sha256")!=digest(path):
+    if metadata.get("version") not in (1,2) or metadata.get("sha256")!=digest(path):
         raise ValueError("Backup checksum or version mismatch")
     return path,metadata
 
@@ -102,7 +102,7 @@ def backup_relational(store,root):
                         result=conn.execution_options(yield_per=512).execute(stmt if stmt is not None else select(table))
                         try:
                             for batch in result.mappings().partitions(512):
-                                db.executemany(INSERTS[name],[{**dict(row),**(extra or {})} for row in batch])
+                                db.executemany(INSERTS[name],[{**({"variant":None} if name=="master" else {}),**dict(row),**(extra or {})} for row in batch])
                         finally:result.close()
                     copy(store.master,"master");copy(store.reports,"legacy_report");copy(store.faults,"fault")
                     if store.rollover:
@@ -116,7 +116,7 @@ def backup_relational(store,root):
                             stmt=select(table).join(ref,table.c.request==ref.c.request).where(ref.c.database_name==name)
                             copy(table,"gp_report",{"database_name":name},stmt)
             db.commit();counts=verify_db(db)
-        manifest={"version":1,"backend":dialect,"counts":counts,"sha256":digest(path)}
+        manifest={"version":2,"backend":dialect,"counts":counts,"sha256":digest(path)}
         (stage/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf8")
         verify_archive(stage)
         stage.replace(root/ident)

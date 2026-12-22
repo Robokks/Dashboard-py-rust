@@ -19,21 +19,21 @@ export function adapterRows(config,io){
 export function startAdapterPresence(){
  const root=$('adapterPresence'),left=$('adapterLeft'),right=$('adapterRight'),heading=$('adapterPresenceModel');
  let config=null,io=null,last='',closed=false,timer;
- const captions={on:'ON',off:'OFF',unavailable:'--',unmapped:'UNMAPPED',ambiguous:'AMBIGUOUS'};
+ const captions={on:'PARKED',off:'UNPARKED',unavailable:'--',unmapped:'UNMAPPED',ambiguous:'AMBIGUOUS'};
  function render(){
   const rows=adapterRows(config,io);
-  const signature=JSON.stringify([config?.model,config?.selection,rows,config===null]);
+  const signature=JSON.stringify([config?.model,config?.variant,config?.selection,rows,config===null]);
   if(signature===last)return;
   last=signature;
   root.hidden=false;
-  heading.textContent=config===null?'Selection unavailable':config.model?'Model: '+config.model+(Array.isArray(config.selection)?'':' · selection not saved'):'No model selected';
+  heading.textContent=config===null?'Selection unavailable':config.model?'Model: '+config.model+(config.variant?' / '+config.variant:'')+(Array.isArray(config.selection)?'':' · selection not saved'):'No model selected';
   if(!rows.length){left.replaceChildren(node('span',config===null?'Adapter configuration unavailable':'No adapters configured'));right.replaceChildren();return;}
   const card=r=>{
    const el=node('div');el.className='adapter-presence-item';el.dataset.required=String(r.required);el.dataset.state=r.state;
    const name=node('span',r.name);name.className='adapter-presence-name';
    const status=node('span',captions[r.state]);status.className='adapter-presence-state';
    const required=node('span',r.required?'Required':'Not selected');required.className='adapter-presence-required';
-   el.title='Position '+(r.position+1)+' · PLC bit '+r.index+' · '+r.name+(r.address?' · '+r.address:'')+' · '+captions[r.state]+' · '+(r.required?'Required by saved model':'Not selected');
+   el.title='Position '+(r.position+1)+' · PLC bit '+r.index+' · '+r.name+(r.address?' · '+r.address:'')+' · '+captions[r.state]+' · '+(r.required?'Required by saved variant':'Not selected');
    el.append(name,status,required);return el;
   };
   left.replaceChildren(...rows.slice(0,4).map(card));

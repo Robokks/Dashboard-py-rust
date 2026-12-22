@@ -331,6 +331,7 @@ class Runtime:
         """Display-only identity, independent of the active database record."""
         serial,part,model=component
         self.component_identity={"serial":serial,"part":part,"model":model,
+                                 "variant":matched.get("variant") if matched and not rejected else None,
                                  "model_no":-1 if rejected else (matched["model_no"] if matched else None),
                                  "drive_program_no":matched.get("program_value") if matched and not rejected else None,
                                  "drive_program_name":matched.get("program") if matched and not rejected else None,
@@ -667,15 +668,25 @@ class Runtime:
                     # Perform catalog matching before any physical register changes.
                     catalog=getattr(self,"models",None)
                     try:
-                        matched_model=model_catalog.match_serial(catalog.read(),serial,workflow) if catalog else None
+                        catalog_value=catalog.read() if catalog else None
+                        matched_model=model_catalog.match_serial(catalog_value,serial,workflow) if catalog_value else None
                         if matched_model:
-                            model_events=model_catalog.plc_values(matched_model,self.sim_plc.mapping)
-                            download_profile=download_profile and model_catalog.legacy_profile_required(self.sim_plc.mapping,model_events)
-                            component=(component[0],component[1],matched_model["model"])
+                            if catalog_value["write_to_plc"]:
+                                model_events=model_catalog.plc_values(matched_model,self.sim_plc.mapping)
+                                download_profile=download_profile and model_catalog.legacy_profile_required(self.sim_plc.mapping,model_events)
+                            component=(component[0],component[1],matched_model.get("family",matched_model["model"]))
                     except model_catalog.BarcodeRejected as exc:
                         # Never overwrite an already prepared/registered component.
                         if self.pending_ack==request or self.test:
                             raise ValueError("An accepted barcode is already registered; wait for the next request") from exc
+                        if catalog_value and not catalog_value["write_to_plc"]:
+                            self.barcode=None;self.recipe=None
+                            self.set_component_identity((serial,"",""),rejected=True)
+                            self.scan_fields={}
+                            self.scan_attempt=getattr(self,"scan_attempt",0)+1
+                            self.barcode_rejection={"serial":serial,"message":str(exc),"attempt":self.scan_attempt}
+                            self.command_error=str(exc)
+                            raise
                         rejected={"serial":serial,"model_no":-1}
                         self.sim_plc.prepare_events(rejected)
                         def still_current():
@@ -961,7 +972,10 @@ class Runtime:
     async def register_master(self,key,component,actor,*,operator=None):
         selected=self.sequence_operator or ({**operator,"account":actor} if operator else self.operator_context if self.operator_context and self.operator_context.get("account")==actor else None)
         name=selected["name"] if selected else self.sequence_actor or actor
-        registered=await self.db(self.store.register,key,*component,name,self.shifts.current())
+        identity=getattr(self,"component_identity",{})
+        variant=identity.get("variant") if identity.get("serial")==component[0] and identity.get("model")==component[2] else None
+        args=(key,*component,name,self.shifts.current())
+        registered=await self.db(self.store.register,*args,*([variant] if variant else []))
         self.audit.add(actor,"Master log registered",{"record_id":registered["id"],"serial":component[0]})
         self.audit.add(actor,"production operator registered",{"record_id":registered["id"],"operator_name":name,"operator_id":selected.get("id") if selected else None,"production_account":selected.get("account") if selected else self.sequence_actor or actor})
         return registered
@@ -1460,7 +1474,7 @@ async def adapter_display(user=Depends(require("view"))):
     """Read-only saved model selection for the adapter presence mimic."""
     value=app.state.runtime.models.read()
     selected=value.get("selected") or {}
-    return {"names":value.get("adapter_names",[]),"model":selected.get("model"),
+    return {"names":value.get("adapter_names",[]),"model":selected.get("family",selected.get("model")),"variant":selected.get("variant"),
             "selection":selected.get("adapter_selection"),"order":app.state.runtime.models.display_order(value)}
 
 @app.get("/api/io/config")
@@ -1794,16 +1808,17 @@ async def save_adapter_layout(a:dict,user=Depends(require_model_access)):
 @app.put("/api/model-catalog")
 async def put_model_catalog(a:dict,user=Depends(require_model_access)):
     # TEMPORARY: require_model_access is sufficient for catalog editing.
-    if set(a)!={"revision","models","write_to_plc"}:raise HTTPException(400,"Invalid model catalog fields")
+    if set(a)-{"program_master"}!={"revision","models","write_to_plc"}:raise HTTPException(400,"Invalid model catalog fields")
     r=app.state.runtime
     async with r.lock:
         if r.telegram.get("sequence_on"):raise HTTPException(409,"Finish the active sequence before editing models")
         try:
-            models=model_catalog.normalize_models(a["models"])
+            models=a["models"] if "program_master" in a else model_catalog.normalize_models(a["models"])
+            if not isinstance(models,list) or any(not isinstance(m,dict) for m in models):raise ValueError("Invalid model variants")
             length=r.settings.value["barcode"]["serial_length"]
             if length and any(len(m["pattern"])!=length for m in models):
                 raise ValueError(f"Serial master keys must contain {length} characters")
-            value=r.models.edit(a["revision"],models,a["write_to_plc"])
+            value=r.models.edit(a["revision"],models,a["write_to_plc"],a.get("program_master"))
         except (ValueError,TypeError,KeyError) as exc:raise HTTPException(400,str(exc))
         r.model_selection_revision=getattr(r,"model_selection_revision",0)+1
         r.audit.add(user["name"],"model catalog saved",{"models":len(value["models"]),"write_to_plc":value["write_to_plc"]})

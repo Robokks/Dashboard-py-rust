@@ -18,13 +18,15 @@ def test_model_adapter_choices_and_exact_wire_order(tmp_path):
     c=ModelCatalog(tmp_path)
     v=c.edit(revision(c.read()),[model("A","AA",1),model("B","BB",2)],True)
     v=c.import_adapters(revision(v),import_xlsx(template(["First","Second","Third"])))
-    with pytest.raises(ValueError,match="Save the adapter"):match_serial(v,"AA")
+    with pytest.raises(ValueError,match="selected model variant"):match_serial(v,"AA")
     for name,bits in [("A",[True,False,True]),("B",[False,False,True])]:
         selected=selection(v["models"],name,"P1");selected["adapter_selection"]=bits
         v=c.select(v,selected)
     v=ModelCatalog(tmp_path).read()
-    a=plc_values(match_serial(v,"AA"),mapping(3))
     b=plc_values(match_serial(v,"BB"),mapping(3))
+    with pytest.raises(ValueError,match="selected model variant"):match_serial(v,"AA")
+    v=c.select(v,selection(v["models"],"A","P1"))
+    a=plc_values(match_serial(v,"AA"),mapping(3))
     assert a["adapter_selection"]==[True,False,True] and b["adapter_selection"]==[False,False,True]
     field=mapping(3)["rows"][2]
     transfer=plan_writes([field],{"Adapters":a["adapter_selection"]},event=True)[0]

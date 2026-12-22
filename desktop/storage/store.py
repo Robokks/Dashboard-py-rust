@@ -12,6 +12,7 @@ class Store:
         self.db.row_factory=sqlite3.Row
         if read_only:
             self.db.execute("PRAGMA query_only=ON")
+            self.has_variant=any(r[1]=="variant" for r in self.db.execute("PRAGMA table_info(master)"))
             return
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS master(id TEXT PRIMARY KEY, request TEXT UNIQUE, serial TEXT, repeat_no INTEGER, part TEXT, model TEXT, operator TEXT, shift TEXT, started TEXT, ended TEXT, UNIQUE(serial,repeat_no));
@@ -22,18 +23,21 @@ class Store:
         CREATE TABLE IF NOT EXISTS fault_lifecycle(event_id INTEGER PRIMARY KEY, scope TEXT NOT NULL, fault_id INTEGER NOT NULL, cleared TEXT, uncertain INTEGER NOT NULL DEFAULT 0);
         CREATE INDEX IF NOT EXISTS idx_fault_lifecycle_open ON fault_lifecycle(scope,cleared);
         """)
-    def register(self,key,serial,part,model,operator="Demo operator",shift="Demo"):
+        if not any(r[1]=="variant" for r in self.db.execute("PRAGMA table_info(master)")):
+            with self.db:self.db.execute("ALTER TABLE master ADD COLUMN variant TEXT")
+        self.has_variant=True
+    def register(self,key,serial,part,model,operator="Demo operator",shift="Demo",variant=None):
         """Allocate repeat and master record atomically; retries return the original record."""
         if not serial.strip():raise ValueError("serial required")
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             row=self.db.execute("SELECT * FROM master WHERE request=?",(key,)).fetchone()
             if row:
-                if (row["serial"],row["part"],row["model"])!=(serial,part,model):raise ValueError("Request data mismatch")
+                if (row["serial"],row["part"],row["model"],row["variant"])!=(serial,part,model,variant):raise ValueError("Request data mismatch")
                 return dict(row)
             repeat=self.db.execute("SELECT COALESCE(MAX(repeat_no),-1)+1 FROM master WHERE serial=?",(serial,)).fetchone()[0]
             uid=uuid.uuid4().hex
-            self.db.execute("INSERT INTO master VALUES(?,?,?,?,?,?,?,?,?,?)",(uid,key,serial,repeat,part,model,operator,shift,now(),None))
+            self.db.execute("INSERT INTO master(id,request,serial,repeat_no,part,model,operator,shift,started,ended,variant) VALUES(?,?,?,?,?,?,?,?,?,?,?)",(uid,key,serial,repeat,part,model,operator,shift,now(),None,variant))
             return dict(self.db.execute("SELECT * FROM master WHERE id=?",(uid,)).fetchone())
     def report(self,key,test_id,snapshot):
         """Persist one immutable snapshot; never reinsert on ACK retry."""
@@ -93,11 +97,15 @@ class Store:
         def boundary(k,offset):
             if k not in filters:return None
             return datetime.combine(date.fromisoformat(filters[k])+timedelta(days=offset),time.min,IST).astimezone(timezone.utc).isoformat()
+        if filters.get("variant") and not self.has_variant:return []
         args=[]
         for k in ("serial","model","shift","operator","repeat_no"):
             v=filters.get(k);args.extend((v,v))
         for v in (boundary("from_date",0),boundary("to_date",1)):args.extend((v,v))
-        rows=[dict(x) for x in self.db.execute("""
+        variant=filters.get("variant")
+        if self.has_variant:args.extend((variant,variant))
+        variant_clause="AND (? IS NULL OR variant COLLATE NOCASE = ?)" if self.has_variant else ""
+        rows=[dict(x) for x in self.db.execute(f"""
             SELECT * FROM master WHERE
             (? IS NULL OR serial COLLATE NOCASE = ?) AND
             (? IS NULL OR model COLLATE NOCASE = ?) AND
@@ -106,6 +114,7 @@ class Store:
             (? IS NULL OR repeat_no = ?) AND
             (? IS NULL OR started >= ?) AND
             (? IS NULL OR started < ?)
+            {variant_clause}
             ORDER BY started DESC,id LIMIT 10001
             """,args)]
         if len(rows)>10000:raise ValueError("More than 10000 tests match; narrow the date range")

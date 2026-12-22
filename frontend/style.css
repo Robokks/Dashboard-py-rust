@@ -1345,3 +1345,20 @@ body.light,.light body{--display-above:#ac2035}
 @media(prefers-reduced-motion:reduce){.adapter-presence-item[data-required=true]{animation:none;}}
 @media(max-width:850px){.adapter-presence-layout{gap:5px}.adapter-presence-left{grid-template-columns:repeat(2,minmax(0,1fr))}.adapter-presence-right{grid-template-columns:minmax(0,1fr)}}
 @media(max-height:800px){.adapter-presence-item{padding:2px;gap:1px}.adapter-presence-name{font-size:10px}.adapter-presence-state{font-size:12px}.adapter-presence-required{font-size:9px}}
+
+/* Keep all nine identification fields in one row on normal desktop displays. */
+.operator #main .details{grid-template-columns:repeat(9,minmax(0,1fr))}
+.operator #main .details [data-key="variant"] .number{overflow-wrap:anywhere;font-size:clamp(12px,1.15vw,20px)}
+@media(max-width:1100px){.operator #main .details{grid-template-columns:repeat(5,minmax(0,1fr))}}
+
+/* Required selection is visually prominent; parking feedback retains independent text. */
+.adapter-presence-item[data-required=true]{border-color:#f59e0b;background:#654016;color:#fff7e6;animation:adapter-required-fill 1.6s ease-in-out infinite}
+.light .adapter-presence-item[data-required=true]{background:#ffe3a0;color:#402400;animation:adapter-required-fill-light 1.6s ease-in-out infinite}
+.adapter-presence-item[data-required=true] .adapter-presence-required{color:inherit;font-weight:750}
+.adapter-presence-item .adapter-presence-state{justify-self:center;max-width:100%;padding:2px 4px;border-radius:4px;font-size:clamp(10px,.68vw,13px);color:var(--fg);background:var(--panel);overflow-wrap:anywhere}
+.adapter-presence-item[data-state=on] .adapter-presence-state{background:#d4f4e1;color:#165c36}
+.adapter-presence-item[data-state=off] .adapter-presence-state{background:#e7edf3;color:#33475b}
+.adapter-presence-item:is([data-state=unavailable],[data-state=unmapped],[data-state=ambiguous]) .adapter-presence-state{background:#ffe3e3;color:#a22222}
+@keyframes adapter-required-fill{0%,100%{background:#654016;border-color:#d97706}50%{background:#a66508;border-color:#fbbf24}}
+@keyframes adapter-required-fill-light{0%,100%{background:#ffe3a0;border-color:#d97706}50%{background:#ffb633;border-color:#9a5100}}
+@media(prefers-reduced-motion:reduce){.adapter-presence-item[data-required=true],.light .adapter-presence-item[data-required=true]{animation:none}}

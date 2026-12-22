@@ -19,7 +19,7 @@ from reportlab.lib.enums import TA_CENTER
 from reportlab.graphics.shapes import Drawing,Rect,String,Line,PolyLine
 from .press_reports import METRICS,summary
 
-GENERAL=[("serial","Serial number"),("model","Model number"),("started","Test start (IST)"),("ended","Test end (IST)"),("shift","Shift"),("operator","Operator name"),("repeat_no","Repeat number"),("cycle_seconds","Duration (s)")]
+GENERAL=[("serial","Serial number"),("model","Model"),("variant","Model variant"),("started","Test start (IST)"),("ended","Test end (IST)"),("shift","Shift"),("operator","Operator name"),("repeat_no","Repeat number"),("cycle_seconds","Duration (s)")]
 HEADERS=[label for _,label in GENERAL]+[label+" ("+unit+")" for label,unit in METRICS.values()]+["LH result","RH result","Overall result"]
 KEYS=[k for k,_ in GENERAL]+list(METRICS)+["lh_result","rh_result","overall_result"]
 LOGO=Path(__file__).resolve().parents[2]/"frontend"/"sml-mahindra.png"
@@ -44,7 +44,7 @@ def shown(v):
     return str(v)
 
 def value_for(k,v):
-    return date_label(v) if k in ("started","ended") else v
+    return date_label(v) if k in ("started","ended") else ("--" if k=="variant" and not v else v)
 
 def status_style(v):
     if v=="OK":return ("DDF3E8","17633E")
@@ -115,10 +115,10 @@ def inspection_sheet(book,r,demo):
     def section(row,title):
         ws.row_dimensions[row].height=24;merged(ws,row,1,8,title,bg=NAVY,fg="FFFFFF",bold=True)
     section(6,"GENERAL TEST INFORMATION")
-    pairs=[(("Serial number","serial"),("Model number","model")),
+    pairs=[(("Serial number","serial"),("Model","model")),
            (("Test start (IST)","started"),("Test end (IST)","ended")),
            (("Shift","shift"),("Operator name","operator")),
-           (("Duration (s)","cycle_seconds"),None)]
+           (("Duration (s)","cycle_seconds"),("Model variant","variant"))]
     for ri,pair in enumerate(pairs,7):
         ws.row_dimensions[ri].height=33 if ri==8 else 28
         for side,item in enumerate(pair):
@@ -351,10 +351,10 @@ def export_pdf(rows,mode,filters):
     def inspection(r):
         section("GENERAL TEST INFORMATION")
         rows_general=[]
-        pairs=[(("Serial number","serial"),("Model number","model")),
+        pairs=[(("Serial number","serial"),("Model","model")),
                (("Test start (IST)","started"),("Test end (IST)","ended")),
                (("Shift","shift"),("Operator name","operator")),
-               (("Duration (s)","cycle_seconds"),None)]
+               (("Duration (s)","cycle_seconds"),("Model variant","variant"))]
         for pair in pairs:
             line=[]
             for item in pair:
@@ -437,9 +437,9 @@ def export_pdf(rows,mode,filters):
             story.append(PageBreak())
             section("DETAILED TEST RECORDS - GENERAL INFORMATION")
             general_keys=tuple(k for k,_ in GENERAL)
-            table(["No.","Serial","Model","Start (IST)","End (IST)","Shift","Operator","Repeat","Duration (s)"],
+            table(["No.","Serial","Model","Variant","Start (IST)","End (IST)","Shift","Operator","Repeat","Duration (s)"],
                   [[i,*[value_for(k,r.get(k)) for k in general_keys]] for i,r in enumerate(rows,1)],
-                  [width*x for x in (.045,.12,.12,.145,.145,.06,.14,.075,.15)])
+                  [width*x for x in (.04,.115,.095,.10,.13,.13,.055,.12,.065,.15)])
             story.append(PageBreak())
             section("DETAILED TEST RECORDS - BEARING PRESS RESULTS")
             table(["No.","Serial","Repeat","LH position (mm)","RH position (mm)","LH load (N)","RH load (N)","LH result","RH result","Overall"],

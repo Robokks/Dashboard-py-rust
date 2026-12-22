@@ -93,18 +93,18 @@ def inspection(detail):
     elif not rows:out["overall_result"]="Not tested"
     out["datalog_received"]=bool(rows)
     out["status_detail"]="Master log closed without final datalog; test not confirmed (possibly aborted)" if end and not rows else "Test not closed" if not end else "Final datalog recorded"
-    out.update({k:g.get(k) for k in ("id","serial","model","part","operator","shift","repeat_no")})
+    out.update({k:g.get(k) for k in ("id","serial","model","variant","part","operator","shift","repeat_no")})
     out.update(started=start.isoformat() if start else None,ended=end.isoformat() if end else None,
                cycle_seconds=(end-start).total_seconds() if rows and start and end and end>=start else None)
     return out
-LIST_FIELDS=("serial","model","shift","operator","result","date")
+LIST_FIELDS=("serial","model","variant","shift","operator","result","date")
 RESULTS=("OK","NOT OK","Not available","Incomplete","Not tested")
 def list_filter(k):
     return any(k==prefix+field for prefix in ("include_","exclude_") for field in LIST_FIELDS)
 
 def filters(raw):
     if not isinstance(raw,dict):raise ValueError("Invalid filters")
-    allowed={"from_date","to_date","serial","model","shift","operator","result","group_by","repeat_no","metric","lsl","usl","date_shift_pairs","measure_groups","analysis","failure_metric"}
+    allowed={"from_date","to_date","serial","model","variant","shift","operator","result","group_by","repeat_no","metric","lsl","usl","date_shift_pairs","measure_groups","analysis","failure_metric"}
     if any(k not in allowed and not list_filter(k) and k!="presentation" for k in raw):raise ValueError("Unknown report filter")
     out={}
     for k,v in raw.items():
@@ -428,7 +428,7 @@ def query(repo,raw):
             if (not f.get("result") or item["overall_result"]==f["result"]) and matches_lists(item,f):out.append(item)
     return out
 
-CHOICE_FIELDS=("model","serial","shift","operator","repeat_no")
+CHOICE_FIELDS=("model","variant","serial","shift","operator","repeat_no")
 
 def query_with_choices(repo,raw):
     """Cascading master-data choices, independent of each field's own value.
@@ -585,7 +585,7 @@ def demo_rows(raw,*,with_choices=False):
     store=Store(":memory:")
     try:
         with store.db:
-            store.db.executemany("INSERT INTO master VALUES(?,?,?,?,?,?,?,?,?,?)",master)
+            store.db.executemany("INSERT INTO master(id,request,serial,repeat_no,part,model,operator,shift,started,ended,variant) VALUES(?,?,?,?,?,?,?,?,?,?,?)", [(*row,"DEMO-VARIANT-"+str(i%2+1)) for i,row in enumerate(master)])
             store.db.executemany("INSERT INTO report VALUES(?,?,?,?)",reports)
         return query_with_choices(store,raw) if with_choices else query(store,raw)
     finally:store.close()
