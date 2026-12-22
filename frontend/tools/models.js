@@ -2,9 +2,11 @@ import {$,api,node,applyTheme} from '../common.js';
 applyTheme();window.addEventListener('storage',applyTheme);
 let exporting=false,view='selection',loadError='';
 let active=null,rows=[],busy=false,dirty=false,editorIndex=0,adapterDirty=false,currentModel=null;
+let layoutOrder=[],layoutDirty=false,layoutNames=[];
+function swapAdapter(order,index,name){const other=order.indexOf(name);if(other<0||index<0||index>=order.length)return [...order];const next=[...order];[next[index],next[other]]=[next[other],next[index]];return next;}
 const text=(id,value,error=false)=>{const n=$(id);n.textContent=value;n.dataset.state=error?'error':'ok'};
 const option=(label,value)=>{const n=node('option',label);n.value=value;return n};
-const views={selection:'selectionPanel',catalog:'modelEditor',master:'masterPanel'};
+const views={selection:'selectionPanel',catalog:'modelEditor',master:'masterPanel',layout:'layoutPanel'};
 function showView(name){
  if(!Object.hasOwn(views,name)||name!=='selection'&&!active?.can_edit||busy)return;
  view=name;renderView();buttons();
@@ -23,6 +25,7 @@ function buttons(){
  const notices=[];
  if(loadError)notices.push(loadError);
  if(dirty&&view!=='catalog')notices.push('Model master has unsaved changes. Save or discard them before continuing.');
+ if(layoutDirty&&view!=='layout')notices.push('Mimic layout has unsaved changes.');
  if(adapterDirty&&view!=='selection')notices.push('Production selection has unsaved changes. Save it before importing adapters.');
  notice.hidden=!notices.length;notice.textContent=notices.join(' ');
  for(const b of document.querySelectorAll('[data-model-view]'))b.disabled=busy;
@@ -35,7 +38,11 @@ function buttons(){
  $('writeToPlc').disabled=busy;
  $('importAdapters').disabled=busy||dirty||adapterDirty||!loaded||!$('adapterFile').files.length;
  $('adapterTemplate').disabled=busy||exporting||!loaded;
- $('adapterFile').disabled=busy||dirty||adapterDirty;
+ $('adapterFile').disabled=busy||dirty||adapterDirty||layoutDirty;
+ $('importAdapters').disabled||=layoutDirty;
+ $('saveLayout').disabled=busy||!loaded||!layoutDirty;
+ $('resetLayout').disabled=busy||!loaded||!layoutNames.length;
+ for(const el of document.querySelectorAll('#layoutPanel select'))el.disabled=busy;
  for(const el of $('adapterList').querySelectorAll('input'))el.disabled=busy||!selected;
  for(const el of document.querySelectorAll('#models input,#models select,#models button,#modelList button'))el.disabled=busy;
 }
@@ -128,17 +135,45 @@ function renderEditorRows(){
    for(const el of [name,number,remove]){const td=node('td');td.append(el);tr.append(td)}body.append(tr);
  });buttons();
 }
-function loadData(data){active=data;rows=data.models.map(m=>({...m,programs:m.programs.map(p=>({...p})),...(m.adapter_selection?{adapter_selection:[...m.adapter_selection]}:{})}));editorIndex=Math.max(0,Math.min(editorIndex,rows.length-1));dirty=false;$('writeToPlc').checked=active.write_to_plc;renderEditor();renderMaster();renderSelection();renderView();buttons()}
+function renderLayout(){
+ const names=active?.adapter_names??[];
+ if(JSON.stringify(names)!==JSON.stringify(layoutNames)||!layoutDirty){
+   layoutNames=[...names];layoutOrder=[...(active?.adapter_display_order??names)];layoutDirty=false;
+ }
+ const left=$('layoutLeft'),right=$('layoutRight');
+ left.replaceChildren();right.replaceChildren();
+ layoutOrder.forEach((name,i)=>{
+   const label=node('label',(i<4?'Left '+(i+1):'Right '+(i-3)));
+   const ring=node('select');ring.setAttribute('aria-label',label.textContent);
+   ring.replaceChildren(...layoutNames.map(n=>option(n,n)));ring.value=name;
+   ring.onchange=()=>{layoutOrder=swapAdapter(layoutOrder,i,ring.value);layoutDirty=true;renderLayout();text('layoutStatus','Unsaved display order');};
+   label.append(ring);(i<4?left:right).append(label);
+ });
+ if(!layoutNames.length)left.append(node('p','Import the adapter master first.'));
+ if(!layoutDirty)text('layoutStatus','Saved display order');
+ buttons();
+}
+$('resetLayout').onclick=()=>{layoutOrder=[...layoutNames];layoutDirty=true;renderLayout();text('layoutStatus','Default display order — not saved');};
+$('saveLayout').onclick=async()=>{
+ if(!active||busy||!layoutDirty)return;
+ busy=true;buttons();
+ try{
+   const result=await api('/api/model-catalog/adapter-layout','PUT',{names:layoutNames,order:layoutOrder});
+   active.adapter_display_order=result.order;layoutDirty=false;renderLayout();text('layoutStatus','Mimic layout saved. No PLC addresses or selection bits changed.');
+ }catch(e){text('layoutStatus',e.message,true)}finally{busy=false;buttons()}
+};
+function loadData(data){active=data;rows=data.models.map(m=>({...m,programs:m.programs.map(p=>({...p})),...(m.adapter_selection?{adapter_selection:[...m.adapter_selection]}:{})}));editorIndex=Math.max(0,Math.min(editorIndex,rows.length-1));dirty=false;$('writeToPlc').checked=active.write_to_plc;renderEditor();renderMaster();renderSelection();renderLayout();renderView();buttons()}
 async function reload(){
+ layoutDirty=false;
  busy=true;loadError='';buttons();try{loadData(await api('/api/model-catalog'));text('selectionStatus',active.models.length?'Select a program for the model before scanning.':'No models available. Engineering users can add models.');text('catalogStatus','All changes saved.')}
  catch(e){loadError=e.message;text('selectionStatus',e.message,true)}finally{busy=false;buttons()}
 }
 $('modelSelect').onchange=()=>{if(adapterDirty&&!confirm('Discard unsaved program and adapter choices for this model?')){$('modelSelect').value=currentModel;return}programs();text('selectionStatus','Review the program and adapters, then save.')};$('programSelect').onchange=()=>{adapterDirty=true;updateSelectedValues();text('selectionStatus','Unsaved selection');buttons()};
 $('addModel').onclick=()=>{rows.push({name:'',model_no:'',pattern:'',match_mode:'master',programs:[{label:'',value:''}],preferred:null});editorIndex=rows.length-1;renderEditorRows();changed();$('models').querySelector('input').focus()};
-$('writeToPlc').onchange=changed;$('discardCatalog').onclick=()=>{if(confirm(adapterDirty?'Discard unsaved catalog and production selection changes?':'Discard unsaved catalog changes?'))reload()};
-$('reload').onclick=()=>{if(!(dirty||adapterDirty)||confirm('Discard unsaved changes?'))reload()};
-$('closeTool').onclick=()=>{if(!(dirty||adapterDirty)||confirm('Discard unsaved changes?'))window.close()};
-window.addEventListener('beforeunload',e=>{if((dirty||adapterDirty)&&!busy){e.preventDefault();e.returnValue=''}});
+$('writeToPlc').onchange=changed;$('discardCatalog').onclick=()=>{if(confirm(adapterDirty||layoutDirty?'Discard all unsaved changes?':'Discard unsaved catalog changes?'))reload()};
+$('reload').onclick=()=>{if(!(dirty||adapterDirty||layoutDirty)||confirm('Discard unsaved changes?'))reload()};
+$('closeTool').onclick=()=>{if(!(dirty||adapterDirty||layoutDirty)||confirm('Discard unsaved changes?'))window.close()};
+window.addEventListener('beforeunload',e=>{if((dirty||adapterDirty||layoutDirty)&&!busy){e.preventDefault();e.returnValue=''}});
 $('saveCatalog').onclick=async()=>{
  if(!active||busy||!dirty)return;
  if(adapterDirty&&!confirm('Save catalog and discard unsaved production selection?'))return;
@@ -178,7 +213,7 @@ $('adapterTemplate').onclick=async()=>{
  finally{clearTimeout(timer);exporting=false;buttons()}
 };
 $('importAdapters').onclick=async()=>{
- const file=$('adapterFile').files[0];if(!file||!active||busy||dirty||adapterDirty)return;
+ const file=$('adapterFile').files[0];if(!file||!active||busy||dirty||adapterDirty||layoutDirty)return;
  if(file.size>4*1024*1024){text('adapterImportStatus','Workbook exceeds 4 MB',true);return}
  if(active.adapter_names?.length&&!confirm('If the adapter names or order change, all saved adapter selections will need to be confirmed again. Continue?'))return;
  busy=true;buttons();text('adapterImportStatus','Importing adapter names…');

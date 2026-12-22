@@ -5,11 +5,13 @@ export function adapterRows(config,io){
  const channels=Array.isArray(io?.groups?.DI)?io.groups.DI:[];
  const names=Array.isArray(config?.names)?config.names:[];
  const selected=Array.isArray(config?.selection)&&config.selection.length===names.length&&config.selection.every(v=>typeof v==='boolean')?config.selection:null;
- return names.map((name,index)=>{
+ const order=Array.isArray(config?.order)&&config.order.length===names.length&&new Set(config.order).size===names.length&&config.order.every(n=>names.includes(n))?config.order:names;
+ return order.map((name,position)=>{
+  const index=names.indexOf(name);
   const matches=channels.filter(row=>key(row.name)===key(name));
   const row=matches.length===1?matches[0]:null;
   const state=io?.connected!==true?'unavailable':matches.length>1?'ambiguous':!row?'unmapped':row.quality==='good'&&typeof row.value==='boolean'?(row.value?'on':'off'):'unavailable';
-  return {name,index,required:selected?.[index]===true,state,address:row?.address??''};
+  return {name,index,position,required:selected?.[index]===true,state,address:row?.address??''};
  });
 }
 
@@ -31,7 +33,7 @@ export function startAdapterPresence(){
    const name=node('span',r.name);name.className='adapter-presence-name';
    const status=node('span',captions[r.state]);status.className='adapter-presence-state';
    const required=node('span',r.required?'Required':'Not selected');required.className='adapter-presence-required';
-   el.title='Adapter '+(r.index+1)+' · '+r.name+(r.address?' · '+r.address:'')+' · '+captions[r.state]+' · '+(r.required?'Required by saved model':'Not selected');
+   el.title='Position '+(r.position+1)+' · PLC bit '+r.index+' · '+r.name+(r.address?' · '+r.address:'')+' · '+captions[r.state]+' · '+(r.required?'Required by saved model':'Not selected');
    el.append(name,status,required);return el;
   };
   left.replaceChildren(...rows.slice(0,4).map(card));

@@ -78,3 +78,11 @@
 .model-window p[data-state=error]{color:var(--model-error);font-weight:650}
 @media(max-width:900px){.selection-layout,.master-layout{grid-template-columns:1fr}.model-select-grid{grid-template-columns:1fr 1fr}.adapter-list{max-height:45vh}.model-detail-fields{grid-template-columns:1fr 1fr}}
 @media(max-width:640px){.model-tabs button{flex:1 1 100%;text-align:left}.model-editor-grid,.model-select-grid,.model-detail-fields{grid-template-columns:1fr}.model-list-panel{border-right:0;border-bottom:1px solid var(--line)}.model-save-bar{flex-wrap:wrap}.model-save-bar .primary{min-width:150px}.model-select-card,.adapter-panel,.model-editor,.adapter-master,.master-preview{padding:14px}.program-table td:nth-child(2),.program-table th:nth-child(2){width:90px}.program-table td:last-child,.program-table th:last-child{width:76px}}
+
+.adapter-layout-panel{padding:22px}
+.adapter-layout-columns{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.adapter-layout-columns section{min-width:0;padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--raised)}
+.adapter-layout-rings{display:grid;gap:12px;margin-top:14px}
+.adapter-layout-rings label{display:grid;gap:5px;font-weight:650}
+.adapter-layout-rings select{width:100%;min-width:0;min-height:44px;margin:0}
+@media(max-width:720px){.adapter-layout-columns{grid-template-columns:1fr}}

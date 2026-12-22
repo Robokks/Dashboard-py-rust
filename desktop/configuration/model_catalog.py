@@ -141,6 +141,25 @@ def revision(value):
 class ModelCatalog:
     def __init__(self,root):self.path=Path(root)/"model-catalog.json"
     def read(self):return normalize(json.loads(self.path.read_text(encoding="utf8")) if self.path.exists() else DEFAULT)
+    def display_order(self,value=None):
+        """A separate display-only preference; never reorder the PLC adapter master."""
+        names=(self.read() if value is None else value).get("adapter_names",[])
+        path=self.path.with_name("adapter-mimic-layout.json")
+        try:order=json.loads(path.read_text(encoding="utf8"))
+        except (OSError,ValueError):return list(names)
+        if not isinstance(order,list) or any(not isinstance(n,str) for n in order) or len(order)!=len(names) or set(order)!=set(names):
+            return list(names)
+        return order
+    def save_display_order(self,names,order):
+        current=self.read().get("adapter_names",[])
+        if names!=current:raise ValueError("Adapter master changed; refresh the model window")
+        if not isinstance(order,list) or any(not isinstance(n,str) for n in order) or len(order)!=len(current) or set(order)!=set(current):
+            raise ValueError("Select each adapter exactly once")
+        path=self.path.with_name("adapter-mimic-layout.json")
+        temp=path.with_suffix(".tmp")
+        temp.write_text(json.dumps(order,ensure_ascii=False,indent=2),encoding="utf8")
+        temp.replace(path)
+        return list(order)
     def save(self,value):
         value=normalize(value)
         temp=self.path.with_suffix(".tmp")

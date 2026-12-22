@@ -1461,7 +1461,7 @@ async def adapter_display(user=Depends(require("view"))):
     value=app.state.runtime.models.read()
     selected=value.get("selected") or {}
     return {"names":value.get("adapter_names",[]),"model":selected.get("model"),
-            "selection":selected.get("adapter_selection")}
+            "selection":selected.get("adapter_selection"),"order":app.state.runtime.models.display_order(value)}
 
 @app.get("/api/io/config")
 async def get_io_config(user=Depends(require("configure"))):
@@ -1769,6 +1769,7 @@ def require_model_access(user=Depends(require("view"))):
 
 def model_catalog_response(r,value,user):
     return {**value,"revision":model_catalog.revision(value),
+            "adapter_display_order":r.models.display_order(value),
             "can_edit":True,  # TEMPORARY: authenticated model viewers may edit
             "plc_bindings":model_catalog.bindings(r.sim_plc.mapping),
             "adapter_binding":model_catalog.adapter_binding(r.sim_plc.mapping),
@@ -1778,6 +1779,17 @@ def model_catalog_response(r,value,user):
 async def get_model_catalog(user=Depends(require_model_access)):
     r=app.state.runtime
     return model_catalog_response(r,r.models.read(),user)
+
+@app.put("/api/model-catalog/adapter-layout")
+async def save_adapter_layout(a:dict,user=Depends(require_model_access)):
+    if set(a)!={"names","order"}:raise HTTPException(400,"Invalid adapter layout")
+    r=app.state.runtime
+    async with r.lock:
+        previous=r.models.display_order()
+        try:order=r.models.save_display_order(a["names"],a["order"])
+        except (ValueError,OSError) as exc:raise HTTPException(409,str(exc)) from exc
+        r.audit.add(user["name"],"adapter mimic layout saved",{"previous":previous,"order":order})
+        return {"order":order}
 
 @app.put("/api/model-catalog")
 async def put_model_catalog(a:dict,user=Depends(require_model_access)):

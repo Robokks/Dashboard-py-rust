@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Model selection | Dashboard</title><link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/model-selection.css?v=3"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Model selection | Dashboard</title><link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/model-selection.css?v=4"></head>
 <body class="tool-window model-window">
 <header class="tool-header model-header">
   <h1>Model selection</h1>
@@ -11,6 +11,7 @@
     <button type="button" id="selectionTab" data-model-view="selection" aria-pressed="true" aria-controls="selectionPanel">Production selection</button>
     <button type="button" id="catalogTab" data-model-view="catalog" aria-pressed="false" aria-controls="modelEditor" hidden>Model master</button>
     <button type="button" id="masterTab" data-model-view="master" aria-pressed="false" aria-controls="masterPanel" hidden>Adapter master</button>
+    <button type="button" id="layoutTab" data-model-view="layout" aria-pressed="false" aria-controls="layoutPanel">Mimic layout</button>
   </nav>
   <p id="modelNotice" class="model-notice" role="status" hidden></p>
   <section id="selectionPanel" class="model-view" aria-labelledby="selectionTab">
@@ -56,6 +57,15 @@
       </section>
     </div>
   </section>
+  <section class="card model-view adapter-layout-panel" id="layoutPanel" aria-labelledby="layoutTab" hidden>
+    <h2>Adapter position order</h2>
+    <p class="muted">Select an adapter for each display position. The other position swaps automatically. PLC bit order and DI addresses remain unchanged.</p>
+    <div class="adapter-layout-columns">
+      <section><h3>Left side</h3><div id="layoutLeft" class="adapter-layout-rings"></div></section>
+      <section><h3>Right side</h3><div id="layoutRight" class="adapter-layout-rings"></div></section>
+    </div>
+    <footer class="model-save-bar"><p id="layoutStatus" role="status"></p><div class="model-actions"><button type="button" id="resetLayout">Reset display order</button><button type="button" id="saveLayout" class="primary">Save mimic layout</button></div></footer>
+  </section>
 </main>
-<script type="module" src="/assets/tools/models.js?v=4"></script>
+<script type="module" src="/assets/tools/models.js?v=5"></script>
 </body></html>

@@ -3,7 +3,7 @@ import {$,api,node,table,send,applyTheme,toggleTheme,subscribe} from './common.j
 import {createDisplayConfig} from './display-config.js?v=10';
 import {drawEngineeringTrend,engineeringReading} from './engineering-trend.js?v=3';
 import {createPressMimic} from './press-mimic.js?v=6';
-import {startAdapterPresence} from './adapter-presence.js?v=1';
+import {startAdapterPresence} from './adapter-presence.js?v=2';
 import {SERVO_TORQUE_TAGS,servoTorqueFeedback,setOverviewFeedback} from './overview-feedback.js?v=2';
 import {startOverviewIO} from './overview-io.js?v=5';
 import {renderPressResults} from './press-result-panel.js?v=3';
