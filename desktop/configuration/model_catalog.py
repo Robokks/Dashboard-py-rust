@@ -109,10 +109,6 @@ def match_serial(value,serial,barcode=None):
     variant_mode="program_master" in value
     if not value["write_to_plc"] and not (variant_mode and value["models"]):return None
     model=model_for_key(value["models"],master_key(serial,barcode))
-    if variant_mode:
-        saved=value.get("selected")
-        if not saved or saved["model"]!=model["name"]:
-            raise BarcodeRejected("Barcode master key does not match the selected model variant")
 
     if model["preferred"] is None:raise BarcodeRejected("Select a drive program for model "+model["name"]+" before scanning")
     if value.get("adapter_names") and "adapter_selection" not in model:

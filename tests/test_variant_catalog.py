@@ -7,7 +7,7 @@ from desktop.storage.store import Store
 from desktop.recording import press_reports
 
 class ModelVariantTests(unittest.TestCase):
-    def test_migrate_master_and_match_selected_variant(self):
+    def test_migrate_master_and_auto_match_variant(self):
         with tempfile.TemporaryDirectory() as tmp:
             c=ModelCatalog(tmp)
             def model(name,no,key,programs,preferred,bits):
@@ -23,7 +23,13 @@ class ModelVariantTests(unittest.TestCase):
             self.assertEqual(v["models"][0]["variant"],"Standard")
             cfg=dict(serial_start=0,serial_length=2)
             self.assertEqual(match_serial(v,"ABxyz",cfg)["family"],"Standard")
-            with self.assertRaises(BarcodeRejected):match_serial(v,"CDxyz",cfg)
+            auto=match_serial(v,"CDxyz",cfg)
+            self.assertEqual(auto["model_no"],2)
+            self.assertEqual(auto["program_value"],3)
+            self.assertEqual(auto["adapter_selection"],[False,True])
+            self.assertEqual(v["selected"]["model"],"Standard")
+            self.assertEqual(match_serial({**v,"selected":None},"CDxyz",cfg),auto)
+            with self.assertRaises(BarcodeRejected):match_serial(v,"ZZxyz",cfg)
             v=c.select(v,selection(v["models"],"SLD","Test 3"))
             self.assertEqual(v["selected"]["adapter_selection"],[False,True])
             self.assertEqual(match_serial(v,"CDxyz",cfg)["model_no"],2)

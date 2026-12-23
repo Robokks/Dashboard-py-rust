@@ -335,6 +335,7 @@ class Runtime:
                                  "model_no":-1 if rejected else (matched["model_no"] if matched else None),
                                  "drive_program_no":matched.get("program_value") if matched and not rejected else None,
                                  "drive_program_name":matched.get("program") if matched and not rejected else None,
+                                 "adapter_selection":list(matched["adapter_selection"]) if matched and not rejected and "adapter_selection" in matched else None,
                                  "repeat_no":None,"repeat":None}
         if rejected:
             self.component_identity["model"]="Rejected"
@@ -1486,9 +1487,11 @@ async def read_io(user=Depends(require("view"))):
 
 @app.get("/api/adapter-display")
 async def adapter_display(user=Depends(require("view"))):
-    """Read-only saved model selection for the adapter presence mimic."""
-    value=app.state.runtime.models.read()
-    selected=value.get("selected") or {}
+    """Display the barcode-selected production adapters, not the configuration editor selection."""
+    runtime=app.state.runtime
+    value=runtime.models.read()
+    identity=getattr(runtime,"component_identity",{})
+    selected=identity if identity.get("serial") else {}
     return {"names":value.get("adapter_names",[]),"model":selected.get("family",selected.get("model")),"variant":selected.get("variant"),
             "selection":selected.get("adapter_selection"),"order":app.state.runtime.models.display_order(value)}
 
