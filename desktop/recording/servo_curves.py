@@ -25,17 +25,18 @@ def documents_folder():
 
 
 def _rows(stream):
-    """Read sampling blocks without using internal serial or counter metadata."""
+    """Read sampling blocks with their numeric drive counter."""
     reader = iter(csv.reader(stream))
-    count = None
+    counter = count = None
     for row in reader:
         if not row:
             continue
         row = [v.strip() for v in row]
         if row[0] == "Workpiece Serial Number":
-            count = None
+            counter = count = None
         elif row[0] == "Counter" and len(row) == 2:
-            continue
+            counter = int(row[1]) if row[1].isdigit() else None
+            count = None
         elif row[0] == "Number of Sampling Data" and len(row) == 2:
             count = int(row[1]) if row[1].isdigit() else None
         elif row == ["Position", "Load"]:
@@ -53,7 +54,7 @@ def _rows(stream):
                     raise ValueError("Invalid sampling value")
                 points.append([x, y])
             count = None
-            yield points
+            yield counter, points
 
 
 def _side(root, side, serial, repeat):
@@ -68,24 +69,31 @@ def _side(root, side, serial, repeat):
     if not files:
         return {"status": "Serial CSV not found", "points": []}
     match = None
+    highest = -1
+    ambiguous = False
     try:
         for path in files:
             if path.stat().st_size > MAX_FILE_BYTES:
                 raise ValueError("Drive file too large")
             with path.open("r", encoding="utf-8-sig", newline="") as stream:
-                for points in _rows(stream):
-                    if match is not None and points != match:
-                        return {"status": "Multiple different sampling blocks in repeat CSV", "points": []}
-                    match = points
+                for counter, points in _rows(stream):
+                    if counter is None:
+                        continue
+                    if counter > highest:
+                        highest, match, ambiguous = counter, points, False
+                    elif counter == highest and points != match:
+                        ambiguous = True
     except (OSError, UnicodeError, ValueError, csv.Error):
         return {"status": "Drive CSV incomplete or unreadable", "points": []}
     if match is None:
         return {"status": "No sampling data in repeat CSV", "points": []}
-    return {"status": "Available", "points": match}
+    if ambiguous:
+        return {"status": "Multiple different sampling blocks for latest counter", "points": []}
+    return {"status": "Available", "points": match, "counter": highest}
 
 
 def report_curves(general, root=None):
-    """Use original serial and master-log repeat in the filename, never the CSV counter."""
+    """Match original serial and repeat filename, then select highest drive counter."""
     serial, repeat = general.get("serial"), general.get("repeat_no")
     # Serial is a database value; never permit directory traversal or glob syntax.
     if (not isinstance(serial, str) or not serial or len(serial) > 200
