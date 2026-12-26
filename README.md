@@ -21,7 +21,7 @@ Simulator prototype source is committed; production qualification has not starte
 - [Source packages and responsibilities](docs/SOURCE_LAYOUT.md)
 - [Operational project data layout](docs/DATA_FOLDER_STRUCTURE.md)
 
-Existing installations keep their current data layout. New organized roots can be selected explicitly with `DASHBOARD_DATA_LAYOUT=auto`. Packaging, installation changes and OTA are deferred.
+Existing installations keep their current data layout. New organized roots can be selected explicitly with `DASHBOARD_DATA_LAYOUT=auto`. The application installation directory is separate from operational project data.
 
 ## Running updated Python source on Windows
 
@@ -33,3 +33,25 @@ python -m desktop.launch
 ```
 
 If using a virtual environment, replace both occurrences of `python` with its `Scripts\python.exe`. Installing a new Python dependency does not require rebuilding the Rust runtime. Normal production startup does not load the demo cryptography module; a demo build requires it and fails closed if it is missing.
+
+## Local Windows EXE build and installation
+
+From the repository root, double-click `Build_Install_Dashboard.bat`.
+Build prerequisites: Python 3.12 x64, Rust x64 Windows MSVC toolchain
+(with its C++ build tools), and Inno Setup 6.
+
+The BAT calls `Build_EXE.bat installer`, builds the complete application bundle
+and opens the installer wizard. First-time production installations default to
+`D:\Testing Modules\Dashboard`; choose Browse to install elsewhere.
+Upgrades suggest the previous installation location, but the destination page
+remains available. Close all application and viewer windows before installing.
+
+The complete build contains Dashboard, Report Viewer, Data Viewer, User Manager,
+Software Updater, the Rust core, frontend, configuration and runtime dependencies.
+The installer is saved as `dist\installer\Dashboard-Setup.exe`.
+For a build without installation, use `Build_EXE.bat` or
+`Build_EXE.bat installer` to create the setup EXE only.
+Existing operational data and the configured data directory are not relocated.
+Installation does not request administrator privileges, but the destination
+must be writable by the current Windows user. Local builds are not
+release-qualified.

@@ -72,6 +72,7 @@ exit /b %errorlevel%
 :installer
 set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
 if not exist "%ISCC%" set "ISCC=%ProgramFiles%\Inno Setup 6\ISCC.exe"
+if not exist "%ISCC%" set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
 if exist "%ISCC%" goto compile_installer
 where ISCC.exe >nul 2>&1
 if errorlevel 1 (

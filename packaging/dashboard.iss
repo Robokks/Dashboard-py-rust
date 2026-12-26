@@ -14,8 +14,9 @@ AppPublisher=Dynaspede Integrated Systems Pvt Ltd
 DefaultDirName={localappdata}\Programs\Dynaspede\DashboardDemo
 DefaultGroupName=Dynaspede Demo
 #else
-DefaultDirName={localappdata}\Programs\Dynaspede\DashboardSimulator
+DefaultDirName=D:\Testing Modules\Dashboard
 DefaultGroupName=Dynaspede
+DisableDirPage=no
 #endif
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
