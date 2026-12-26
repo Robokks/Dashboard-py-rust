@@ -93,7 +93,11 @@ def main():
             raise ValueError("Use the interactive local console; password arguments are not supported")
         print("Close Dashboard and its related tools after placing the machine in a safe idle state.")
         print("Select the existing project folder, not the source/installation folder.")
-        print("If elevation uses a different Windows account, the suggested path may be different.")
+        from desktop.configuration.machine_data import apply_machine_data
+        if apply_machine_data():
+            print("Using the configured machine-wide production data directory.")
+        else:
+            print("If elevation uses a different Windows account, the suggested path may be different.")
         suggested = default_project()
         entered = input(f"Project folder [{suggested}]: ").strip()
         layout = project_layout(Path(entered.strip('"')) if entered else suggested)

@@ -16,6 +16,7 @@ from desktop.native_window import FixedScaleWindow
 from desktop.app_icons import qt_icon,set_windows_identity
 from .service import APPS, ROOT, create_app
 from desktop.configuration.profile import load_profile
+from desktop.configuration.machine_data import apply_machine_data
 from desktop.recording.report_paths import suggested_destination
 from desktop.security.native_instance import InstanceGate,project_identity,request_local,foreground
 from desktop.security.native_sessions import ViewerDelegation
@@ -90,6 +91,13 @@ def activate_existing(window,delegation):
 def main(kind=None):
     from desktop.security.demo_license import demo_mode
     if demo_mode(ROOT):os.environ.setdefault("DASHBOARD_DATA",str(Path.home()/".dashboard-demo"))
+    else:
+        try:
+            apply_machine_data()
+        except (OSError, ValueError, RuntimeError) as exc:
+            qt=QApplication.instance() or QApplication([sys.argv[0]])
+            QMessageBox.critical(None,"Shared data configuration",str(exc))
+            return 1
     if kind is None:
         parser=argparse.ArgumentParser()
         parser.add_argument("application",choices=APPS)

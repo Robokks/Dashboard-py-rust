@@ -34,6 +34,27 @@ python -m desktop.launch
 
 If using a virtual environment, replace both occurrences of `python` with its `Scripts\python.exe`. Installing a new Python dependency does not require rebuilding the Rust runtime. Normal production startup does not load the demo cryptography module; a demo build requires it and fails closed if it is missing.
 
+## Shared production data for multiple Windows users
+
+Close Dashboard and its viewers before backing up and copying the existing
+production data to an authorized shared folder. Set the machine-level variables
+once in elevated PowerShell (replace the example path with the verified data
+root, not the individual project folder):
+
+```powershell
+[Environment]::SetEnvironmentVariable("DASHBOARD_DATA", "D:\Testing Modules\DashboardData", "Machine")
+[Environment]::SetEnvironmentVariable("DASHBOARD_PROFILE", "seal-press-demo", "Machine")
+```
+
+Grant appropriate Modify permissions to the authorized Windows users on the
+shared folder. The Dashboard, Report Viewer, Data Viewer and User Manager read
+these machine settings directly before startup, overriding stale per-user data
+and profile settings. If the configured project is missing or inaccessible,
+startup stops rather than creating an empty user-local project. No automatic
+copy, migration or PLC configuration change is performed. Demo and isolated
+packaged self-test retain their separate data roots. Without a machine setting,
+development behavior is unchanged.
+
 ## Local Windows EXE build and installation
 
 From the repository root, double-click `Build_Install_Dashboard.bat`.

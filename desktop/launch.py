@@ -16,6 +16,7 @@ from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEnginePage, Q
 from desktop.native_window import FixedScaleWindow
 from desktop.app import app, ROOT
 from desktop.configuration.profile import load_profile
+from desktop.configuration.machine_data import apply_machine_data
 from desktop.recording.report_paths import suggested_destination
 from desktop.splash import StartupSplash
 from desktop.app_icons import qt_icon, set_windows_identity
@@ -364,12 +365,19 @@ class DesktopWindow(FixedScaleWindow):
 def main():
     from desktop.security.demo_license import demo_mode
     if demo_mode(ROOT):os.environ.setdefault("DASHBOARD_DATA",str(Path.home()/".dashboard-demo"))
-    if len(sys.argv)==2 and sys.argv[1]=="--deployment-manager":
-        from desktop.deployment_ui import run
-        return run(ROOT)
     if len(sys.argv)==3 and sys.argv[1]=="--self-test":
         from desktop.packaged_check import run
         return run(sys.argv[2])
+    if not demo_mode(ROOT):
+        try:
+            apply_machine_data()
+        except (OSError, ValueError, RuntimeError) as exc:
+            qt=QApplication.instance() or QApplication(sys.argv)
+            QMessageBox.critical(None,"Shared data configuration",str(exc))
+            return 1
+    if len(sys.argv)==2 and sys.argv[1]=="--deployment-manager":
+        from desktop.deployment_ui import run
+        return run(ROOT)
     if sys.stdout is None or sys.stderr is None:
         log_root=Path(os.getenv("DASHBOARD_DATA",str(Path.home()/".dashboard-sim")))
         log_root.mkdir(parents=True,exist_ok=True)
