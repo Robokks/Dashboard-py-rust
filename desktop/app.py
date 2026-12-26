@@ -618,7 +618,11 @@ class Runtime:
                     was_running=bool(self.telegram.get("sequence_on"))
                     s=await self.exchange({"action":"poll","dt_ms":self.profile["poll_ms"]})
                     if hasattr(self,"production_timing"):
-                        self.production_timing.observe(s.get("sequence_on") if self.read_healthy() else None,max(0.5,3*self.profile["poll_ms"]/1000))
+                        timing_valid=self.read_healthy()
+                        self.production_timing.observe(
+                            s.get("sequence_on") if timing_valid else None,
+                            s.get("bench_status") if timing_valid else None,
+                            max(0.5,3*self.profile["poll_ms"]/1000))
                     if self.virtual and s["connected"]:
                         await self.finalize_stopped_sequence(s,was_running)
                         if s["sequence_on"] and not self.sequence_actor:

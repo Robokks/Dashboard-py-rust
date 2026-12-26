@@ -9,9 +9,11 @@ class ProductionTimingTest(unittest.TestCase):
         self.now = 0.0
         self.timer = ProductionTiming(clock=lambda: self.now)
 
-    def at(self, when, state, gap=1.0):
+    def at(self, when, state, gap=1.0, *, status="default"):
         self.now = when
-        self.timer.observe(state, gap)
+        if status == "default":
+            status = int(state) if type(state) is bool else None
+        self.timer.observe(state, status, gap)
         return self.timer.snapshot()
 
     def test_live_cycle_and_total(self):
@@ -63,9 +65,9 @@ class ProductionTimingTest(unittest.TestCase):
 
     def test_invalid_value_never_becomes_on(self):
         self.at(0, False)
-        self.assertFalse(self.at(0.5, 1)["available"])
+        self.assertFalse(self.at(0.5, 1)["cycle_available"])
         self.assertEqual(self.timer.snapshot()["rig_runtime_ms"], 0)
-        self.assertFalse(self.at(1, "true")["available"])
+        self.assertFalse(self.at(1, "true")["cycle_available"])
 
     def test_invalidate_after_complete_does_not_mark_partial(self):
         self.at(0, False)
@@ -75,6 +77,57 @@ class ProductionTimingTest(unittest.TestCase):
         self.assertFalse(self.timer.snapshot()["cycle_partial"])
         self.assertTrue(self.at(10, True)["cycle_partial"])
 
+
+
+    def test_run_lamp_and_sequence_are_independent(self):
+        self.at(0, False, status=0)
+        self.at(1, False, status=1)
+        state = self.at(2, False, status=1)
+        self.assertIsNone(state["cycle_time_ms"])
+        self.assertEqual(state["rig_runtime_ms"], 1000)
+        # Sequence starts while the lamp remains on; only cycle resets.
+        self.at(3, True, status=1)
+        fault = self.at(4, True, status=2)
+        self.assertEqual(fault["cycle_time_ms"], 1000)
+        self.assertEqual(fault["rig_runtime_ms"], 3000)
+        stopped = self.at(5, False, status=3)
+        self.assertEqual(stopped["cycle_time_ms"], 2000)
+        self.assertEqual(stopped["rig_runtime_ms"], 3000)
+        self.at(6, False, status=1)
+        self.assertEqual(self.at(7, False, status=0)["rig_runtime_ms"], 4000)
+
+    def test_invalid_run_feedback_does_not_invalidate_cycle(self):
+        self.at(0, False, status=0)
+        self.at(1, True, status=1)
+        self.at(2, True, status=1)
+        gap = self.at(3, True, status=None)
+        self.assertTrue(gap["cycle_available"])
+        self.assertFalse(gap["rig_available"])
+        self.assertEqual(gap["cycle_time_ms"], 2000)
+        self.assertEqual(gap["rig_runtime_ms"], 1000)
+        self.at(4, True, status=1)
+        self.assertEqual(self.at(5, False, status=0)["rig_runtime_ms"], 2000)
+
+    def test_invalid_sequence_feedback_does_not_invalidate_run_lamp(self):
+        self.at(0, False, status=1)
+        state = self.at(1, None, status=1)
+        self.assertFalse(state["cycle_available"])
+        self.assertTrue(state["rig_available"])
+        self.assertEqual(state["rig_runtime_ms"], 1000)
+
+    def test_run_lamp_rejects_invalid_status_and_does_not_count_gaps(self):
+        self.at(0, False, status=1)
+        self.at(1, False, status=1)
+        for tick, status in enumerate((True, 1.0, "1", -1, 4, None), 2):
+            state = self.at(tick, False, status=status)
+            self.assertFalse(state["rig_available"])
+            self.assertEqual(state["rig_runtime_ms"], 1000)
+        self.at(20, False, status=1)
+        self.assertEqual(self.at(40, False, status=1)["rig_runtime_ms"], 1000)
+        self.assertEqual(self.at(41, False, status=1)["rig_runtime_ms"], 2000)
+        self.timer.invalidate()
+        self.assertFalse(self.timer.snapshot()["rig_available"])
+        self.assertEqual(self.at(42, False, status=1)["rig_runtime_ms"], 2000)
 
 if __name__ == "__main__":
     unittest.main()
