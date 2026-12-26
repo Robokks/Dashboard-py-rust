@@ -97,10 +97,12 @@ function renderBarcode(data, good) {
         return;
     }
     const workflow=data.barcode_workflow||{scanner_enabled:true,scan_order:'part_serial',profile_download:true,combined_timestamp:false};
+    const plcSource=workflow.scanner_enabled&&workflow.scanner_source==='plc';
     const serialOnly=workflow.scan_order==='serial';
     $('part').closest('label').hidden=serialOnly;
     $('model').closest('label').hidden=serialOnly;
-    $('serial').readOnly=!workflow.scanner_enabled;
+    $('serial').readOnly=!workflow.scanner_enabled||plcSource;
+    $('barcode').querySelector('.barcode-footer span').textContent=plcSource?'Barcode read from PLC automatically':'Scan barcode or enter manually';
     $('barcode').querySelector('h2').textContent=serialOnly?'Test serial number':'Component identification';
     $('submit').textContent=workflow.combined_timestamp?'Register test':'Submit';
     const attempt=data.scan_attempt??0;
@@ -115,7 +117,7 @@ function renderBarcode(data, good) {
         (serialOnly?$('serial'):$('part')).focus();
     }
     barcodeBlocked=['failed','executing','completed'].includes(data.command_latch_status);
-    $('submit').disabled=barcodeSubmitting||barcodeBlocked;
+    $('submit').disabled=barcodeSubmitting||barcodeBlocked||(plcSource&&!data.scanned?.serial);
     const rejected=data.barcode_rejection;
     $('barcodeRejected').hidden=!rejected;
     $('barcodeRejected').textContent=rejected?'Rejected serial: '+rejected.serial+' · Model −1 verified · ACK withheld':'';
@@ -125,6 +127,14 @@ function renderBarcode(data, good) {
     } else if (data.command_error) {
         $('barcodeError').textContent = data.command_error;
     } else if (rejected) {$('barcodeError').textContent=rejected.message+' — scan again or enter the correct serial.';}
+    if(plcSource){
+        const capture=data.plc_barcode_status||{};
+        $('serial').value=data.scanned?.serial||'';
+        $('scanStatus').textContent=data.scanned?.serial?'Barcode received from PLC · '+(data.scan_auto_ready?'Registering test':'Ready to register test'):capture.error||'Reading barcode from PLC…';
+        $('scanStatus').dataset.state=data.scanned?.serial?'ready':'waiting';
+        if(rejected&&!data.scanned?.serial)$('scanStatus').textContent='Rejected barcode · waiting for corrected PLC scan';
+        return;
+    }
     const scanner=data.barcode_scanner||{};
     const ready=scanner.connected && scanner.armed_generation===occurrence;
     const scanned=!!data.scanned?.serial && (serialOnly||!!data.scanned?.part);
@@ -137,7 +147,7 @@ function renderBarcode(data, good) {
 }
 $('submit').onclick = async () => {
     const occurrence = barcodeOccurrence, attempt=barcodeAttempt;
-    if (!occurrence || barcodeSubmitting || barcodeBlocked) return;
+    if (!occurrence || barcodeSubmitting || barcodeBlocked || $('submit').disabled) return;
     barcodeSubmitting=true;$('submit').disabled = true;
     let accepted=false;
     try {
@@ -150,7 +160,7 @@ $('submit').onclick = async () => {
             $('barcodeError').textContent = error.message;
         }
     } finally {
-        if(!accepted&&barcodeOccurrence===occurrence&&barcodeAttempt===attempt){barcodeSubmitting=false;$('submit').disabled=barcodeBlocked;}
+        if(!accepted&&barcodeOccurrence===occurrence&&barcodeAttempt===attempt){barcodeSubmitting=false;$('submit').disabled=barcodeBlocked||($('serial').readOnly&&!$('serial').value);}
     }
 };
 $('part').onkeydown=e=>{if(e.key==='Enter')$('serial').focus()};$('serial').onkeydown=e=>{if(e.key==='Enter')$('submit').click()};

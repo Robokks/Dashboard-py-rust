@@ -3,11 +3,12 @@ import json
 from pathlib import Path
 from copy import deepcopy
 from ..operator.popup_config import normalize_popups
+from ..operator import plc_barcode
 
 DEFAULTS = {
     "regular": {"enabled": True, "interval_ms": 100, "max_mb": 100, "post_sec": 2, "folder": "regular"},
     "critical": {"enabled": True, "interval_ms": 1000, "max_mb": 100, "post_sec": 5, "folder": "critical"},
-    "barcode": {"scanner_enabled": True, "default_serial": "", "profile_download": True, "combined_timestamp": False, "port": "", "baud": 9600, "scan_order": "part_serial", "mapping": {}, "serial_start": 0, "serial_length": 0, "parity": "N", "stopbits": 1, "bytesize": 8, "dtr": True, "rts": True},
+    "barcode": {"scanner_enabled": True, "default_serial": "", "profile_download": True, "combined_timestamp": False, "port": "", "baud": 9600, "scan_order": "part_serial", "mapping": {}, "serial_start": 0, "serial_length": 0, "parity": "N", "stopbits": 1, "bytesize": 8, "dtr": True, "rts": True, **plc_barcode.DEFAULTS},
     "recipes": {"DEMO": {"profile": [1000, 200], "setup": [1, 2], "calibration": [1.0, 0.0], "trip_limits": {"minimum": [0.0,0.0], "maximum": [100.0,100.0], "enabled": [True,True]}}},
     "popups": [{"id": 105, "trigger": "popup_id", "value": 105, "title": "Component inspection",
                 "message": "Verify the component mounting", "blink": True, "media": "", "parameters": ["speed","pressure"],
@@ -49,6 +50,7 @@ def validate(config):
     if any(type(b[k]) is not int or not 0<=b[k]<=100 for k in ("serial_start","serial_length")):raise ValueError("Invalid serial extraction")
     if b["scan_order"] not in ("serial","part_serial") or type(b["baud"]) is not int or not 300<=b["baud"]<=115200:
         raise ValueError("Invalid barcode settings")
+    plc_barcode.validate_source(b)
     if not isinstance(b["mapping"],dict) or not isinstance(config["recipes"],dict) or not config["recipes"]:
         raise ValueError("Invalid recipe mapping")
     if any(v not in config["recipes"] for v in b["mapping"].values()):

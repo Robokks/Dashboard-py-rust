@@ -89,7 +89,7 @@ async function verifyModel(serial){
     }
 }
 function renderModelHistory(d){
-    const entries=(d.write_verification_history??[]).filter(r=>['serial','model_no','drive_program_no'].includes(r.group)||(r.group==='pc_ack'&&r.requested===1)).slice(-16).reverse();
+    const entries=(d.write_verification_history??[]).filter(r=>['serial','serial_swapped','model_no','drive_program_no','adapter_selection'].includes(r.group)||(r.group==='pc_ack'&&r.requested===1)).slice(-16).reverse();
     rows('modelVerifyHistory',entries.map(r=>[r.time?new Date(r.time).toLocaleString():'—',r.group,r.address,r.requested,wordPreview(r.expected)+(r.preview_truncated?' …':''),wordPreview(r.actual)+(r.preview_truncated?' …':''),(r.verified?'VERIFIED':(r.status??'not verified').replaceAll('_',' ').toUpperCase())+(r.error?' · '+r.error:'')]));
 }
 $('modelVerifyRun').onclick=()=>verifyModel($('modelVerifySerial').value.trim());
@@ -98,6 +98,30 @@ $('modelVerifySerial').onkeydown=e=>{if(e.key==='Enter'&&!$('modelVerifyRun').di
 
 function renderScanner(){
     const d=latest||{},b=d.barcode_scanner||{},status=$('scannerHealth');
+    const workflow=d.barcode_workflow||{},plc=workflow.scanner_enabled&&workflow.scanner_source==='plc';
+    const sample=$('scannerNewTest').closest('article');
+    sample.hidden=!!plc;
+    $('scannerConnection').closest('article').querySelector('h3').textContent=plc?'PLC barcode source':'Serial connection';
+    $('scannerStats').closest('article').querySelector('h3').textContent=plc?'PLC barcode read status':'Receive statistics (since startup)';
+    $('scannerRawHex').closest('article').hidden=!!plc;
+    if(plc){
+        const capture=d.plc_barcode_status||{},running=!!d.barcode_occurrence||d.telegram?.sequence_on===true;
+        status.textContent=!online?'DISPLAY OFFLINE':paused?'PAUSED SNAPSHOT':!d.read_healthy?'PLC OFFLINE':capture.error?'BARCODE READ ERROR':'PLC BARCODE';
+        status.dataset.state=online&&!paused&&d.read_healthy&&!capture.error?'ok':capture.error?'error':'neutral';
+        $('scannerHint').textContent='The PC reads the configured string only on barcode command 1. No diagnostic scan or write is issued.';
+        $('scannerNewTest').disabled=true;
+        $('modelVerifyRun').disabled=!online||paused||running;
+        $('modelVerifySerial').disabled=!online||paused||running;
+        renderModelHistory(d);
+        values('scannerConnection',[['Source','PLC'],['Address',workflow.plc_barcode_address],['Capacity (bytes)',workflow.plc_barcode_bytes],['Byte order',workflow.plc_barcode_byte_order==='high_first'?'High byte first':'Low byte first']]);
+        values('scannerStats',[['Request',d.barcode_occurrence?'Active':'Idle'],['Read status',capture.state||'Idle'],['Last read',capture.read_at?new Date(capture.read_at).toLocaleString():'—'],['Repeat number',d.component_identity?.repeat_no]]);
+        $('scannerValue').textContent=capture.serial||'No barcode received';
+        $('scannerTime').textContent=capture.read_at?'Received: '+new Date(capture.read_at).toLocaleString():'';
+        $('scannerResult').textContent=capture.error?'CHECK PLC BARCODE':capture.serial?'BARCODE RECEIVED':'WAITING FOR BARCODE REQUEST';
+        $('scannerResult').dataset.state=capture.error?'error':capture.serial?'ok':'neutral';
+        $('scannerError').textContent=capture.error||'';
+        return;
+    }
     const connected=online&&b.connected===true;
     const label=!online?'DISPLAY OFFLINE':paused?'PAUSED SNAPSHOT':b.enabled===false?'SCANNER DISABLED':!b.port?'COM PORT NOT CONFIGURED':connected?'COM CONNECTED':b.error?'COM ERROR':'COM DISCONNECTED';
     status.textContent=label;status.dataset.state=online&&!paused&&connected?'ok':online&&b.error?'error':'neutral';
@@ -154,7 +178,7 @@ const health=d.group_quality;
 const body=$('groupQuality');body.replaceChildren();
 if(health){for(const [group,q] of Object.entries(health)){const tr=node('tr'),td=node('td'),status=node('span',q.quality.replaceAll('_',' '));status.className='diag-status';status.dataset.state=q.quality==='good'?'ok':q.quality==='invalid'?'error':'neutral';td.append(status);tr.append(node('td',group),node('td',q.address||'—'),td,node('td',val(q.read_ms)),node('td',val(q.age_ms)),node('td',q.last_success?new Date(q.last_success).toLocaleTimeString():'—'),node('td',q.error||'—'));body.append(tr)}}else{const tr=node('tr'),td=node('td','Group-level transaction quality is available in Real PLC mode.');td.colSpan=7;tr.append(td);body.append(tr)}
 values('comm',[['Mode',d.mode],['TCP socket',d.mode==='SIMULATION ONLY'?'Not applicable':d.tcp_connected?'Connected':'Disconnected'],['PLC read health',plcHealth(d)],['Mapped PLC ready flag',d.mode==='REAL SLMP'?(s.plc_ready_flag==null?'Not mapped':s.plc_ready_flag?'True':'False'):'Not applicable'],['Control interlock',d.control_ready?'Ready':'Inhibited'],['PC write enable',d.writes_enabled?'Enabled':'Disabled'],['PLC error',d.error??'None reported'],['PC heartbeat counter',d.pc_heartbeat?.value],['PC heartbeat status',d.pc_heartbeat?.status],['PC heartbeat target (ms)',d.pc_heartbeat?.interval_ms],['Transport',d.ipc],['Database backend',d.database_backend],['Target poll (ms)',d.poll_target_ms],['Actual poll (ms)',d.poll_interval_ms],['Poll overruns',d.poll_overruns],['Command retries',d.command_retries],['ACK retries',d.ack_retries],['Restarts',d.simulator_restarts],['Database error',d.database_error??'None reported'],['Command error',d.command_error??'None reported']]);
-values('services',[['Logger state',l.state],['Written samples',l.written],['Dropped samples',l.dropped],['Regular file',l.regular],['Critical file',l.critical],['Logger error',l.error??'None reported'],['Critical retention warning',l.critical_warning??'None reported'],['Barcode',b.connected?'Connected':'Disconnected'],['Barcode dropped',b.dropped],['Barcode error',b.error??'None reported']]);
+values('services',[['Logger state',l.state],['Written samples',l.written],['Dropped samples',l.dropped],['Regular file',l.regular],['Critical file',l.critical],['Logger error',l.error??'None reported'],['Critical retention warning',l.critical_warning??'None reported'],['Barcode',d.barcode_workflow?.scanner_enabled&&d.barcode_workflow?.scanner_source==='plc'?(d.read_healthy?'PLC source':'PLC offline'):b.connected?'Connected':'Disconnected'],['Barcode dropped',b.dropped],['Barcode error',(d.barcode_workflow?.scanner_enabled&&d.barcode_workflow?.scanner_source==='plc'?d.plc_barcode_status?.error:b.error)??'None reported']]);
 const rawPreview=(values,truncated)=>Array.isArray(values)?values.map(x=>typeof x==='boolean'?(x?'TRUE':'FALSE'):'0x'+Number(x).toString(16).toUpperCase().padStart(4,'0')).join(' ')+(truncated?' …':''):'—';
 const receipts=(d.write_verification_history??[]).slice().reverse();
 rows('receipts',receipts.map(v=>[v.time?new Date(v.time).toLocaleTimeString():'—',v.group,v.address,v.count,v.requested??'—',rawPreview(v.expected,v.preview_truncated),rawPreview(v.actual,v.preview_truncated),(v.verified?'VERIFIED':(v.status??'not verified').replaceAll('_',' ').toUpperCase())+(v.error?' · '+v.error:'')+(v.mismatches?.length?' · '+v.mismatches.map(x=>x.address+': '+x.expected+' → '+x.actual).join(', '):'')]));

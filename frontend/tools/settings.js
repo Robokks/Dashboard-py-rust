@@ -22,8 +22,14 @@ const scannerFields = [
     ['dtr','Enable DTR (Data Terminal Ready)',{type:'checkbox'}],
     ['rts','Enable RTS (Request To Send)',{type:'checkbox'}]
 ];
+const plcFields = [
+    ['plc_barcode_address','Barcode start address',{placeholder:'D register address',maxLength:8,required:true,pattern:'[Dd][0-9]{1,7}'}],
+    ['plc_barcode_bytes','String capacity (bytes)',{type:'number',min:1,max:100,required:true}],
+    ['plc_barcode_byte_order','Input byte order',{wide:true,choices:[['low_first','Low byte first (0x4241 → AB)'],['high_first','High byte first (0x4142 → AB)']]}]
+];
 const workflowFields = [
     ['scanner_enabled','Enable barcode scanner',{type:'checkbox'}],
+    ['scanner_source','Barcode source',{wide:true,choices:[['pc','PC scanner (COM port)'],['plc','PLC scanner (D registers)']]}],
     ['profile_download','Enable profile download',{type:'checkbox'}],
     ['combined_timestamp','Combine barcode and timestamp / master log',{type:'checkbox'}],
     ['default_serial','Default serial number (scanner disabled)',{wide:true,maxLength:100}]
@@ -75,6 +81,7 @@ function addGroup(container, title, group, fields, description = '') {
     }
     card.append(grid);
     container.append(card);
+    return card;
 }
 
 function updateMappingMessage() {
@@ -111,19 +118,27 @@ function renderSettings(value) {
     } else if (section === 'barcode') {
         $('barcodeFields').replaceChildren();
         addGroup($('barcodeFields'), 'Test identification workflow', 'barcode', workflowFields, 'Disable scanner for a fixed serial number. Choose serial-only to omit part and model. Combined mode commits the master log before barcode ACK.');
-        addGroup($('barcodeFields'), 'Scanner connection', 'barcode', scannerFields);
+        const pcCard=addGroup($('barcodeFields'), 'Scanner connection', 'barcode', scannerFields);
+        const plcCard=addGroup($('barcodeFields'), 'PLC barcode input', 'barcode', plcFields, 'Command 1 means the PLC barcode is ready. Map serial_swapped (STRING) in PLC write for the serial and repeat number.');
         addGroup($('barcodeFields'), 'Barcode capture', 'barcode', scanFields, 'Serial-only mode can use a portion of the scan for recipe matching. Set length to 0 to match the full serial number.');
         const find=k=>inputs.find(x=>x.key===k).input;
         const update=()=>{
             const enabled=find('scanner_enabled').checked;
+            const plc=enabled&&find('scanner_source').value==='plc';
+            find('scanner_source').disabled=!enabled;
             find('default_serial').disabled=enabled;
             find('default_serial').required=!enabled;
-            if(!enabled)find('scan_order').value='serial';
-            find('scan_order').disabled=!enabled;
-            for(const [k] of scannerFields)find(k).disabled=!enabled;
-            for(const k of ['serial_start','serial_length'])find(k).disabled=!enabled||!find('profile_download').checked;
+            if(!enabled||plc)find('scan_order').value='serial';
+            if(plc)find('combined_timestamp').checked=true;
+            find('scan_order').disabled=!enabled||plc;
+            find('combined_timestamp').disabled=plc;
+            pcCard.hidden=!enabled||plc;
+            plcCard.hidden=!plc;
+            for(const [k] of scannerFields)find(k).disabled=!enabled||plc;
+            for(const [k] of plcFields)find(k).disabled=!plc;
+            for(const k of ['serial_start','serial_length'])find(k).disabled=!enabled;
         };
-        find('scanner_enabled').onchange=update;find('profile_download').onchange=update;update();
+        find('scanner_enabled').onchange=update;find('scanner_source').onchange=update;find('profile_download').onchange=update;update();
     } else {
         $('mappingFields').replaceChildren();
         for (const [match, recipe] of Object.entries(config.barcode.mapping)) addMapping(match, recipe);

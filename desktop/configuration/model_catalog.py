@@ -322,6 +322,8 @@ def legacy_profile_required(mapping,events):
 def diagnostic_preview(value,serial,barcode,mapping,prepare_events,*,ack_required=True):
     """Pure verification only: encode expected operations, never execute them."""
     from ..plc.plc_transactions import expand_serial_events
+    from ..operator.plc_barcode import uses_plc_barcode
+    plc_source=uses_plc_barcode(barcode)
     result={"serial":serial,"master_key":None,"enabled":value["write_to_plc"],
             "model":None,"model_no":None,"program":None,"program_value":None,
             "status":"waiting","message":"","fields":[],"mapping":bindings(mapping),
@@ -341,12 +343,17 @@ def diagnostic_preview(value,serial,barcode,mapping,prepare_events,*,ack_require
                       status="matched",message="Model and saved drive program matched")
     except BarcodeRejected as exc:
         result.update(status="rejected",message=str(exc))
-    events={"serial":serial}
+    events={} if plc_source else {"serial":serial}
     if not selected:events[MODEL_BINDING]=-1
     if selected and ack_required:events["pc_ack"]=1
     try:
         require_bindings(mapping)
         if selected:
+            if plc_source:
+                if not any(r["sheet"]=="PCWrite" and (r["source"] or r["name"])=="serial_swapped" for r in mapping["rows"]):
+                    raise ValueError("Map serial_swapped in Tag config → PLC write")
+                prepare_events({"serial_swapped":f"{serial}_0"})
+                result["message"]+="; serial with actual repeat is generated when the master log is saved"
             ack=events.pop("pc_ack",None)
             events.update(plc_values(selected,mapping))
             if ack is not None:events["pc_ack"]=ack

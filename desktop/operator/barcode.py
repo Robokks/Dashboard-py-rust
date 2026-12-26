@@ -4,6 +4,7 @@ from queue import Queue, Full, Empty
 from threading import Event, Thread, Lock
 from time import monotonic
 from collections import deque
+from .plc_barcode import uses_plc_barcode
 
 SAMPLE_BARCODE="123456789012"
 FRAME_GAP_SECONDS=.25
@@ -68,7 +69,7 @@ class BarcodeReader:
         try:
             while not self.stop_event.is_set():
                 c=self.settings.value["barcode"]
-                enabled=c.get("scanner_enabled",True)
+                enabled=c.get("scanner_enabled",True) and not uses_plc_barcode(c)
                 desired=(c["port"] if enabled else "",c["baud"],c.get("parity","N"),c.get("stopbits",1),c.get("bytesize",8),c.get("dtr",True),c.get("rts",True))
                 try:
                     if signature!=desired:

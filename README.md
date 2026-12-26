@@ -55,3 +55,31 @@ Existing operational data and the configured data directory are not relocated.
 Installation does not request administrator privileges, but the destination
 must be writable by the current Windows user. Local builds are not
 release-qualified.
+
+
+## PLC-connected barcode scanner (optional)
+
+In **Barcode config**, enable barcode scanning and choose **PLC scanner (D registers)**.
+Set the PLC barcode start address, string capacity in bytes, and the input byte
+order. For example only, D6000 with a 30-byte capacity reads 15 D words.
+Low-byte-first input uses word 0x3231 for the characters "12"; high-byte-first
+uses 0x3132. Confirm the actual address and encoding with the PLC program.
+The existing PC COM-port scanner remains the default source.
+
+When command 1 arrives, the barcode popup reads the configured PLC buffer.
+The PLC must hold a complete ASCII barcode until the request is acknowledged.
+PLC mode uses serial-only capture and combined timestamp/master registration.
+The existing model, variant, program and adapter matching workflow is reused.
+In **Tag config → PLC write**, map the existing `serial_swapped` STRING
+binding with enough capacity for the serial, underscore and repeat number.
+The existing master log allocates the repeat; for serial 1234 and repeat 2,
+the logical output is `1234_2`, with the existing swapped word encoding
+(0x3132, 0x3334, 0x5F32). No separate repeat-number write is needed.
+The PC sends the existing ACK only after the registration and verified writes.
+Invalid or empty input is shown in the popup and Barcode Scanner diagnostics.
+
+PLC scanner input is independent of the PC COM port. When a machine is operated
+entirely without the PC, the PLC remains responsible for its own barcode and
+sequence behavior. The PC cannot allocate repeat numbers, create master logs,
+or return ACKs while it is offline; this feature does not add offline recovery
+or change PLC bypass or machine safety logic.
