@@ -8,7 +8,10 @@ const presenceChannel = keyOf('TEST UNIT PRESENCE');
 const fixtureUp = keyOf('FIXTURE CYL.-1 UP');
 const fixtureDown = keyOf('FIXTURE CYL.-1 DOWN');
 const mimicGroups = [
-    {title: 'LH press', rows: [{label: 'Home', DI: 'LH SERVO HOME'}]},
+    {title: 'LH Home', home: true, rows: [
+        {label: 'Servo Home', DI: 'LH SERVO HOME'},
+        {label: 'Program Home', DI: 'LH PROGRAM HOME'}
+    ]},
     {title: 'Fixture cylinder 1', rows: [
         {label: 'Up', DO: 'FIXTURE CYL.-1 UP', DI: 'FIXTURE CYL.-1 UP'},
         {label: 'Down', DO: 'FIXTURE CYL.-1 DOWN', DI: 'FIXTURE CYL.-1 DOWN'}
@@ -17,7 +20,10 @@ const mimicGroups = [
         {label: 'Lock', DO: 'POSITION LOCK', DI: 'POSITION LOCK'},
         {label: 'Unlock', DO: 'POSITION UNLOCK', DI: 'POSITION UNLOCK'}
     ]},
-    {title: 'RH press', rows: [{label: 'Home', DI: 'RH SERVO HOME'}]},
+    {title: 'RH Home', home: true, rows: [
+        {label: 'Servo Home', DI: 'RH SERVO HOME'},
+        {label: 'Program Home', DI: 'RH PROGRAM HOME'}
+    ]},
     {title: 'Machine feedback', rows: [
         {label: 'Machine home', DO: 'MACHINE HOME INDICATION'},
         {label: 'Test unit present', DI: 'TEST UNIT PRESENCE'}
@@ -72,18 +78,22 @@ export function startOverviewIO(configuration, updatePresence, updateFixture, up
 
     if (updatePresence) {
         const mimic = $('pressIO');
-        for (const {title, rows} of mimicGroups) {
+        for (const {title, rows, home} of mimicGroups) {
             const table = node('table');
             const caption = table.createCaption();
             caption.textContent = title;
-            const columns = groups.filter(group => rows.some(row => row[group] && configured[group].has(keyOf(row[group]))));
+            // The four home lamps remain visible even with a legacy profile or no mapping.
+            // Their values are resolved from the active read-only DI map on every poll.
+            if (home) table.classList.add('home-feedback');
+            const show = (row, group) => row[group] && (home || configured[group].has(keyOf(row[group])));
+            const columns = groups.filter(group => rows.some(row => show(row, group)));
             if (!columns.length) continue;
             const header = table.createTHead().insertRow();
             const signalHeading = node('th', 'Signal');
             signalHeading.scope = 'col';
             header.append(signalHeading);
             for (const group of columns) {
-                const heading = node('th', group);
+                const heading = node('th', home ? 'Feedback' : group);
                 heading.scope = 'col';
                 heading.title = groupNames[group];
                 header.append(heading);
@@ -96,7 +106,7 @@ export function startOverviewIO(configuration, updatePresence, updateFixture, up
                 line.append(name);
                 for (const group of columns) {
                     const cell = line.insertCell();
-                    if (row[group] && configured[group].has(keyOf(row[group]))) {
+                    if (show(row, group)) {
                         cell.append(createIndicator(group, row[group]));
                     }
                 }

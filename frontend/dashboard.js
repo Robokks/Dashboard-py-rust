@@ -5,7 +5,7 @@ import {drawEngineeringTrend,engineeringReading} from './engineering-trend.js?v=
 import {createPressMimic} from './press-mimic.js?v=6';
 import {startAdapterPresence} from './adapter-presence.js?v=3';
 import {SERVO_TORQUE_TAGS,servoTorqueFeedback,setOverviewFeedback} from './overview-feedback.js?v=2';
-import {startOverviewIO} from './overview-io.js?v=5';
+import {startOverviewIO} from './overview-io.js?v=6';
 import {renderPressResults} from './press-result-panel.js?v=3';
 import {createInstructionPopup} from './instruction-popup.js?v=12';
 const user=await api('/api/me').catch(()=>{location.replace('/login');throw Error('Login required')});

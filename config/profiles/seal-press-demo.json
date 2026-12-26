@@ -255,7 +255,9 @@
       "STD-GEAR MAIN DRIVE PARKING",
       "TEST UNIT PRESENCE",
       "LIGHT CURTAIN FB-1",
-      "LIGHT CURTAIN FB-2"
+      "LIGHT CURTAIN FB-2",
+      "LH PROGRAM HOME",
+      "RH PROGRAM HOME"
     ]
   },
   "results": [

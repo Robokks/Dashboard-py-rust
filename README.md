@@ -83,3 +83,21 @@ entirely without the PC, the PLC remains responsible for its own barcode and
 sequence behavior. The PC cannot allocate repeat numbers, create master logs,
 or return ACKs while it is offline; this feature does not add offline recovery
 or change PLC bypass or machine safety logic.
+
+## LH and RH home feedback
+
+The press mimic shows LH Home and RH Home, each with independent Servo Home
+and Program Home lamps. In **Tag config → Digital inputs (DI)**, use these
+four tag names (Boolean, count 1):
+
+- `LH SERVO HOME`
+- `LH PROGRAM HOME`
+- `RH SERVO HOME`
+- `RH PROGRAM HOME`
+
+Use the actual PLC address (or local bit index in the configured DI array).
+There are no default production addresses; existing Servo Home mappings remain
+valid. The dashboard reads the active DI map, so the lamps remain visible even
+when a tag is not yet mapped, and reflect saved mapping changes on subsequent
+I/O polls. Unmapped or invalid input is not treated as OFF; disconnected feedback
+is shown as red dashes. These are indication-only signals.

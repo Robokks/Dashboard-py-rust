@@ -1362,3 +1362,6 @@ body.light,.light body{--display-above:#ac2035}
 @keyframes adapter-required-fill{0%,100%{background:#654016;border-color:#d97706}50%{background:#a66508;border-color:#fbbf24}}
 @keyframes adapter-required-fill-light{0%,100%{background:#ffe3a0;border-color:#d97706}50%{background:#ffb633;border-color:#9a5100}}
 @media(prefers-reduced-motion:reduce){.adapter-presence-item[data-required=true],.light .adapter-presence-item[data-required=true]{animation:none}}
+
+/* Both home feedback cards use a wider label column for the two home signals. */
+.press-io table.home-feedback th:first-child { width: 60%; }

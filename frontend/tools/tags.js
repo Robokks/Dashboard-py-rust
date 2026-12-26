@@ -41,6 +41,7 @@ function render(){
   if(group==='Report'&&mode!=='simulator')$('mappingNote').textContent='Read-only report mapping. Set result tags to the actual PLC integer type (INT16/UINT16 or INT32/UINT32); select the actual measurement type for position/load. Addresses, types and counts are read from this configuration. INT16 uses one word; INT32/REAL32 use two. Source identifies the report field.';
   if(analog()) $('mappingNote').textContent='Read-only numeric feedback. Map AI/AO to a D-word array or existing D address; Source can identify the Telegram tag for units. No output writes.';
   if(digital()) $('mappingNote').textContent=legacyDigital()?'Legacy individual addresses. Use Convert to array to consolidate compatible addresses. No output writes.':'Read the complete DI/DO array once per cycle; map each named signal to a zero-based bit index. Save and Apply to simulator.';
+  if(digital()&&group==='DI')$('mappingNote').textContent+=' Home feedback: use the tag names LH SERVO HOME, LH PROGRAM HOME, RH SERVO HOME and RH PROGRAM HOME. Map each Boolean to its actual PLC address or local bit index.';
   const b=block(), useArray=arrayMode();$('blockConfig').hidden=!useArray;
   $('convertDigital').hidden=!legacyDigital();
   $('tagAddressHeading').textContent=useArray?(digital()?'Local bit index':'Local word index'):'PLC address';
