@@ -163,7 +163,7 @@
     ],
     [
       "rig_runtime_ms",
-      "Rig runtime",
+      "Rig operating time",
       "ms"
     ],
     [
@@ -218,8 +218,7 @@
     "lh_servo_position",
     "T0_LH SERVO TORQUE",
     "rh_servo_position",
-    "T0_RH SERVO TORQUE",
-    "cycle_time_ms"
+    "T0_RH SERVO TORQUE"
   ],
   "overview_io": {
     "DO": [

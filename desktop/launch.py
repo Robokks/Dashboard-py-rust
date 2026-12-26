@@ -34,7 +34,7 @@ TOOL_WINDOW_SIZES = {
     "/tools/sequence_ids": (1100, 700),
     "/tools/download": (980, 500),
     "/tools/settings": (960, 480),
-    "/tools/shifts": (760, 540),
+    "/tools/shifts": (920, 620),
     "/tools/barcode": (960, 640),
     "/tools/profiles": (960, 640),
     "/tools/profile": (1100, 720),

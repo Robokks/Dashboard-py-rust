@@ -1,68 +1,102 @@
 import {$,api,node,applyTheme} from '../common.js';
 applyTheme();
+window.addEventListener('storage',applyTheme);
 $('closeTool').onclick=()=>window.close();
-let busy=false,loaded=false,operatorLoaded=false,active='shift';
+
+let busy=false,active='shift';
+const loaded={shift:false,operator:false}, dirty={shift:false,operator:false}, messages={shift:null,operator:null};
+const tb={shift:'shiftRows',operator:'operatorRows'};
+function message(text,state=''){messages[active]={text,state};update()}
 function update(){
-    $('addShift').disabled=busy||!loaded||$('shiftRows').rows.length>=12;
-    $('saveShifts').disabled=busy||!(active==='shift'?loaded:operatorLoaded);
-    $('addOperator').disabled=busy||!operatorLoaded||$('operatorRows').rows.length>=1000;
-    for(const el of $('operatorRows').querySelectorAll('input,button'))el.disabled=busy;
-    $('shiftTab').disabled=busy;$('operatorTab').disabled=busy;
-    for(const el of $('shiftRows').querySelectorAll('input,button'))el.disabled=busy;
+    const n=$('operatorRows').rows.length;
+    $('operatorCount').textContent=loaded.operator?n+' operator'+(n===1?'':'s'):'Loading operators…';
+    $('operatorEmpty').hidden=!loaded.operator||n!==0;
+    $('addShift').disabled=busy||!loaded.shift||$('shiftRows').rows.length>=12;
+    $('addOperator').disabled=busy||!loaded.operator||n>=1000;
+    $('saveShifts').disabled=busy||!loaded[active];
+    $('saveShifts').textContent=busy?'Saving…':active==='shift'?'Save shifts':'Save operators';
+    for(const kind of ['shift','operator']){
+        const rows=$(tb[kind]), enabled=!busy&&active===kind&&loaded[kind];
+        const count=rows.rows.length;
+        for(const el of rows.querySelectorAll('input,button')){
+            el.disabled=!enabled||(el.tagName==='BUTTON'&&kind==='shift'&&count<=1);
+        }
+    }
+    $('shiftTab').disabled=$('operatorTab').disabled=busy;
+    const status=messages[active]||{text:dirty[active]?'Unsaved changes':loaded[active]?'All changes saved':'Loading…',state:''};
+    $('error').textContent=status.text;$('error').dataset.state=status.state;
 }
-function add(row={name:'',start:'',end:''}){
-    const tr=node('tr');
-    for(const [key,title] of [['name','Shift name'],['start','Start time'],['end','End time']]){
+function changed(kind){
+    dirty[kind]=true;messages[kind]=null;update();
+}
+function appendRow(kind,row,fields){
+    const tbody=$(tb[kind]),tr=node('tr');
+    for(const [key,title,type,length] of fields){
         const td=node('td'),input=node('input');
-        input.type=key==='name'?'text':'time';input.required=true;input.value=row[key];
-        if(key==='name')input.maxLength=32;
-        input.setAttribute('aria-label',title+' '+($('shiftRows').rows.length+1));
+        input.type=type;input.required=true;input.value=row[key]??'';
+        if(length)input.maxLength=length;
+        input.setAttribute('aria-label',title+' '+(tbody.rows.length+1));
+        input.addEventListener('input',()=>changed(kind));
         td.append(input);tr.append(td);
     }
-    const td=node('td'),button=node('button','Remove');button.type='button';
-    button.onclick=()=>{tr.remove();update()};td.append(button);tr.append(td);$('shiftRows').append(tr);update();
+    const td=node('td'),button=node('button','Remove');
+    button.className='production-remove';button.type='button';button.setAttribute('aria-label','Remove '+(kind==='shift'?'shift':'operator'));
+    button.onclick=()=>{if(kind==='shift'&&tbody.rows.length<=1)return;tr.remove();changed(kind)};
+    td.append(button);tr.append(td);tbody.append(tr);return tr;
 }
-function render(data){
-    $('shiftRows').replaceChildren();data.shifts.forEach(add);
-    $('currentShift').textContent='Current shift: '+data.current;
-    loaded=true;update();
+function add(row={name:'',start:'',end:''}){
+    return appendRow('shift',row,[['name','Shift name','text',32],['start','Start time','time'],['end','End time','time']]);
 }
-$('addShift').onclick=()=>{if($('shiftRows').rows.length<12)add()};
+function addOperator(row={id:'',name:''}){
+    return appendRow('operator',row,[['id','Operator ID','text',32],['name','Operator name','text',100]]);
+}
+function render(kind,data){
+    $(tb[kind]).replaceChildren();
+    if(kind==='shift'){
+        data.shifts.forEach(add);
+        $('currentShift').textContent='Current shift: '+data.current;
+    }else data.operators.forEach(addOperator);
+    loaded[kind]=true;dirty[kind]=false;messages[kind]=null;update();
+}
+function tab(name){
+    if(busy)return;
+    active=name;$('shiftPanel').hidden=name!=='shift';$('operatorPanel').hidden=name!=='operator';
+    for(const [id,k] of [['shiftTab','shift'],['operatorTab','operator']]){
+        $(id).setAttribute('aria-selected',String(k===name));$(id).tabIndex=k===name?0:-1;
+    }
+    update();
+}
+for(const [id,kind] of [['shiftTab','shift'],['operatorTab','operator']]){
+    $(id).onclick=()=>tab(kind);
+    $(id).onkeydown=e=>{
+        if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
+        e.preventDefault();const next=e.key==='Home'?'shift':e.key==='End'?'operator':kind==='shift'?'operator':'shift';
+        tab(next);$(next==='shift'?'shiftTab':'operatorTab').focus();
+    };
+}
+$('addShift').onclick=()=>{
+    if($('addShift').disabled)return;
+    const row=add();changed('shift');row.querySelector('input').focus();
+};
+$('addOperator').onclick=()=>{
+    if($('addOperator').disabled)return;
+    const row=addOperator();changed('operator');row.querySelector('input').focus();
+};
 $('shiftForm').onsubmit=async e=>{
-    e.preventDefault();if(busy)return;
-    if(active==='operator'){await saveOperators();return}
-    if(!loaded)return;
-    const shifts=[...$('shiftRows').rows].map(tr=>{const [name,start,end]=[...tr.querySelectorAll('input')].map(el=>el.value);return {name:name.trim(),start,end}});
+    e.preventDefault();if(busy||!loaded[active])return;
+    const kind=active, rows=[...$(tb[kind]).rows];
+    const values=rows.map(tr=>[...tr.querySelectorAll('input')].map(el=>el.value.trim()));
+    const payload=kind==='shift'?{shifts:values.map(([name,start,end])=>({name,start,end}))}:{operators:values.map(([id,name])=>({id,name}))};
     busy=true;update();
-    try{render(await api('/api/shifts','PUT',{shifts}));$('error').textContent='Configuration saved.'}
-    catch(e){$('error').textContent=e.message}
+    try{
+        render(kind,await api(kind==='shift'?'/api/shifts':'/api/operators','PUT',payload));
+        message(kind==='shift'?'Shift configuration saved.':'Operator list saved.','saved');
+    }catch(err){message(err.message,'error')}
     finally{busy=false;update()}
 };
-try{render(await api('/api/shifts'));$('error').textContent=''}catch(e){$('error').textContent=e.message}
-
-function addOperator(row={id:'',name:''}){
-    const tr=node('tr');
-    for(const [key,title,length] of [['id','Operator ID',32],['name','Operator name',100]]){
-        const td=node('td'),input=node('input');input.value=row[key];input.maxLength=length;input.setAttribute('aria-label',title);td.append(input);tr.append(td);
-    }
-    const td=node('td'),button=node('button','Remove');button.type='button';button.onclick=()=>{tr.remove();update()};td.append(button);tr.append(td);$('operatorRows').append(tr);update();
+async function load(kind,path){
+    try{render(kind,await api(path))}
+    catch(err){messages[kind]={text:err.message,state:'error'};update()}
 }
-function renderOperators(data){$('operatorRows').replaceChildren();data.operators.forEach(addOperator);operatorLoaded=true;update()}
-function tab(name){
-    active=name;$('shiftPanel').hidden=name!=='shift';$('operatorPanel').hidden=name!=='operator';
-    for(const [id,k] of [['shiftTab','shift'],['operatorTab','operator']]){$(id).setAttribute('aria-selected',String(k===name));$(id).classList.toggle('quiet',k!==name)}
-    for(const input of $('shiftRows').querySelectorAll('input'))input.required=name==='shift';
-    $('saveShifts').textContent=name==='shift'?'Save configuration':'Save operators';$('error').textContent='';update();
-}
-$('shiftTab').onclick=()=>tab('shift');
-$('operatorTab').onclick=()=>tab('operator');
-$('addOperator').onclick=()=>{if($('operatorRows').rows.length<1000)addOperator()};
-async function saveOperators(){
-    if(!operatorLoaded)return;
-    const operators=[...$('operatorRows').rows].map(tr=>{const [id,name]=[...tr.querySelectorAll('input')].map(el=>el.value.trim());return {id,name}});
-    busy=true;update();
-    try{renderOperators(await api('/api/operators','PUT',{operators}));$('error').textContent='Operator list saved.'}
-    catch(e){$('error').textContent=e.message}
-    finally{busy=false;update()}
-}
-try{renderOperators(await api('/api/operators'))}catch(e){$('error').textContent=e.message}
+update();
+await Promise.all([load('shift','/api/shifts'),load('operator','/api/operators')]);

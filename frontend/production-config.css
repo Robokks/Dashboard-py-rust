@@ -1,0 +1,50 @@
+/* Compact, consistent production editors; keep the tab and save controls visible. */
+.production-config #shiftForm { display:flex; flex-direction:column; flex:1; min-height:0; margin:0; }
+.production-config .shift-content { width:min(100%,1000px); max-width:none; align-self:center; flex:1; min-height:0; display:flex; flex-direction:column; padding:16px 20px; gap:12px; overflow:hidden; }
+.production-tabs { display:flex; flex:none; align-items:center; gap:4px; border-bottom:1px solid var(--line); }
+.production-tabs button { border:0; border-bottom:3px solid transparent; border-radius:5px 5px 0 0; background:transparent; color:var(--muted); padding:10px 16px; min-height:42px; }
+.production-tabs button[aria-selected="true"] { border-bottom-color:var(--accent); background:var(--panel); color:var(--fg); }
+.production-panel { min-height:0; display:flex; flex-direction:column; gap:14px; padding:18px; overflow:hidden; }
+.production-panel-header,.production-panel-actions { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.production-panel-header { flex:none; justify-content:space-between; }
+.production-panel-header h2 { font-size:18px; margin:0 0 4px; }
+.production-panel-header p,.production-note { margin:0; color:var(--muted); font-size:12px; }
+.production-panel-actions { justify-content:flex-end; }
+.shift-current { border:1px solid var(--line); background:var(--raised); color:var(--accent); font-weight:650; padding:7px 10px; border-radius:5px; white-space:nowrap; }
+.production-table-wrap { min-height:0; overflow:auto; border:1px solid var(--line); border-radius:6px; scrollbar-width:thin; }
+.production-table { width:100%; table-layout:fixed; margin:0; border-collapse:collapse; font-size:13px; }
+.production-table .action-col { width:116px; }
+.production-table .time-col { width:24%; }
+.production-table .id-col { width:30%; }
+.production-table thead th { z-index:1; padding:11px 12px; }
+.production-table th,.production-table td { vertical-align:middle; padding:8px 12px; min-width:0; }
+.production-table th:last-child,.production-table td:last-child { text-align:center; }
+.production-table tbody tr:not(:last-child) td { border-bottom:1px solid var(--line); }
+.production-table input { display:block; width:100%; min-width:0; height:38px; margin:0; padding:8px 10px; }
+.production-table .production-remove { display:inline-flex; align-items:center; justify-content:center; width:100%; max-width:94px; height:38px; min-height:38px; padding:0 8px; margin:0; line-height:1.2; color:var(--danger-text,#fda3a3); border:1px solid var(--line); background:var(--panel); white-space:nowrap; }
+.light .production-table .production-remove { color:#a52d24; }
+.production-table .production-remove:hover:not(:disabled) { border-color:currentColor; background:var(--raised); }
+.production-table button:disabled { cursor:default; }
+.production-empty { color:var(--muted); text-align:center; padding:20px; margin:0; }
+.production-note { flex:none; line-height:1.5; }
+.production-footer { display:flex; flex:none; align-items:center; justify-content:space-between; gap:12px; padding:12px 20px; border-top:1px solid var(--line); background:var(--panel); }
+.production-footer p { margin:0; min-width:0; overflow-wrap:anywhere; color:var(--muted); }
+.production-footer p[data-state="error"] { color:#fda3a3; }
+.light .production-footer p[data-state="error"] { color:#b42318; }
+.production-footer p[data-state="saved"] { color:#75d4a3; }
+.light .production-footer p[data-state="saved"] { color:#176e40; }
+.production-footer button { flex:none; min-width:145px; min-height:40px; }
+@media(max-width:650px) {
+  .production-config .shift-content { padding:10px; gap:8px; }
+  .production-panel { padding:10px; gap:8px; }
+  .production-table .action-col { width:86px; }
+  .production-table .time-col { width:26%; }
+  .production-table th,.production-table td { padding:5px; }
+  .production-table input { padding:5px; }
+  .production-tabs button { padding-inline:10px; }
+}
+@media(max-height:460px) {
+  .production-config .shift-content { padding-block:6px; gap:6px; }
+  .production-panel { padding:8px; gap:6px; }
+  .production-table th,.production-table td { padding-block:4px; }
+}

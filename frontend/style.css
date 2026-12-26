@@ -1089,12 +1089,14 @@ dialog#fault.fault-viewer[open],.fault-tool-window .fault-viewer{display:flex;fl
 }
 
 
-/* Keep the five press feedback tables aligned with their five readouts on
-   desktop HMIs. Compact short screens instead of forcing a second table row. */
+/* Keep the five press feedback tables and four position/load readouts
+   on one row on desktop HMIs. */
 @media (min-width: 961px) {
-  .operator #main .seal-press-panel .press-io,
-  .operator #main .seal-press-panel .metric-grid {
+  .operator #main .seal-press-panel .press-io {
     grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .operator #main .seal-press-panel .metric-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 @media (min-width: 961px) and (max-height: 800px) {
